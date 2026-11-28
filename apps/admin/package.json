@@ -12,6 +12,7 @@
     "start": "node server.mjs",
     "lint": "oxlint",
     "test": "vitest run",
+    "test:playwright": "node --test tests/notifications-visible.mjs",
     "preview": "vite preview"
   },
   "dependencies": {
@@ -31,6 +32,7 @@
     "@vitejs/plugin-react": "^6.1.1",
     "jsdom": "^27.0.0",
     "oxlint": "^1.81.0",
+    "playwright": "^1.65.1",
     "tailwindcss": "^4.3.3",
     "typescript": "~6.0.2",
     "vite": "^8.3.0",

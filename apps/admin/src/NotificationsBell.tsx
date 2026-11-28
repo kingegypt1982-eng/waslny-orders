@@ -28,6 +28,7 @@ export default function NotificationsBell({ api }: { api: Api }) {
   const [unreadCount, setUnreadCount] = useState(0)
   const [open, setOpen] = useState(false)
   const inFlight = useRef(false)
+  const rootRef = useRef<HTMLDivElement>(null)
 
   const load = useCallback(async () => {
     if (inFlight.current) return
@@ -58,6 +59,23 @@ export default function NotificationsBell({ api }: { api: Api }) {
     }
   }, [load])
 
+  useEffect(() => {
+    if (!open) return
+    const onPointerDown = (event: MouseEvent) => {
+      if (!rootRef.current?.contains(event.target as Node)) setOpen(false)
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false)
+    }
+    // Capture phase so a parent handler cannot close/reopen the panel first.
+    document.addEventListener('mousedown', onPointerDown, true)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown, true)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [open])
+
   const markOne = async (item: AdminNotification) => {
     try {
       await api(`/admin/notifications/${item.id}/read`, { method: 'PATCH' })
@@ -82,7 +100,7 @@ export default function NotificationsBell({ api }: { api: Api }) {
   }
 
   return (
-    <div className="notification-popover">
+    <div className="notification-popover" ref={rootRef}>
       <button className="icon-button notification-button" aria-label="Notifications" onClick={() => { setOpen((v) => !v); if (!open) void load() }}>
         <Bell size={18} />
         {unreadCount > 0 && <b data-testid="notification-count">{unreadCount}</b>}

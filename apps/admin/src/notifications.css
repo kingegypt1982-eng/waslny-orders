@@ -12,3 +12,4 @@
 .notification-dot { flex: 0 0 6px; width: 6px; height: 6px; margin-top: 5px; border-radius: 50%; background: transparent }
 .notification-dot.unread { background: #1d745a }
 .highlight-row { background: #eef8f1 }
+@media (max-width:560px) { .notification-panel { position: fixed; top: 55px; right: 12px; left: 12px; width: auto; max-height: calc(100vh - 70px); } }
