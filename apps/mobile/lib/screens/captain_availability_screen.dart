@@ -12,6 +12,7 @@ import 'package:latlong2/latlong.dart';
 import '../core/api_client.dart';
 import '../core/json_utils.dart';
 import '../core/location_service.dart';
+import 'notifications_screen.dart';
 import '../core/policy_acknowledgement.dart';
 import '../core/texts.dart';
 
@@ -114,6 +115,9 @@ class _CaptainAvailabilityViewState
   LocationFailure? _locationFailure;
   bool _locating = false;
   bool _mapReady = false;
+
+  /// Session-only: the service-radius controls start collapsed.
+  bool _radiusExpanded = false;
 
   bool _loading = true;
   bool _saving = false;
@@ -476,7 +480,7 @@ class _CaptainAvailabilityViewState
 
   Future<void> _pickArea() async {
     final result = await context.push<Map<String, dynamic>>(
-      '/map-picker?title=Set%20delivery%20area',
+      '/map-picker?title=%D8%AA%D8%AD%D8%AF%D9%8A%D8%AF%20%D9%85%D9%86%D8%B7%D9%82%D8%A9%20%D8%A7%D9%84%D8%AE%D8%AF%D9%85%D8%A9',
     );
     if (result == null || !mounted) return;
     final point = LatLng(asDouble(result['lat']), asDouble(result['lon']));
@@ -704,16 +708,11 @@ class _CaptainAvailabilityViewState
     );
   }
 
+  /// Compact header: name, notification bell and a single large status button.
   Widget _availabilityCard() {
-    final point = _point;
-    final locationLine = point != null
-        ? 'موقعك الحالي: ${point.latitude.toStringAsFixed(4)}, '
-              '${point.longitude.toStringAsFixed(4)}'
-        : _locating
-        ? 'جارٍ تحديد موقعك...'
-        : LocationService.message(_locationFailure ?? LocationFailure.unknown);
+    final name = ref.watch(sessionProvider)?['name']?.toString() ?? 'المندوب';
     return Container(
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(14),
@@ -727,81 +726,160 @@ class _CaptainAvailabilityViewState
         ],
       ),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
         children: [
           Row(
             children: [
-              Container(
-                width: 10,
-                height: 10,
-                decoration: BoxDecoration(
-                  color: _isOnline ? const Color(0xFF00A868) : _muted,
-                  shape: BoxShape.circle,
-                ),
-              ),
-              const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  _isOnline
-                      ? 'متصل — تصلك الطلبات القريبة'
-                      : 'غير متصل — لن تصلك طلبات',
+                  'مرحباً، $name',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
-                    fontWeight: FontWeight.w700,
+                    fontWeight: FontWeight.w800,
+                    fontSize: 15,
                     color: _ink,
                   ),
                 ),
               ),
-              Switch(
-                value: _isOnline,
-                activeThumbColor: _green,
-                onChanged: _saving ? null : (value) => _save(online: value),
-              ),
+              const SizedBox(width: 4),
+              NotificationBell(iconColor: _ink, size: 20),
+              const SizedBox(width: 4),
+              _statusButton(),
             ],
           ),
-          Row(
-            children: [
-              const Icon(Icons.location_on_outlined, size: 15, color: _muted),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  locationLine,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 12, color: _muted),
-                ),
+          const SizedBox(height: 4),
+          _locationLine(),
+          Material(
+            color: Colors.transparent,
+            child: ExpansionTile(
+            key: const ValueKey('serviceRadiusTile'),
+            initiallyExpanded: _radiusExpanded,
+            tilePadding: EdgeInsets.zero,
+            childrenPadding: EdgeInsets.zero,
+            onExpansionChanged: (expanded) {
+              if (mounted) setState(() => _radiusExpanded = expanded);
+            },
+            title: Text(
+              'نطاق الخدمة: ${_km(_radiusKm)}',
+              style: const TextStyle(
+                fontWeight: FontWeight.w700,
+                fontSize: 12.5,
+                color: _ink,
               ),
-              IconButton(
-                visualDensity: VisualDensity.compact,
-                tooltip: 'إعادة تحديد الموقع',
-                onPressed: _locating ? null : () => _locate(post: true),
-                icon: const Icon(Icons.gps_fixed, size: 18),
-              ),
-            ],
-          ),
-          const Divider(height: 14),
-          Text(
-            'نطاق الخدمة: ${_km(_radiusKm)}',
-            style: const TextStyle(fontWeight: FontWeight.w700, color: _ink),
-          ),
-          Text(
-            'تظهر لك الطلبات داخل هذا النطاق '
-            '(المسموح من ${_km(_minRadius)} إلى ${_km(_maxRadius)}).',
-            style: const TextStyle(fontSize: 12, color: _muted),
-          ),
-          Slider(
-            value: _radiusKm.clamp(_minRadius, _maxRadius).toDouble(),
-            min: _minRadius,
-            max: _maxRadius,
-            divisions: ((_maxRadius - _minRadius) / 0.5).round().clamp(1, 400),
-            label: _km(_radiusKm),
-            activeColor: _green,
-            onChanged: _saving
-                ? null
-                : (value) => setState(() => _radiusKm = value),
-            onChangeEnd: (value) => _save(radiusKm: value),
+            ),
+            children: _radiusExpanded
+                ? [
+                    Text(
+                      'تظهر لك الطلبات داخل هذا النطاق '
+                      '(المسموح من ${_km(_minRadius)} إلى ${_km(_maxRadius)}).',
+                      style: const TextStyle(fontSize: 12, color: _muted),
+                    ),
+                    Slider(
+                      value: _radiusKm.clamp(_minRadius, _maxRadius).toDouble(),
+                      min: _minRadius,
+                      max: _maxRadius,
+                      divisions: ((_maxRadius - _minRadius) / 0.5).round().clamp(1, 400),
+                      label: _km(_radiusKm),
+                      activeColor: _green,
+                      onChanged: _saving
+                          ? null
+                          : (value) => setState(() => _radiusKm = value),
+                      onChangeEnd: (value) => _save(radiusKm: value),
+                    ),
+                  ]
+                : const [],
+            ),
           ),
         ],
       ),
+    );
+  }
+
+  Widget _statusButton() {
+    final active = _isOnline;
+    return Material(
+      color: active ? const Color(0xFF00A868) : _muted,
+      borderRadius: BorderRadius.circular(10),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: _saving ? null : () => _save(online: !active),
+        child: SizedBox(
+          height: 44,
+          width: 112,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              if (_saving)
+                const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Colors.white,
+                  ),
+                )
+              else
+                Icon(
+                  active ? Icons.power_settings_new : Icons.power_off,
+                  size: 17,
+                  color: Colors.white,
+                ),
+              const SizedBox(width: 5),
+              Flexible(
+                child: Text(
+                  active ? 'متصل' : 'غير متصل',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w800,
+                    fontSize: 12.5,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _locationLine() {
+    final point = _point;
+    final text = point != null
+        ? 'موقعك: ${point.latitude.toStringAsFixed(3)}، ${point.longitude.toStringAsFixed(3)}'
+        : _locating
+            ? 'جارٍ تحديد موقعك...'
+            : LocationService.message(_locationFailure ?? LocationFailure.unknown);
+    return Row(
+      children: [
+        const Icon(Icons.location_on_outlined, size: 14, color: _muted),
+        const SizedBox(width: 5),
+        Expanded(
+          child: Text(
+            text,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 11.5, color: _muted),
+          ),
+        ),
+        IconButton(
+          visualDensity: VisualDensity.compact,
+          padding: EdgeInsets.zero,
+          tooltip: 'إعادة تحديد الموقع',
+          onPressed: _locating ? null : () => _locate(post: true),
+          icon: const Icon(Icons.gps_fixed, size: 17),
+        ),
+        if (_locationFailure == LocationFailure.permissionDeniedForever)
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            padding: EdgeInsets.zero,
+            tooltip: 'فتح إعدادات التطبيق',
+            onPressed: () => LocationService.openSettings(),
+            icon: const Icon(Icons.settings, size: 17),
+          ),
+      ],
     );
   }
 

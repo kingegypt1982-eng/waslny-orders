@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wasalny_orders/core/api_client.dart';
 import 'package:wasalny_orders/core/location_service.dart';
 import 'package:wasalny_orders/screens/captain_availability_screen.dart';
+import 'package:wasalny_orders/screens/notifications_screen.dart';
 
 const _here = LatLng(30.05, 31.24);
 
@@ -51,7 +52,7 @@ void main() {
       location: location,
     );
 
-    expect(find.text('فتح إعدادات التطبيق'), findsOneWidget);
+    expect(find.byTooltip('فتح إعدادات التطبيق'), findsOneWidget);
     expect(find.textContaining('إعدادات الهاتف'), findsWidgets);
   });
 
@@ -113,10 +114,59 @@ void main() {
     final api = _FakeApi(await _preferences());
     await _pumpAvailability(tester, api);
 
+    // The radius tile starts collapsed; open it before checking the band.
+    await tester.tap(find.textContaining('نطاق الخدمة'));
+    await tester.pumpAndSettle();
     expect(
       find.textContaining('(المسموح من 0.5 كم إلى 15 كم)'),
       findsOneWidget,
     );
+  });
+
+  testWidgets('compact header shows the bell and a collapsed radius', (
+    tester,
+  ) async {
+    await _pumpAvailability(tester, _FakeApi(await _preferences()));
+
+    expect(find.byType(NotificationBell), findsOneWidget);
+    expect(find.text('متصل'), findsOneWidget);
+    expect(find.textContaining('نطاق الخدمة'), findsOneWidget);
+    expect(find.byType(Slider), findsNothing);
+  });
+
+  testWidgets('header fits a 360px screen without overflow', (tester) async {
+    await _pumpAvailability(
+      tester,
+      _FakeApi(await _preferences()),
+      size: const Size(360, 740),
+    );
+
+    expect(tester.takeException(), isNull);
+    expect(find.byType(NotificationBell), findsOneWidget);
+    expect(find.text('متصل'), findsOneWidget);
+  });
+
+  testWidgets('radius tile expands and collapses during the session', (
+    tester,
+  ) async {
+    await _pumpAvailability(tester, _FakeApi(await _preferences()));
+    expect(find.byType(Slider), findsNothing);
+    await tester.tap(find.textContaining('نطاق الخدمة'));
+    await tester.pumpAndSettle();
+    expect(find.byType(Slider), findsOneWidget);
+
+    await tester.tap(find.textContaining('نطاق الخدمة'));
+    await tester.pumpAndSettle();
+    expect(find.byType(Slider), findsNothing);
+  });
+
+  testWidgets('the status button switches online state', (tester) async {
+    await _pumpAvailability(tester, _FakeApi(await _preferences()));
+
+    await tester.tap(find.text('متصل'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('غير متصل'), findsOneWidget);
   });
 
   testWidgets('home shows the wallet balance and minimum above the feed', (
@@ -171,7 +221,7 @@ void main() {
     final api = _FakeApi(await _preferences());
     await _pumpAvailability(tester, api);
 
-    await tester.tap(find.byType(Switch));
+    await tester.tap(find.text('متصل'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 30));
 
@@ -387,7 +437,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 60));
 
-    expect(find.textContaining('موقعك الحالي: 30.0500, 31.2400'), findsOneWidget);
+    expect(find.textContaining('موقعك: 30.050، 31.240'), findsOneWidget);
     expect(find.text('قبول الطلب'), findsOneWidget);
   });
 
@@ -417,7 +467,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 60));
 
-    expect(find.textContaining('موقعك الحالي: 30.1000, 31.3000'), findsOneWidget);
+    expect(find.textContaining('موقعك: 30.100، 31.300'), findsOneWidget);
     expect(
       api.postBodies.where((body) => body['path'] == '/captains/location'),
       isNotEmpty,
@@ -456,8 +506,9 @@ Future<void> _pumpAvailability(
   _FakeApi api, {
   int countdownSeconds = kOfferCountdownSeconds,
   _FakeLocation? location,
+  Size size = const Size(800, 1600),
 }) async {
-  tester.view.physicalSize = const Size(800, 1600);
+  tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
@@ -617,6 +668,12 @@ class _FakeApi extends ApiClient {
       'path': path,
       if (data is Map) ...Map<String, dynamic>.from(data),
     });
+    if (path == '/captains/me/availability' && data is Map) {
+      if (data['isOnline'] is bool) profile['isOnline'] = data['isOnline'];
+      if (data['serviceRadiusKm'] is num) {
+        profile['serviceRadiusKm'] = data['serviceRadiusKm'];
+      }
+    }
     return <String, dynamic>{};
   }
 }
