@@ -28,3 +28,5 @@ backups/
 .vscode/
 
 config/firebase-service-account.json
+
+.firebase/
