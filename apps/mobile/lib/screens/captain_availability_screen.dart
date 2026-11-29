@@ -157,11 +157,29 @@ class _CaptainAvailabilityViewState
     super.dispose();
   }
 
-  /// Coming back from the background re-fetches the feed so offers that
-  /// expired while we were away are dropped and new ones appear.
+  /// Location updates stop while the app is in the background, matching the
+  /// privacy policy: location is used only while the app is in use.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _refresh(silent: true);
+    if (state == AppLifecycleState.resumed) {
+      _heartbeatTimer ??= Timer.periodic(widget.heartbeatInterval, (_) {
+        if (mounted) _locate(post: true);
+      });
+      _pollTimer ??= Timer.periodic(widget.pollInterval, (_) {
+        if (mounted) _refresh(silent: true);
+      });
+      _refresh(silent: true);
+      _locate(post: true);
+      return;
+    }
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.detached) {
+      _heartbeatTimer?.cancel();
+      _heartbeatTimer = null;
+      _pollTimer?.cancel();
+      _pollTimer = null;
+    }
   }
 
   /// Resolves the device position; on success it also becomes the captain's
@@ -671,6 +689,12 @@ class _CaptainAvailabilityViewState
                     onPressed: () => _locate(),
                     icon: const Icon(Icons.refresh, size: 17),
                     label: const Text('إعادة المحاولة'),
+                  ),
+                if (failure == LocationFailure.permissionDeniedForever)
+                  TextButton.icon(
+                    onPressed: () => LocationService.openSettings(),
+                    icon: const Icon(Icons.settings, size: 17),
+                    label: const Text('فتح إعدادات التطبيق'),
                   ),
               ],
             ),

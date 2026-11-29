@@ -39,6 +39,48 @@ void main() {
     );
   });
 
+  testWidgets('permanently denied location offers the settings shortcut', (
+    tester,
+  ) async {
+    final location = _FakeLocation()
+      ..point = null
+      ..failure = LocationFailure.permissionDeniedForever;
+    await _pumpAvailability(
+      tester,
+      _FakeApi(await _preferences()),
+      location: location,
+    );
+
+    expect(find.text('فتح إعدادات التطبيق'), findsOneWidget);
+    expect(find.textContaining('إعدادات الهاتف'), findsWidgets);
+  });
+
+  testWidgets('location heartbeat stops while the app is in background', (
+    tester,
+  ) async {
+    addTearDown(
+      () => tester.binding.handleAppLifecycleStateChanged(
+        AppLifecycleState.resumed,
+      ),
+    );
+    final location = _FakeLocation();
+    await _pumpAvailability(
+      tester,
+      _FakeApi(await _preferences()),
+      location: location,
+    );
+    await tester.pump(const Duration(seconds: 1));
+    final before = location.calls;
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump(const Duration(seconds: 90));
+    expect(location.calls, before);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump(const Duration(seconds: 30));
+    expect(location.calls, greaterThan(before));
+  });
+
   testWidgets('feed lists nearby orders nearest first with net earnings', (
     tester,
   ) async {

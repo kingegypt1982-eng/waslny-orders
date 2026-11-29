@@ -59,7 +59,8 @@ class CaptainTripScreen extends ConsumerStatefulWidget {
   ConsumerState<CaptainTripScreen> createState() => _CaptainTripScreenState();
 }
 
-class _CaptainTripScreenState extends ConsumerState<CaptainTripScreen> {
+class _CaptainTripScreenState extends ConsumerState<CaptainTripScreen>
+    with WidgetsBindingObserver {
   static const _pollInterval = Duration(seconds: 10);
   static const _heartbeatInterval = Duration(seconds: 20);
   static const _activeTripStatuses = <String>{
@@ -102,6 +103,7 @@ class _CaptainTripScreenState extends ConsumerState<CaptainTripScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _load();
     _timer = Timer.periodic(_pollInterval, (_) {
       if (!mounted || _busy || _loading) return;
@@ -116,7 +118,34 @@ class _CaptainTripScreenState extends ConsumerState<CaptainTripScreen> {
   }
 
   @override
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _heartbeatTimer ??= Timer.periodic(_heartbeatInterval, (_) {
+        _sendHeartbeat();
+      });
+      _timer ??= Timer.periodic(_pollInterval, (_) {
+        if (!mounted || _busy || _loading) return;
+        _load(silent: true);
+      });
+      _load(silent: true);
+      _sendHeartbeat();
+      return;
+    }
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.detached) {
+      // No location heartbeat or polling while the app is in the background.
+      _heartbeatTimer?.cancel();
+      _heartbeatTimer = null;
+      _timer?.cancel();
+      _timer = null;
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
     _heartbeatTimer?.cancel();
     _ratingComment.dispose();

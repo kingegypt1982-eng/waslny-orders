@@ -26,6 +26,8 @@ import 'screens/reset_password_screen.dart';
 import 'screens/splash_screen.dart';
 
 final _fcmMessengerKey = GlobalKey<ScaffoldMessengerState>();
+final fcmPermissionRequest = ValueNotifier<Completer<bool>?>(null);
+bool _fcmPromptShown = false;
 
 void bootstrap() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -241,6 +243,21 @@ final routerProvider = Provider<GoRouter>((ref) {
   return router;
 });
 
+/// Explains why a captain needs notifications before asking the OS permission.
+/// Declining only disables chat/push; NestJS login, orders and wallet still work.
+Future<void> prepareFcmForCaptain(WidgetRef ref) async {
+  if (!kFcmEnabled || _fcmPromptShown) return;
+  _fcmPromptShown = true;
+  final completer = Completer<bool>();
+  fcmPermissionRequest.value = completer;
+  final accepted = await completer.future;
+  fcmPermissionRequest.value = null;
+  if (!accepted) return;
+  final fcm = ref.read(fcmServiceProvider);
+  await fcm.initialize();
+  await fcm.registerTokenOnLogin();
+}
+
 class WasalnyApp extends ConsumerWidget {
   const WasalnyApp({super.key});
 
@@ -250,13 +267,12 @@ class WasalnyApp extends ConsumerWidget {
     ref.listen(sessionProvider, (previous, next) {
       ref.read(authRevisionProvider).bump();
       if (!kFcmEnabled) return;
-      final fcm = ref.read(fcmServiceProvider);
       if (previous == null && next != null &&
           next['role']?.toString() == 'CAPTAIN') {
-        // NestJS login just completed: register this device's FCM token.
-        unawaited(fcm.initialize().then((_) => fcm.registerTokenOnLogin()));
+        // NestJS login just completed: explain, then register the device token.
+        unawaited(prepareFcmForCaptain(ref));
       } else if (previous != null && next == null) {
-        unawaited(fcm.clearTokenOnLogout());
+        unawaited(ref.read(fcmServiceProvider).clearTokenOnLogout());
       }
     });
     ref.listen(unauthorizedProvider, (_, _) {
@@ -272,12 +288,6 @@ class WasalnyApp extends ConsumerWidget {
 
       final fcmService = ref.read(fcmServiceProvider);
       final session = ref.read(sessionProvider);
-      unawaited(fcmService.initialize().then((_) async {
-        if (session != null && session['role']?.toString() == 'CAPTAIN') {
-          await fcmService.registerTokenOnLogin();
-        }
-      }));
-
       final navData = fcmService.consumePendingNavigation();
       if (navData == null) return;
 
@@ -293,7 +303,13 @@ class WasalnyApp extends ConsumerWidget {
 
     // firebase_messaging does not raise a system notification while the app is
     // in the foreground, so surface the message as an in-app banner.
-    return ValueListenableBuilder<RemoteMessage?>(
+    return ValueListenableBuilder<Completer<bool>?>(
+      valueListenable: fcmPermissionRequest,
+      builder: (context, request, child) {
+        if (request == null) return child!;
+        return _FcmPermissionPrompt(request: request, child: child!);
+      },
+      child: ValueListenableBuilder<RemoteMessage?>(
       valueListenable: ref.read(fcmServiceProvider).foregroundMessage,
       builder: (context, message, child) {
         if (kFcmEnabled && message != null) {
@@ -354,6 +370,53 @@ class WasalnyApp extends ConsumerWidget {
           routerConfig: router,
         ),
       ),
+    ),
     );
   }
+}
+
+/// Shows a short Arabic explanation, then asks the OS for notification access.
+/// Declining only disables chat/push; the rest of the app keeps working.
+class _FcmPermissionPrompt extends StatefulWidget {
+  const _FcmPermissionPrompt({required this.request, required this.child});
+  final Completer<bool> request;
+  final Widget child;
+
+  @override
+  State<_FcmPermissionPrompt> createState() => _FcmPermissionPromptState();
+}
+
+class _FcmPermissionPromptState extends State<_FcmPermissionPrompt> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final accepted = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => Directionality(
+          textDirection: TextDirection.rtl,
+          child: AlertDialog(
+            title: const Text('إشعارات الطلبات'),
+            content: const Text(
+              'نحتاج إذن الإشعارات لإعلامك بالطلبات الجديدة وتحديثات الرحلات. يمكنك الرفض وسيستمر التطبيق في العمل دون إشعارات.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: const Text('لاحقاً'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dialogContext, true),
+                child: const Text('سماح'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (!widget.request.isCompleted) widget.request.complete(accepted == true);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }

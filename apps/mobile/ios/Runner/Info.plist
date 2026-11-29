@@ -47,8 +47,12 @@
 			</array>
 		</dict>
 	</dict>
+	<key>NSCameraUsageDescription</key>
+	<string>تُستخدم الكاميرا لالتقاط صور المستندات وإثبات التسليم عند طلبك. / The camera is used to capture documents and delivery proofs when you choose to upload them.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>تُستخدم معرض الصور لاختيار صور المستندات وإثبات التسليم. / The photo library is used to pick document and delivery proof images.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>يستخدم التطبيق موقعك لعرض الطلبات القريبة منك ولإرسال موقعك أثناء توصيل الطلب.</string>
+	<string>يستخدم وصلني موقعك أثناء استخدام التطبيق فقط لعرض الطلبات القريبة ومتابعة الرحلة. لا نطلب الموقع في الخلفية. / Waslny uses your location only while the app is in use to show nearby orders and track trips; we do not request background location.</string>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
 	<key>UILaunchStoryboardName</key>

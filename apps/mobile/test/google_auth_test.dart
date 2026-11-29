@@ -165,6 +165,7 @@ void main() {
         MaterialApp(
           home: Scaffold(
             body: GoogleSignInButton(
+              clientId: 'test-web-client-id.apps.googleusercontent.com',
               label: 'Continue with Google',
               onIdToken: (token) async => received = token,
             ),
@@ -188,6 +189,7 @@ void main() {
         MaterialApp(
           home: Scaffold(
             body: GoogleSignInButton(
+              clientId: 'test-web-client-id.apps.googleusercontent.com',
               label: 'Continue with Google',
               onIdToken: (_) async {},
               onCancel: () => cancelled = true,
@@ -212,6 +214,7 @@ void main() {
         MaterialApp(
           home: Scaffold(
             body: GoogleSignInButton(
+              clientId: 'test-web-client-id.apps.googleusercontent.com',
               label: 'Continue with Google',
               onIdToken: (_) async {},
               onError: (error) => reported = error,
@@ -282,6 +285,9 @@ void main() {
         overrides: [
           preferencesProvider.overrideWithValue(preferences),
           apiClientProvider.overrideWithValue(api),
+          googleClientIdProvider.overrideWith(
+            (ref) async => 'test-web-client-id.apps.googleusercontent.com',
+          ),
         ],
         child: MaterialApp.router(routerConfig: router),
       ),
@@ -353,6 +359,9 @@ void main() {
           overrides: [
             preferencesProvider.overrideWithValue(preferences),
             apiClientProvider.overrideWithValue(api),
+            googleClientIdProvider.overrideWith(
+              (ref) async => 'test-web-client-id.apps.googleusercontent.com',
+            ),
           ],
           child: MaterialApp.router(routerConfig: router),
         ),
@@ -422,6 +431,9 @@ void main() {
         overrides: [
           preferencesProvider.overrideWithValue(preferences),
           apiClientProvider.overrideWithValue(api),
+          googleClientIdProvider.overrideWith(
+            (ref) async => 'test-web-client-id.apps.googleusercontent.com',
+          ),
         ],
         child: MaterialApp.router(routerConfig: router),
       ),
@@ -475,6 +487,9 @@ void main() {
         overrides: [
           preferencesProvider.overrideWithValue(preferences),
           apiClientProvider.overrideWithValue(api),
+          googleClientIdProvider.overrideWith(
+            (ref) async => 'test-web-client-id.apps.googleusercontent.com',
+          ),
         ],
         child: MaterialApp.router(routerConfig: router),
       ),
@@ -550,6 +565,9 @@ void main() {
         overrides: [
           preferencesProvider.overrideWithValue(preferences),
           apiClientProvider.overrideWithValue(api),
+          googleClientIdProvider.overrideWith(
+            (ref) async => 'test-web-client-id.apps.googleusercontent.com',
+          ),
         ],
         child: MaterialApp.router(routerConfig: router),
       ),

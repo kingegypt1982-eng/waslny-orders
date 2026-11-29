@@ -43,6 +43,9 @@ class LocationResult {
 abstract class LocationService {
   Future<LocationResult> current();
 
+  /// Opens the OS settings so a permanently denied permission can be restored.
+  static Future<bool> openSettings() => Geolocator.openAppSettings();
+
   /// Arabic, user-facing explanation for [failure].
   static String message(LocationFailure failure) => switch (failure) {
     LocationFailure.serviceDisabled =>
