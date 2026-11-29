@@ -1,5 +1,20 @@
 # DEV_NOTES
 
+## Routing providers (OpenRouteService)
+
+الواجهة `RoutingProvider` في `apps/api/src/routing/routing-provider.ts` تفصل الـ endpoints عن مزوّد المسارات. التنفيذ الحالي:
+
+- `OrsRoutingProvider`: يستخدم OpenRouteService (profile `driving-car`) للاتجاهات وORS Pelias للترميز الجغرافي. الإحداثيات تُرسل لـORS بترتيب `[longitude, latitude]`.
+- `StraightLineRoutingProvider`: احتياطي离线 يحسب haversine ومسافة خط مستقيم ويضع `approximate=true`.
+
+الاختيار عبر `ROUTING_PROVIDER` (الافتراضي `ors`). إن لم يكن `ORS_API_KEY` موجودًا أو كان المزوّد غير متاح، يعمل الاحتياطي تلقائيًا ولا يفشل الإقلاع. لا يُطبع المفتاح ولا روابط ORS في اللوج.
+
+حدود الخطة المجانية المتوقعة: ~2000 طلب/day و~40/دقيقة للاتجاهات. الكاش في الذاكرة 15 دقيقة وبحد أقصى 500 مدخل، ويُحذّر اللوج عند 1500 طلب يوميًا تقريبًا.
+
+لإضافة مزوّد جديد: نفّذ `RoutingProvider` في ملف جديد، سجّله في `RoutingModule`، واختر اسمه في `ROUTING_PROVIDER`؛ لا حاجة لتغيير الـ controller أو تطبيق Flutter.
+
+متغيرات البيئة: `ORS_API_KEY` (سري على Railway فقط)، `ROUTING_PROVIDER`، `ROUTING_BBOX` بصيغة `minLat,minLng,maxLat,maxLng` (الافتراضي يغطي مصر والمناطق المجاورة).
+
 - **سبب التلف:** أدّى انقطاع التيار الكهربائي (حدث Windows Kernel-Power 41 بتاريخ 2026-10-17 08:32:50) إلى عدم تفريغ المخازن المؤقتة للملفات، فتحوّل محتوى `apps/mobile/lib/screens.dart` (92935 بايت) و `apps/mobile/test/captain_documents_test.dart` (7236 بايت) إلى أصفار (NUL) بالكامل. تمّت الاستعادة بنجاح من لقطات opencode المخزّنة في مستودع snapshot كـ git blob.
 - **الوقاية:** تفعيل الحفظ التلقائي للمحرر، وتكرار عمل `git commit` على فرع feature بدل ترك تغييرات كبيرة غير مثبّتة، والتحقّق من `git status` قبل إغلاق الجهاز.
 

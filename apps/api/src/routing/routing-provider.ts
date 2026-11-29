@@ -3,11 +3,26 @@ export interface RoutePoint {
   lng: number;
 }
 
+export type RoutingProviderId = 'ors' | 'fallback';
+
+export type FallbackReason =
+  | 'NO_KEY'
+  | 'PROVIDER_DISABLED'
+  | 'ORS_AUTH'
+  | 'ORS_RATE_LIMIT'
+  | 'ORS_TIMEOUT'
+  | 'ORS_NO_ROUTE'
+  | 'ORS_ERROR';
+
 export interface RoutePreview {
   distanceMeters: number;
   durationSeconds: number;
   points: RoutePoint[];
   approximate: boolean;
+  /** Which provider actually produced this preview (never a secret). */
+  provider: RoutingProviderId;
+  /** Present only when the straight-line fallback was used. */
+  fallbackReason?: FallbackReason;
 }
 
 export interface PlaceResult {
@@ -20,6 +35,13 @@ export interface PlaceResult {
 export interface PlaceSearchResult {
   items: PlaceResult[];
   degraded: boolean;
+}
+
+export interface RoutingStatus {
+  provider: RoutingProviderId;
+  keyConfigured: boolean;
+  dailyCalls: number;
+  lastFailureReason: FallbackReason | null;
 }
 
 export class RoutingFailure extends Error {}

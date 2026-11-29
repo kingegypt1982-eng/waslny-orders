@@ -39,6 +39,7 @@ export class StraightLineRoutingProvider extends RoutingProvider {
       durationSeconds: Math.round((meters / 1000 / 30) * 3600),
       points: stops,
       approximate: true,
+      provider: 'fallback',
     };
   }
 

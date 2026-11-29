@@ -1,4 +1,5 @@
 import { Type } from 'class-transformer';
+import { routingEnv } from '../env';
 import {
   ArrayMaxSize,
   IsArray,
@@ -11,7 +12,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 
-const bbox = (process.env.ROUTING_BBOX ?? '20,24,34,38')
+const bbox = routingEnv('ROUTING_BBOX', '20,24,34,38')
   .split(',')
   .map((value) => Number(value.trim()));
 const [MIN_LAT, MIN_LNG, MAX_LAT, MAX_LNG] =
