@@ -16,13 +16,14 @@ import { TopupsModule } from './topups/topups.module';
 import { PoliciesModule } from './policies/policies.module';
 import { FirebaseModule } from './firebase/firebase.module';
 import { AdminNotificationsModule } from './admin-notifications/admin-notifications.module';
+import { RoutingModule } from './routing/routing.module';
 
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
     ScheduleModule.forRoot(),
     ThrottlerModule.forRoot([{ name: 'default', ttl: 60_000, limit: 100 }]),
-    PrismaModule, RedisModule, AuthModule, OrdersModule, CaptainsModule, AdminModule, NotificationsModule, TopupsModule, PoliciesModule, FirebaseModule, AdminNotificationsModule,
+    PrismaModule, RedisModule, AuthModule, OrdersModule, CaptainsModule, AdminModule, NotificationsModule, TopupsModule, PoliciesModule, FirebaseModule, AdminNotificationsModule, RoutingModule,
   ],
   controllers: [AppController],
   providers: [AppService, { provide: APP_GUARD, useClass: ThrottlerGuard }],
