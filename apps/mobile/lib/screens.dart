@@ -2467,6 +2467,7 @@ class _CreateOrderScreenState extends ConsumerState<CreateOrderScreen> {
 
   Widget _routeCard() {
     final points = _route?.points ?? const <LatLng>[];
+    final isFallback = _route?.isFallback ?? true;
     final center = points.isNotEmpty
         ? points.first
         : (_pickup ?? _delivery ?? _cairo);
@@ -2501,7 +2502,13 @@ class _CreateOrderScreenState extends ConsumerState<CreateOrderScreen> {
               if (points.length > 1)
                 PolylineLayer(
                   polylines: [
-                    Polyline(points: points, color: _green, strokeWidth: 4),
+                    Polyline(
+                      points: points,
+                      color: _green,
+                      strokeWidth: 4,
+                      // A straight-line fallback must not look like a real road.
+                      pattern: routePattern(isFallback),
+                    ),
                   ],
                 ),
               MarkerLayer(
@@ -2561,7 +2568,7 @@ class _CreateOrderScreenState extends ConsumerState<CreateOrderScreen> {
                 child: Text(
                   '${(_route!.distanceMeters / 1000).toStringAsFixed(1)} كم · '
                   '${(_route!.durationSeconds / 60).round()} دقيقة'
-                  '${_route!.approximate ? ' (تقريبي)' : ''}',
+                  '${isFallback ? ' (تقريبي)' : ''}',
                   style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
                 ),
               ),

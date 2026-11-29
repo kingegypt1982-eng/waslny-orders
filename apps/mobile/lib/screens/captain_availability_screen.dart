@@ -121,6 +121,7 @@ class _CaptainAvailabilityViewState
   bool _radiusExpanded = false;
   List<LatLng> _routePoints = const [];
   String? _routeOrderId;
+  bool _routeApproximate = false;
 
   bool _loading = true;
   bool _saving = false;
@@ -532,6 +533,7 @@ class _CaptainAvailabilityViewState
       setState(() {
         _routePoints = preview.points;
         _routeOrderId = id;
+        _routeApproximate = preview.isFallback;
       });
     } catch (_) {
       // Route is optional; the offer card still works without it.
@@ -606,6 +608,7 @@ class _CaptainAvailabilityViewState
                     points: _routePoints,
                     color: _green,
                     strokeWidth: 4,
+                    pattern: routePattern(_routeApproximate),
                   ),
                 ],
               ),

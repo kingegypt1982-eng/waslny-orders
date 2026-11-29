@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:latlong2/latlong.dart';
@@ -26,6 +27,8 @@ class _FakeApi extends ApiClient {
         'distanceMeters': 4200,
         'durationSeconds': 900,
         'approximate': true,
+        'provider': 'fallback',
+        'fallbackReason': 'ORS_AUTH',
       };
     }
     if (path == '/orders/quote') {
@@ -50,7 +53,7 @@ class _FakeApi extends ApiClient {
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
-  test('RoutePreview maps ORS points and approximate flag', () {
+  test('RoutePreview maps provider and fallback reason', () {
     final route = RoutePreview.fromMap({
       'points': [
         {'lat': 30.0, 'lng': 31.0},
@@ -58,10 +61,24 @@ void main() {
       'distanceMeters': 1200,
       'durationSeconds': 300,
       'approximate': true,
+      'provider': 'fallback',
+      'fallbackReason': 'ORS_AUTH',
     });
     expect(route.points.first.latitude, 30.0);
     expect(route.points.first.longitude, 31.0);
     expect(route.approximate, isTrue);
+    expect(route.provider, 'fallback');
+    expect(route.fallbackReason, 'ORS_AUTH');
+    expect(route.isFallback, isTrue);
+  });
+
+  test('fallback routes get a dotted pattern, real routes stay solid', () {
+    final dotted = routePattern(true);
+    final solid = routePattern(false);
+
+    expect(dotted, isA<StrokePattern>());
+    expect(dotted.spacingFactor, isNotNull);
+    expect(solid.spacingFactor, isNull);
   });
 
   test('ApiRoutingClient posts coordinates to the protected preview endpoint',
@@ -79,7 +96,8 @@ void main() {
       body['pickup'],
       {'lat': 30.0444, 'lng': 31.2357},
     );
-    expect(preview.approximate, isTrue);
+    expect(preview.provider, 'fallback');
+    expect(preview.fallbackReason, 'ORS_AUTH');
     expect(preview.points, hasLength(2));
   });
 

@@ -1,20 +1,33 @@
+import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:latlong2/latlong.dart';
 
 import 'api_client.dart';
+
+/// A degraded route must never look like a real road on the map.
+StrokePattern routePattern(bool fallback) => fallback
+    ? const StrokePattern.dotted()
+    : const StrokePattern.solid();
 
 class RoutePreview {
   final List<LatLng> points;
   final int distanceMeters;
   final int durationSeconds;
   final bool approximate;
+  final String provider;
+  final String? fallbackReason;
 
   const RoutePreview({
     required this.points,
     required this.distanceMeters,
     required this.durationSeconds,
     required this.approximate,
+    this.provider = 'fallback',
+    this.fallbackReason,
   });
+
+  /// Falls back for older API responses that predate the `provider` field.
+  bool get isFallback => provider != 'ors' || approximate;
 
   factory RoutePreview.fromMap(Map<String, dynamic> data) => RoutePreview(
         points: (data['points'] as List<dynamic>? ?? [])
@@ -29,6 +42,8 @@ class RoutePreview {
         distanceMeters: (data['distanceMeters'] as num?)?.toInt() ?? 0,
         durationSeconds: (data['durationSeconds'] as num?)?.toInt() ?? 0,
         approximate: data['approximate'] == true,
+        provider: data['provider'] == 'ors' ? 'ors' : 'fallback',
+        fallbackReason: data['fallbackReason']?.toString(),
       );
 }
 
