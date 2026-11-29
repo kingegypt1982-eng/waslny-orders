@@ -30,16 +30,15 @@ final fcmPermissionRequest = ValueNotifier<Completer<bool>?>(null);
 bool _fcmPromptShown = false;
 
 void bootstrap() {
-  WidgetsFlutterBinding.ensureInitialized();
-
   // A simple Arabic error screen instead of a white page on startup crashes.
-  FlutterError.onError = (details) {
-    FlutterError.presentError(details);
-    _showFatalScreen();
-  };
-
+  // Binding initialization must happen in the same zone that calls runApp.
   runZonedGuarded(
     () async {
+      WidgetsFlutterBinding.ensureInitialized();
+      FlutterError.onError = (details) {
+        FlutterError.presentError(details);
+        _showFatalScreen();
+      };
       final preferences = await SharedPreferences.getInstance();
       appLanguage.value = preferences.getString('app_language') == 'en'
           ? 'en'
