@@ -1,0 +1,95 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:latlong2/latlong.dart';
+
+import 'api_client.dart';
+
+class RoutePreview {
+  final List<LatLng> points;
+  final int distanceMeters;
+  final int durationSeconds;
+  final bool approximate;
+
+  const RoutePreview({
+    required this.points,
+    required this.distanceMeters,
+    required this.durationSeconds,
+    required this.approximate,
+  });
+
+  factory RoutePreview.fromMap(Map<String, dynamic> data) => RoutePreview(
+        points: (data['points'] as List<dynamic>? ?? [])
+            .whereType<Map<String, dynamic>>()
+            .map(
+              (point) => LatLng(
+                (point['lat'] as num).toDouble(),
+                (point['lng'] as num).toDouble(),
+              ),
+            )
+            .toList(),
+        distanceMeters: (data['distanceMeters'] as num?)?.toInt() ?? 0,
+        durationSeconds: (data['durationSeconds'] as num?)?.toInt() ?? 0,
+        approximate: data['approximate'] == true,
+      );
+}
+
+abstract class RoutingClient {
+  Future<RoutePreview> preview(LatLng pickup, LatLng dropoff);
+  Future<String?> reverse(LatLng point);
+  Future<List<Map<String, dynamic>>> search(
+    String query, {
+    LatLng? near,
+  });
+}
+
+class ApiRoutingClient implements RoutingClient {
+  ApiRoutingClient(this._api);
+  final ApiClient _api;
+
+  @override
+  Future<RoutePreview> preview(LatLng pickup, LatLng dropoff) async {
+    final data = await _api.post(
+      '/routes/preview',
+      data: {
+        'pickup': {'lat': pickup.latitude, 'lng': pickup.longitude},
+        'dropoff': {'lat': dropoff.latitude, 'lng': dropoff.longitude},
+      },
+    );
+    return RoutePreview.fromMap(data);
+  }
+
+  @override
+  Future<String?> reverse(LatLng point) async {
+    final data = await _api.getMap(
+      '/geocode/reverse',
+      query: {
+        'lat': point.latitude.toStringAsFixed(6),
+        'lng': point.longitude.toStringAsFixed(6),
+      },
+    );
+    return data['label']?.toString();
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> search(
+    String query, {
+    LatLng? near,
+  }) async {
+    final data = await _api.getMap(
+      '/geocode/search',
+      query: {
+        'q': query,
+        if (near != null) ...{
+          'lat': near.latitude.toStringAsFixed(6),
+          'lng': near.longitude.toStringAsFixed(6),
+        },
+      },
+    );
+    return (data['items'] as List<dynamic>? ?? [])
+        .whereType<Map<String, dynamic>>()
+        .toList();
+  }
+}
+
+final routingClientProvider = Provider<RoutingClient>(
+  (ref) => ApiRoutingClient(ref.read(apiClientProvider)),
+);

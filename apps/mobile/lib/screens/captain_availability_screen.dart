@@ -12,6 +12,7 @@ import 'package:latlong2/latlong.dart';
 import '../core/api_client.dart';
 import '../core/json_utils.dart';
 import '../core/location_service.dart';
+import '../core/routing_service.dart';
 import 'notifications_screen.dart';
 import '../core/policy_acknowledgement.dart';
 import '../core/texts.dart';
@@ -118,6 +119,8 @@ class _CaptainAvailabilityViewState
 
   /// Session-only: the service-radius controls start collapsed.
   bool _radiusExpanded = false;
+  List<LatLng> _routePoints = const [];
+  String? _routeOrderId;
 
   bool _loading = true;
   bool _saving = false;
@@ -502,6 +505,7 @@ class _CaptainAvailabilityViewState
   void _focusOrder(Map<String, dynamic> order) {
     final id = order['id'] as String;
     setState(() => _highlightedId = id);
+    unawaited(_loadRouteFor(order));
     if (!_sheetController.isAttached) return;
     if (_sheetController.size < 0.5) {
       _sheetController.animateTo(
@@ -509,6 +513,28 @@ class _CaptainAvailabilityViewState
         duration: const Duration(milliseconds: 240),
         curve: Curves.easeOut,
       );
+    }
+  }
+
+  /// Loads a short route once per selected offer, never on location ticks.
+  Future<void> _loadRouteFor(Map<String, dynamic> order) async {
+    final from = _point;
+    final lat = asDoubleOrNull(order['pickupLatitude']);
+    final lng = asDoubleOrNull(order['pickupLongitude']);
+    if (from == null || lat == null || lng == null) return;
+    final id = order['id'] as String;
+    if (_routeOrderId == id && _routePoints.isNotEmpty) return;
+    try {
+      final preview = await ref
+          .read(routingClientProvider)
+          .preview(from, LatLng(lat, lng));
+      if (!mounted || _highlightedId != id) return;
+      setState(() {
+        _routePoints = preview.points;
+        _routeOrderId = id;
+      });
+    } catch (_) {
+      // Route is optional; the offer card still works without it.
     }
   }
 
@@ -573,6 +599,16 @@ class _CaptainAvailabilityViewState
               urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
               userAgentPackageName: 'com.waslny.orders',
             ),
+            if (_routePoints.length > 1)
+              PolylineLayer(
+                polylines: [
+                  Polyline(
+                    points: _routePoints,
+                    color: _green,
+                    strokeWidth: 4,
+                  ),
+                ],
+              ),
             if (point != null)
               CircleLayer(
                 circles: [
@@ -600,7 +636,9 @@ class _CaptainAvailabilityViewState
             ),
             RichAttributionWidget(
               attributions: [
-                TextSourceAttribution('© OpenStreetMap contributors'),
+                const TextSourceAttribution(
+                  '© openrouteservice.org by HeiGIT | Map data © OpenStreetMap contributors',
+                ),
               ],
             ),
           ],
