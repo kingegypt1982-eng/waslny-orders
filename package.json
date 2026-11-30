@@ -6,6 +6,7 @@
     "dev:api": "npm run start:dev --workspace api",
     "dev:admin": "npm run dev --workspace admin",
     "build:api": "npm run build --workspace api",
-    "build:admin": "npm run build --workspace admin"
+    "build:admin": "npm run build --workspace admin",
+    "test:catalog": "node --test packages/shared/vehicle-catalog.test.mjs"
   }
 }

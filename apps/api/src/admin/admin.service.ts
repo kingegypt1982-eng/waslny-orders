@@ -239,6 +239,7 @@ export class AdminService {
       'license-back': 'licenseBackDocument',
       vehicle: 'vehicleDocument',
       'vehicle-back': 'vehicleBackDocument',
+      'vehicle-photo': 'vehiclePhotoDocument',
       'profile-photo': 'profilePhotoDocument',
     } as const;
     const field = fields[type as keyof typeof fields];
@@ -294,7 +295,13 @@ export class AdminService {
         'nationalIdDocument', 'nationalIdBackDocument', 'licenseDocument',
         'licenseBackDocument', 'vehicleDocument', 'vehicleBackDocument', 'profilePhotoDocument',
       ] as const;
-      const missing = docFields.filter((field) => !current[field] || current[field] === 'PENDING_UPLOAD');
+      // Existing ACTIVE/SUSPENDED captains are never blocked by the newly added
+      // document; only pending or rejected applications must provide it.
+      const requiresVehiclePhoto = current.status === CaptainStatus.PENDING || current.status === CaptainStatus.REJECTED;
+      const required: readonly (keyof typeof current)[] = requiresVehiclePhoto
+        ? [...docFields, 'vehiclePhotoDocument']
+        : docFields;
+      const missing = required.filter((field) => !current[field] || current[field] === 'PENDING_UPLOAD');
       if (missing.length) {
         throw new UnprocessableEntityException(
           `Cannot approve: ${missing.length} required document(s) have not been uploaded`,

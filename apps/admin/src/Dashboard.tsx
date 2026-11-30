@@ -3,7 +3,8 @@ import { Link, NavLink, Navigate, Outlet, Route, Routes, useLocation, useNavigat
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Activity, ArrowRight, ArrowUpRight, Bike, Boxes, Check, ChevronDown, CircleDollarSign, ClipboardList, Download, Eye, LayoutDashboard, LifeBuoy, Menu, MoreHorizontal, Search, Settings2, ShieldCheck, Users, WalletCards, X } from 'lucide-react'
 import './dashboard.css'
-import { applicationReviewLabel, isDocUploaded } from './labels'
+import { applicationReviewLabel, captainDocFields, isDocUploaded } from './labels'
+import { vehicleBrandLabel, vehicleModelLabel } from './vehicle-catalog'
 import TopUpsPage from './TopUpsPage'
 import NotificationsBell from './NotificationsBell'
 import { API_BASE_URL } from './api-config'
@@ -25,7 +26,7 @@ type Order = { id: string; reference: string; status: string; pickupLabel: strin
 type Captain = {
   id: string; status: string; vehicleType: string; vehiclePlate: string; createdAt: string
   nationalIdDocument: string; nationalIdBackDocument?: string; licenseDocument: string; licenseBackDocument?: string
-  vehicleDocument: string; vehicleBackDocument?: string; profilePhotoDocument?: string
+  vehicleDocument: string; vehicleBackDocument?: string; vehiclePhotoDocument?: string; profilePhotoDocument?: string
   nationalIdLast4?: string | null; dateOfBirth?: string | null; governorate?: string | null
   licenseNumber?: string | null; vehicleRegistrationNumber?: string | null
   vehicleMake?: string | null; vehicleModel?: string | null; vehicleColor?: string | null
@@ -212,16 +213,6 @@ function OrdersPage() {
   const statuses = ['PENDING', 'SEARCHING_CAPTAIN', 'ACCEPTED', 'ARRIVED_AT_PICKUP', 'PICKED_UP', 'ON_THE_WAY', 'DELIVERED', 'COMPLETED', 'CANCELLED']
   return <><Heading eyebrow="DELIVERY OPERATIONS" title="Orders" description="Track every shipment from pickup request to completion." action={<button className="button button-outline" onClick={() => window.print()}><Download size={15} /> Export orders</button>} /><QueryError error={orders.error} retry={orders.refetch} /><QueryError error={actionError ? { message: actionError } : null} retry={() => setActionError('')} /><section className="panel table-panel"><Toolbar value={search} setValue={setSearch} placeholder="Search by order, place, or client" /><div className="table-scroll"><table><thead><tr><th>ORDER</th><th>ROUTE</th><th>CLIENT</th><th>VALUE</th><th>STATUS</th><th>CAPTAIN</th></tr></thead><tbody>{filtered.map((row) => <tr key={row.id}><td><strong className="mono">{row.reference}</strong></td><td><div className="route-cell"><span>{row.pickupLabel}</span><span>{row.deliveryLabel}</span></div></td><td>{row.client?.name ?? '—'}</td><td className="amount">{money(row.price)}</td><td><select aria-label={`Change ${row.reference} status`} className="table-select" value={row.status} disabled={!editable || update.isPending} onChange={(event) => update.mutate({ id: row.id, changes: { status: event.target.value } })}>{statuses.map((status) => <option key={status} value={status}>{status.replaceAll('_', ' ')}</option>)}</select></td><td><select aria-label={`Assign ${row.reference} captain`} className="table-select captain-select" value={row.captain?.id ?? ''} disabled={!editable || update.isPending} onChange={(event) => update.mutate({ id: row.id, changes: { captainId: event.target.value } })}><option value="">Unassigned</option>{(captains.data ?? []).filter((captain) => captain.status === 'ACTIVE').map((captain) => <option key={captain.user.id} value={captain.user.id}>{captain.user.name}</option>)}</select></td></tr>)}</tbody></table></div>{!orders.error && filtered.length === 0 && <div className="empty-inline">{orders.isPending ? 'Loading…' : 'No orders match this search.'}</div>}</section></>
 }
-const captainDocFields = [
-  ['identity', 'National ID (front)', 'nationalIdDocument'],
-  ['identity-back', 'National ID (back)', 'nationalIdBackDocument'],
-  ['license', 'Driving license (front)', 'licenseDocument'],
-  ['license-back', 'Driving license (back)', 'licenseBackDocument'],
-  ['vehicle', 'Vehicle registration (front)', 'vehicleDocument'],
-  ['vehicle-back', 'Vehicle registration (back)', 'vehicleBackDocument'],
-  ['profile-photo', 'Profile photo', 'profilePhotoDocument'],
-] as const
-
 function useAuthBlobUrl(userId: string, docType: string, uploaded: boolean) {
   const [url, setUrl] = useState<string | null>(null)
   const [state, setState] = useState<'idle' | 'loading' | 'ready' | 'missing' | 'error'>('idle')
@@ -318,8 +309,8 @@ function CaptainReviewPage() {
           <DetailItem label="Vehicle registration no." value={captain.vehicleRegistrationNumber} />
           <DetailItem label="Vehicle type" value={captain.vehicleType} />
           <DetailItem label="Plate" value={captain.vehiclePlate} />
-          <DetailItem label="Make" value={captain.vehicleMake} />
-          <DetailItem label="Model" value={captain.vehicleModel} />
+          <DetailItem label="Make" value={vehicleBrandLabel(captain.vehicleMake)} />
+          <DetailItem label="Model" value={vehicleModelLabel(captain.vehicleMake, captain.vehicleModel)} />
           <DetailItem label="Color" value={captain.vehicleColor} />
           <DetailItem label="Wallet" value={captain.user.wallet ? money(captain.user.wallet.balance) : null} />
           <DetailItem label="Approved at" value={captain.approvedAt ? new Date(captain.approvedAt).toLocaleString() : null} />
@@ -327,7 +318,7 @@ function CaptainReviewPage() {
         </div>
       </section>
       <section className="panel settings-panel">
-        <div className="panel-heading"><div><div className="panel-kicker">DOCUMENTS</div><h2>{missingDocs.length === 0 ? 'All 7 documents uploaded' : `${missingDocs.length} of 7 documents missing`}</h2></div></div>
+        <div className="panel-heading"><div><div className="panel-kicker">DOCUMENTS</div><h2>{missingDocs.length === 0 ? `All ${captainDocFields.length} documents uploaded` : `${missingDocs.length} of ${captainDocFields.length} documents missing`}</h2></div></div>
         <div className="doc-grid">
           {captainDocFields.map(([docType, label, field]) => (
             <DocumentTile key={docType} userId={userId} docType={docType} label={label} uploaded={isDocUploaded(captain[field as keyof Captain] as string | null | undefined)} />

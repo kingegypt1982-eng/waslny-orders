@@ -9,6 +9,7 @@ import { existsSync, createReadStream } from 'fs';
 import { mkdir, writeFile } from 'fs/promises';
 import { basename, dirname, join, resolve } from 'path';
 import { memoryStorage } from 'multer';
+import { CaptainStatus } from '@prisma/client';
 import { PrismaClientKnownRequestError } from '@prisma/client/runtime/library';
 import { CurrentUser, Roles } from '../auth/auth.decorators';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -18,6 +19,7 @@ import { RedisService } from '../redis/redis.module';
 import { NationalIdCryptoService } from './national-id-crypto.service';
 import { validateEgyptianNationalId } from './national-id.util';
 import { CaptainProfileUpdateDto } from './captain-profile.dto';
+import { normalizeVehicleMake, normalizeVehicleModel } from './vehicle-catalog';
 import { DEFAULT_MAX_RADIUS_KM, DEFAULT_MIN_RADIUS_KM } from '../orders/orders.constants';
 import { toPosixPath } from '../orders/proof-upload';
 import { FcmService } from '../firebase/fcm.service';
@@ -67,6 +69,14 @@ export class CaptainsController {
     if (!profile.vehicleType || !profile.vehiclePlate) missing.push('vehicle');
     if (!profile.vehicleMake || !profile.vehicleColor) missing.push('vehicleDetails');
     if (!profile.profilePhotoDocument || profile.profilePhotoDocument === 'PENDING_UPLOAD') missing.push('profilePhoto');
+    // The new document is only mandatory for applications that can still be
+    // approved; existing ACTIVE/SUSPENDED captains are not blocked by it.
+    if (
+      (profile.status === CaptainStatus.PENDING || profile.status === CaptainStatus.REJECTED) &&
+      (!profile.vehiclePhotoDocument || profile.vehiclePhotoDocument === 'PENDING_UPLOAD')
+    ) {
+      missing.push('vehiclePhoto');
+    }
     // GET routes must not create the settings row as a side effect. Fall back
     // to the schema defaults when the singleton row has never been created.
     const settings = await this.prisma.pricingSettings.findUnique({ where: { id: 'default' } });
@@ -159,10 +169,15 @@ export class CaptainsController {
       data.vehiclePlate = body.vehiclePlate.trim() || null;
     }
     if (body.vehicleMake !== undefined) {
-      data.vehicleMake = body.vehicleMake.trim() || null;
+      data.vehicleMake = normalizeVehicleMake(body.vehicleMake);
     }
     if (body.vehicleModel !== undefined) {
-      data.vehicleModel = body.vehicleModel.trim() || null;
+      data.vehicleModel = body.vehicleModel
+        ? normalizeVehicleModel(
+            (body.vehicleMake ? normalizeVehicleMake(body.vehicleMake) : null) ?? data.vehicleMake ?? '',
+            body.vehicleModel,
+          )
+        : null;
     }
     if (body.vehicleColor !== undefined) {
       data.vehicleColor = body.vehicleColor.trim() || null;
@@ -325,5 +340,6 @@ const documentFields = {
   'license-back': 'licenseBackDocument',
   vehicle: 'vehicleDocument',
   'vehicle-back': 'vehicleBackDocument',
+  'vehicle-photo': 'vehiclePhotoDocument',
   'profile-photo': 'profilePhotoDocument',
 } as const;

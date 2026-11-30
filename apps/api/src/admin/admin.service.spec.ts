@@ -358,6 +358,16 @@ describe('AdminService', () => {
       expect(file.mimeType).toBe('image/jpeg');
     });
 
+    it('serves the motorbike photo through the vehicle-photo document type', async () => {
+      prisma.captainProfile.findUnique.mockResolvedValue({ vehiclePhotoDocument: 'captains/u1/bike.jpg' });
+      jest.spyOn(fs, 'existsSync').mockReturnValue(true);
+
+      const file = await service.captainDocument('u1', 'vehicle-photo');
+
+      expect(file.path.endsWith('bike.jpg')).toBe(true);
+      expect(file.mimeType).toBe('image/jpeg');
+    });
+
     it('rejects another captain document path', async () => {
       prisma.captainProfile.findUnique.mockResolvedValue({ nationalIdDocument: 'captains\\someone-else\\a.jpg' });
 

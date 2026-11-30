@@ -90,6 +90,7 @@ void main() {
         'vehicleColor': null,
         'vehicleDocument': 'uploaded',
         'vehicleBackDocument': 'uploaded',
+        'vehiclePhotoDocument': 'uploaded',
         'governorate': null,
         'dateOfBirth': null,
         'user': {'phone': ''},
@@ -130,13 +131,16 @@ void main() {
     expect(find.text('Vehicle details'), findsOneWidget);
     await tester.enterText(find.byType(TextField).at(0), '2173 ج ك ب');
     await tester.enterText(find.byType(TextField).at(1), 'REG-123');
-    await tester.enterText(find.byType(TextField).at(2), 'Honda');
-    await tester.drag(find.byType(ListView), const Offset(0, -400));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byType(DropdownButtonFormField<String>));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Black').last);
-    await tester.pumpAndSettle();
+    await _selectDropdown(
+      tester,
+      const Key('vehicle-brand-dropdown'),
+      'Honda',
+    );
+    await _selectDropdown(
+      tester,
+      const Key('vehicle-color-dropdown'),
+      'Black',
+    );
     await tester.tap(find.text('Finish'));
     await tester.pumpAndSettle();
 
@@ -176,6 +180,7 @@ void main() {
         'vehicleColor': null,
         'vehicleDocument': 'PENDING_UPLOAD',
         'vehicleBackDocument': 'PENDING_UPLOAD',
+        'vehiclePhotoDocument': 'PENDING_UPLOAD',
         'governorate': null,
         'dateOfBirth': null,
         'user': {'phone': ''},
@@ -248,6 +253,7 @@ void main() {
         'vehicleColor': null,
         'vehicleDocument': 'uploaded',
         'vehicleBackDocument': 'uploaded',
+        'vehiclePhotoDocument': 'uploaded',
         'governorate': 'Cairo',
         'dateOfBirth': null,
         'user': {'phone': '01012345678'},
@@ -297,6 +303,7 @@ void main() {
         'vehicleColor': null,
         'vehicleDocument': 'uploaded',
         'vehicleBackDocument': 'uploaded',
+        'vehiclePhotoDocument': 'uploaded',
         'governorate': 'Cairo',
         'dateOfBirth': null,
         'user': {'phone': '01012345678'},
@@ -323,7 +330,7 @@ void main() {
     await tester.enterText(find.byType(TextField).at(1), 'REG-123');
     await tester.tap(find.text('Finish'));
     await tester.pumpAndSettle();
-    expect(find.text('Enter the motorcycle brand.'), findsOneWidget);
+    expect(find.text('Select the motorcycle brand.'), findsOneWidget);
     expect(api.patches, isEmpty);
   });
 
@@ -346,6 +353,7 @@ void main() {
         'vehicleColor': null,
         'vehicleDocument': 'uploaded',
         'vehicleBackDocument': 'uploaded',
+        'vehiclePhotoDocument': 'uploaded',
         'governorate': 'Cairo',
         'dateOfBirth': null,
         'user': {'phone': '01012345678'},
@@ -370,11 +378,131 @@ void main() {
 
     await tester.enterText(find.byType(TextField).at(0), '2173 ج ك ب');
     await tester.enterText(find.byType(TextField).at(1), 'REG-123');
-    await tester.enterText(find.byType(TextField).at(2), 'Honda');
+    await _selectDropdown(
+      tester,
+      const Key('vehicle-brand-dropdown'),
+      'Honda',
+    );
     await tester.tap(find.text('Finish'));
     await tester.pumpAndSettle();
     expect(find.text('Select the motorcycle color.'), findsOneWidget);
     expect(api.patches, isEmpty);
+  });
+
+  testWidgets('brand and model dropdowns submit shared catalog values', (
+    tester,
+  ) async {
+    final harness = await _startWizard(tester, _vehicleStepProfile());
+    await tester.enterText(find.byType(TextField).at(0), '2173 ج ك ب');
+    await tester.enterText(find.byType(TextField).at(1), 'REG-123');
+    await _selectDropdown(
+      tester,
+      const Key('vehicle-brand-dropdown'),
+      'Honda',
+    );
+    await _selectDropdown(
+      tester,
+      const Key('vehicle-model-dropdown'),
+      'CG125',
+    );
+    await _selectDropdown(
+      tester,
+      const Key('vehicle-color-dropdown'),
+      'Black',
+    );
+    await tester.tap(find.text('Finish'));
+    await tester.pumpAndSettle();
+
+    expect(harness.api.patches.single, {
+      'vehicleRegistrationNumber': 'REG-123',
+      'vehiclePlate': '2173 ج ك ب',
+      'vehicleMake': 'Honda',
+      'vehicleModel': 'CG125',
+      'vehicleColor': 'Black',
+    });
+  });
+
+  testWidgets('legacy hand-typed brand and model survive through Other', (
+    tester,
+  ) async {
+    final harness = await _startWizard(
+      tester,
+      _vehicleStepProfile(make: 'هوندا', model: 'CB 1100'),
+    );
+    await tester.enterText(find.byType(TextField).at(0), '2173 ج ك ب');
+    await tester.enterText(find.byType(TextField).at(1), 'REG-123');
+    expect(
+      tester.widget<TextField>(find.byKey(const Key('vehicle-brand-other'))).controller!.text,
+      'هوندا',
+    );
+    await tester.drag(find.byType(ListView), const Offset(0, -300));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('vehicle-model-other')));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<TextField>(find.byKey(const Key('vehicle-model-other'))).controller!.text,
+      'CB 1100',
+    );
+    await _selectDropdown(
+      tester,
+      const Key('vehicle-color-dropdown'),
+      'Black',
+    );
+    await tester.tap(find.text('Finish'));
+    await tester.pumpAndSettle();
+
+    expect(harness.api.patches.single['vehicleMake'], 'هوندا');
+    expect(harness.api.patches.single['vehicleModel'], 'CB 1100');
+  });
+
+  testWidgets('vehicle step requires the motorbike photo', (tester) async {
+    final harness = await _startWizard(
+      tester,
+      _vehicleStepProfile(photo: 'PENDING_UPLOAD'),
+    );
+    await tester.enterText(find.byType(TextField).at(0), '2173 ج ك ب');
+    await tester.enterText(find.byType(TextField).at(1), 'REG-123');
+    await _selectDropdown(
+      tester,
+      const Key('vehicle-brand-dropdown'),
+      'Honda',
+    );
+    await _selectDropdown(
+      tester,
+      const Key('vehicle-color-dropdown'),
+      'Black',
+    );
+    await tester.tap(find.text('Finish'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Attach a photo of the motorbike.'), findsOneWidget);
+    expect(harness.api.patches, isEmpty);
+  });
+
+  testWidgets('active captains are not blocked by a missing motorbike photo', (
+    tester,
+  ) async {
+    final harness = await _startWizard(
+      tester,
+      _vehicleStepProfile(photo: 'PENDING_UPLOAD', status: 'ACTIVE'),
+    );
+    await tester.enterText(find.byType(TextField).at(0), '2173 ج ك ب');
+    await tester.enterText(find.byType(TextField).at(1), 'REG-123');
+    await _selectDropdown(
+      tester,
+      const Key('vehicle-brand-dropdown'),
+      'Honda',
+    );
+    await _selectDropdown(
+      tester,
+      const Key('vehicle-color-dropdown'),
+      'Black',
+    );
+    await tester.tap(find.text('Finish'));
+    await tester.pumpAndSettle();
+
+    expect(harness.api.patches, hasLength(1));
+    expect(find.text('Attach a photo of the motorbike.'), findsNothing);
   });
 
   testWidgets('personal step blocks next without a selfie', (tester) async {
@@ -396,6 +524,7 @@ void main() {
         'vehicleColor': null,
         'vehicleDocument': 'PENDING_UPLOAD',
         'vehicleBackDocument': 'PENDING_UPLOAD',
+        'vehiclePhotoDocument': 'PENDING_UPLOAD',
         'governorate': null,
         'dateOfBirth': null,
         'user': {'phone': ''},
@@ -453,6 +582,7 @@ void main() {
         'vehicleColor': null,
         'vehicleDocument': 'uploaded',
         'vehicleBackDocument': 'uploaded',
+        'vehiclePhotoDocument': 'uploaded',
         'governorate': 'Cairo',
         'dateOfBirth': null,
         'user': {'phone': '01012345678'},
@@ -481,6 +611,84 @@ void main() {
     expect(plateField.decoration?.hintText, contains('2173'));
     expect(find.text('رقم رخصة المركبة'), findsOneWidget);
   });
+}
+
+class _WizardHarness {
+  const _WizardHarness({required this.api, required this.router});
+  final _WizardApiClient api;
+  final GoRouter router;
+}
+
+Map<String, dynamic> _vehicleStepProfile({
+  String? make,
+  String? model,
+  String photo = 'uploaded',
+  String status = 'PENDING',
+}) => {
+  'status': status,
+  'nationalIdLast4': '2345',
+  'nationalIdDocument': 'uploaded',
+  'nationalIdBackDocument': 'uploaded',
+  'profilePhotoDocument': 'uploaded',
+  'licenseNumber': 'LIC-999',
+  'licenseDocument': 'uploaded',
+  'licenseBackDocument': 'uploaded',
+  'vehicleRegistrationNumber': null,
+  'vehiclePlate': null,
+  'vehicleMake': make,
+  'vehicleModel': model,
+  'vehicleColor': null,
+  'vehicleDocument': 'uploaded',
+  'vehicleBackDocument': 'uploaded',
+  'vehiclePhotoDocument': photo,
+  'governorate': 'Cairo',
+  'dateOfBirth': null,
+  'user': {'phone': '01012345678'},
+};
+
+Future<_WizardHarness> _startWizard(
+  WidgetTester tester,
+  Map<String, dynamic> profile,
+) async {
+  SharedPreferences.setMockInitialValues({});
+  final preferences = await SharedPreferences.getInstance();
+  final api = _WizardApiClient(preferences, profile: profile);
+  final container = ProviderContainer(
+    overrides: [
+      preferencesProvider.overrideWithValue(preferences),
+      apiClientProvider.overrideWithValue(api),
+    ],
+  );
+  addTearDown(container.dispose);
+  final router = _wizardRouter();
+  await tester.pumpWidget(
+    UncontrolledProviderScope(
+      container: container,
+      child: MaterialApp.router(routerConfig: router),
+    ),
+  );
+  await tester.pumpAndSettle();
+  return _WizardHarness(api: api, router: router);
+}
+
+Future<void> _selectDropdown(
+  WidgetTester tester,
+  Key dropdown,
+  String option,
+) async {
+  await tester.ensureVisible(find.byKey(dropdown));
+  await tester.tap(find.byKey(dropdown));
+  await tester.pumpAndSettle();
+  // Long brand lists are built lazily; scroll the open menu until the option
+  // is materialized.
+  for (var attempt = 0;
+      attempt < 4 && find.text(option).evaluate().isEmpty;
+      attempt++) {
+    await tester.drag(find.byType(Scrollable).last, const Offset(0, -300));
+    await tester.pumpAndSettle();
+  }
+  await tester.tap(find.text(option).last);
+  await tester.pumpAndSettle();
 }
 
 GoRouter _wizardRouter() => GoRouter(

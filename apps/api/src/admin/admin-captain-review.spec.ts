@@ -35,6 +35,7 @@ describe('AdminService captain review', () => {
     vehicleDocument: 'captains/u1/e.jpg',
     vehicleBackDocument: 'captains/u1/f.jpg',
     profilePhotoDocument: 'captains/u1/g.jpg',
+    vehiclePhotoDocument: 'captains/u1/h.jpg',
   };
 
   beforeEach(() => jest.clearAllMocks());
@@ -74,6 +75,50 @@ describe('AdminService captain review', () => {
     await expect(service.reviewCaptain('u1', CaptainStatus.ACTIVE)).rejects.toBeInstanceOf(UnprocessableEntityException);
     expect(prisma.captainProfile.update).not.toHaveBeenCalled();
     expect(notifications.create).not.toHaveBeenCalled();
+  });
+
+  it.each([CaptainStatus.PENDING, CaptainStatus.REJECTED])(
+    'requires the motorbike photo for a %s application',
+    async (status) => {
+      prisma.captainProfile.findUnique.mockResolvedValue({
+        ...completeProfile,
+        status,
+        vehiclePhotoDocument: 'PENDING_UPLOAD',
+      });
+
+      await expect(service.reviewCaptain('u1', CaptainStatus.ACTIVE)).rejects.toBeInstanceOf(
+        UnprocessableEntityException,
+      );
+      expect(prisma.captainProfile.update).not.toHaveBeenCalled();
+    },
+  );
+
+  it('does not require the motorbike photo to restore a suspended captain', async () => {
+    prisma.captainProfile.findUnique.mockResolvedValue({
+      ...completeProfile,
+      status: CaptainStatus.SUSPENDED,
+      vehiclePhotoDocument: 'PENDING_UPLOAD',
+    });
+    prisma.captainProfile.update.mockImplementation(async ({ data }: any) => ({ userId: 'u1', ...data }));
+
+    await expect(service.reviewCaptain('u1', CaptainStatus.ACTIVE)).resolves.toMatchObject({
+      status: CaptainStatus.ACTIVE,
+    });
+    expect(prisma.captainProfile.update).toHaveBeenCalled();
+  });
+
+  it('does not require the motorbike photo for an already active captain', async () => {
+    prisma.captainProfile.findUnique.mockResolvedValue({
+      ...completeProfile,
+      status: CaptainStatus.ACTIVE,
+      vehiclePhotoDocument: 'PENDING_UPLOAD',
+    });
+    prisma.captainProfile.update.mockImplementation(async ({ data }: any) => ({ userId: 'u1', ...data }));
+
+    await expect(service.reviewCaptain('u1', CaptainStatus.ACTIVE)).resolves.toMatchObject({
+      status: CaptainStatus.ACTIVE,
+    });
+    expect(prisma.captainProfile.update).toHaveBeenCalled();
   });
 
   it('rejects with a mandatory reason, stores it, and notifies the captain with it', async () => {

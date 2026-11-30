@@ -143,6 +143,7 @@ model CaptainProfile {
   nationalIdBackDocument    String        @default("PENDING_UPLOAD")
   licenseBackDocument       String        @default("PENDING_UPLOAD")
   vehicleBackDocument       String        @default("PENDING_UPLOAD")
+  vehiclePhotoDocument      String        @default("PENDING_UPLOAD")
   vehicleType               String?
   vehiclePlate              String?
   vehicleMake               String?

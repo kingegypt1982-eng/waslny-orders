@@ -10,6 +10,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:latlong2/latlong.dart';
 import 'core/api_client.dart';
 import 'core/google_auth.dart';
+import 'core/vehicle_catalog.dart';
 import 'core/post_login_route.dart';
 import 'core/route_payload.dart';
 import 'core/json_utils.dart';
@@ -1135,6 +1136,7 @@ class _CaptainDocumentsScreenState
     'license-back': 'licenseBackDocument',
     'vehicle': 'vehicleDocument',
     'vehicle-back': 'vehicleBackDocument',
+    'vehicle-photo': 'vehiclePhotoDocument',
     'profile-photo': 'profilePhotoDocument',
   };
   static const int _maxDocumentBytes = 8 * 1024 * 1024;
@@ -1157,6 +1159,8 @@ class _CaptainDocumentsScreenState
   bool _isArabic = true;
   String? _governorate;
   String? _colorChoice;
+  String? _brandChoice;
+  String? _modelChoice;
   NationalIdValidation? _nationalIdResult;
   String? _nationalIdErrorText;
   final Map<String, _PickedDocument> _picked = {};
@@ -1200,6 +1204,25 @@ class _CaptainDocumentsScreenState
   bool _hasDocument(String type) =>
       _uploaded(type) || _picked.containsKey(type);
 
+  /// The value sent to the API: a catalog value, or sanitized "Other" text.
+  String? get _brandValue {
+    if (_brandChoice == null || _brandChoice!.isEmpty) return null;
+    if (_brandChoice == vehicleOther) {
+      final typed = _vehicleMake.text.trim();
+      return typed.isEmpty ? null : typed;
+    }
+    return _brandChoice;
+  }
+
+  String? get _modelValue {
+    if (_modelChoice == null || _modelChoice!.isEmpty) return null;
+    if (_modelChoice == vehicleOther) {
+      final typed = _vehicleModel.text.trim();
+      return typed.isEmpty ? null : typed;
+    }
+    return _modelChoice;
+  }
+
   String? get _nationalIdLast4 {
     final value = _profile['nationalIdLast4'];
     return value is String && value.isNotEmpty ? value : null;
@@ -1235,6 +1258,14 @@ class _CaptainDocumentsScreenState
       _uploaded('identity-back') &&
       _uploaded('profile-photo');
 
+  /// New and rejected applications must provide the motorbike photo; already
+  /// approved or suspended captains are never blocked by the new document.
+  bool get _vehiclePhotoRequired {
+    final status = _profile['status'];
+    return !(status is String &&
+        (status == 'ACTIVE' || status == 'SUSPENDED'));
+  }
+
   bool get _licenseComplete =>
       _profile['licenseNumber'] is String &&
       (_profile['licenseNumber'] as String).isNotEmpty &&
@@ -1263,8 +1294,26 @@ class _CaptainDocumentsScreenState
       _licenseNumber.text = license is String ? license : '';
       _registrationNumber.text = registration is String ? registration : '';
       _plate.text = plate is String ? plate : '';
-      _vehicleMake.text = make is String ? make : '';
-      _vehicleModel.text = model is String ? model : '';
+      final brand = vehicleBrandByValue(make is String ? make : '');
+      _brandChoice = brand != null
+          ? brand.value
+          : make is String && make.trim().isNotEmpty
+              ? vehicleOther
+              : null;
+      // Legacy hand-typed values are preserved verbatim behind "Other".
+      _vehicleMake.text = brand == null && make is String ? make : '';
+      String? knownModel;
+      if (brand != null && model is String) {
+        for (final candidate in brand.models) {
+          if (candidate.toLowerCase() == model.trim().toLowerCase()) {
+            knownModel = candidate;
+            break;
+          }
+        }
+      }
+      _modelChoice = knownModel ??
+          (model is String && model.trim().isNotEmpty ? vehicleOther : null);
+      _vehicleModel.text = knownModel == null && model is String ? model : '';
       _colorChoice = color is String && color.isNotEmpty ? color : null;
       _phone.text = phone is String ? phone : '';
       _profile = profile;
@@ -1595,7 +1644,14 @@ class _CaptainDocumentsScreenState
       );
       return false;
     }
-    if (_vehicleMake.text.trim().isEmpty) {
+    if (_brandChoice == null || _brandChoice!.isEmpty) {
+      _showMessage(
+        context,
+        _t('Select the motorcycle brand.', 'اختر ماركة الموتوسيكل.'),
+      );
+      return false;
+    }
+    if (_brandChoice == vehicleOther && _vehicleMake.text.trim().isEmpty) {
       _showMessage(
         context,
         _t('Enter the motorcycle brand.', 'أدخل ماركة الموتوسيكل.'),
@@ -1626,6 +1682,13 @@ class _CaptainDocumentsScreenState
           'Attach the back of the vehicle registration document.',
           'أرفق صورة ظهر رخصة المركبة.',
         ),
+      );
+      return false;
+    }
+    if (_vehiclePhotoRequired && !_hasDocument('vehicle-photo')) {
+      _showMessage(
+        context,
+        _t('Attach a photo of the motorbike.', 'أرفق صورة للموتوسيكل.'),
       );
       return false;
     }
@@ -1667,24 +1730,25 @@ class _CaptainDocumentsScreenState
       } else {
         final registration = _registrationNumber.text.trim();
         final plate = _plate.text.trim();
-        final make = _vehicleMake.text.trim();
-        final model = _vehicleModel.text.trim();
+        final make = _brandValue ?? '';
+        final model = _modelValue;
         await api.patch(
           '/captains/me/profile',
           data: {
             'vehicleRegistrationNumber': registration,
             'vehiclePlate': plate,
             'vehicleMake': make,
-            if (model.isNotEmpty) 'vehicleModel': model,
+            if (model != null && model.isNotEmpty) 'vehicleModel': model,
             'vehicleColor': _colorChoice,
           },
         );
         await _uploadPicked('vehicle');
         await _uploadPicked('vehicle-back');
+        await _uploadPicked('vehicle-photo');
         _profile['vehicleRegistrationNumber'] = registration;
         _profile['vehiclePlate'] = plate;
         _profile['vehicleMake'] = make;
-        _profile['vehicleModel'] = model;
+        _profile['vehicleModel'] = model ?? '';
         _profile['vehicleColor'] = _colorChoice;
       }
       if (!mounted) return;
@@ -1994,21 +2058,29 @@ class _CaptainDocumentsScreenState
       icon: Icons.assignment_outlined,
     ),
     const SizedBox(height: 12),
-    _textField(
-      controller: _vehicleMake,
-      label: _t('Brand', 'الماركة'),
-      icon: Icons.two_wheeler_outlined,
-      helperText: _t(
-        'e.g. Honda, Yamaha, Suzuki',
-        'مثال: هوندا، ياماها، سوزوكي',
+    _brandDropdownField(),
+    if (_brandChoice == vehicleOther) ...[
+      const SizedBox(height: 12),
+      _textField(
+        key: const Key('vehicle-brand-other'),
+        controller: _vehicleMake,
+        label: _t('Brand name', 'اسم الماركة'),
+        icon: Icons.edit_outlined,
+        maxLength: vehicleMakeMaxLength,
       ),
-    ),
+    ],
     const SizedBox(height: 12),
-    _textField(
-      controller: _vehicleModel,
-      label: _t('Model (optional)', 'الموديل (اختياري)'),
-      icon: Icons.crop_landscape_outlined,
-    ),
+    _modelDropdownField(),
+    if (_modelChoice == vehicleOther) ...[
+      const SizedBox(height: 12),
+      _textField(
+        key: const Key('vehicle-model-other'),
+        controller: _vehicleModel,
+        label: _t('Model name (optional)', 'اسم الموديل (اختياري)'),
+        icon: Icons.edit_outlined,
+        maxLength: vehicleModelMaxLength,
+      ),
+    ],
     const SizedBox(height: 12),
     _colorDropdownField(),
     const SizedBox(height: 16),
@@ -2028,9 +2100,18 @@ class _CaptainDocumentsScreenState
         'صورة ظهر رخصة تسيير المركبة',
       ),
     ),
+    _documentTile(
+      'vehicle-photo',
+      _t('Motorbike photo', 'صورة الموتوسيكل'),
+      _t(
+        'A clear photo of the motorbike you will use for deliveries',
+        'صورة واضحة للموتوسيكل الذي ستستخدمه في التوصيل',
+      ),
+    ),
   ];
 
   Widget _textField({
+    Key? key,
     required TextEditingController controller,
     required String label,
     required IconData icon,
@@ -2041,6 +2122,7 @@ class _CaptainDocumentsScreenState
     String? helperText,
     ValueChanged<String>? onChanged,
   }) => TextField(
+    key: key,
     controller: controller,
     keyboardType: keyboardType,
     maxLength: maxLength,
@@ -2097,7 +2179,57 @@ class _CaptainDocumentsScreenState
     ),
   );
 
+  Widget _brandDropdownField() => DropdownButtonFormField<String>(
+    key: const Key('vehicle-brand-dropdown'),
+    initialValue: _brandChoice,
+    isExpanded: true,
+    decoration: InputDecoration(
+      labelText: _t('Brand', 'الماركة'),
+      prefixIcon: const Icon(Icons.two_wheeler_outlined),
+    ),
+    hint: Text(_t('Select brand', 'اختر الماركة')),
+    items: [
+      for (final brand in vehicleBrands)
+        DropdownMenuItem(
+          value: brand.value,
+          child: Text(_isArabic ? brand.arabic : brand.value),
+        ),
+      DropdownMenuItem(
+        value: vehicleOther,
+        child: Text(_isArabic ? vehicleOtherLabelAr : vehicleOtherLabelEn),
+      ),
+    ],
+    onChanged: _submitting
+        ? null
+        : (value) => setState(() {
+              _brandChoice = value;
+              _modelChoice = null;
+              _vehicleModel.text = '';
+            }),
+  );
+
+  Widget _modelDropdownField() => DropdownButtonFormField<String>(
+    key: const Key('vehicle-model-dropdown'),
+    initialValue: _modelChoice,
+    isExpanded: true,
+    decoration: InputDecoration(
+      labelText: _t('Model (optional)', 'الموديل (اختياري)'),
+      prefixIcon: const Icon(Icons.crop_landscape_outlined),
+    ),
+    hint: Text(_t('Select model', 'اختر الموديل')),
+    items: [
+      for (final model in vehicleModelsByBrand(_brandChoice))
+        DropdownMenuItem(value: model, child: Text(model)),
+      DropdownMenuItem(
+        value: vehicleOther,
+        child: Text(_isArabic ? vehicleOtherLabelAr : vehicleOtherLabelEn),
+      ),
+    ],
+    onChanged: _submitting ? null : (value) => setState(() => _modelChoice = value),
+  );
+
   Widget _colorDropdownField() => DropdownButtonFormField<String>(
+    key: const Key('vehicle-color-dropdown'),
     initialValue: _colorChoice,
     isExpanded: true,
     decoration: InputDecoration(

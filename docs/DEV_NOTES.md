@@ -15,6 +15,26 @@
 
 متغيرات البيئة: `ORS_API_KEY` (سري على Railway فقط)، `ROUTING_PROVIDER`، `ROUTING_BBOX` بصيغة `minLat,minLng,maxLat,maxLng` (الافتراضي يغطي مصر والمناطق المجاورة).
 
+## Motorbike photo and vehicle catalog
+
+`CaptainProfile.vehiclePhotoDocument` is a new document slot (`PENDING_UPLOAD` by default), uploaded and served with the same constraints and protected endpoints as the other captain documents. It is required only when approving an application whose current status is `PENDING` or `REJECTED`; `ACTIVE` and `SUSPENDED` captains are never blocked by it. Existing hand-typed `vehicleMake`/`vehicleModel` values are preserved: the UI opens them behind "Other" and the API keeps them as sanitized free text.
+
+The brand/model list is edited in one place only: `packages/shared/vehicle-catalog.json`. After changing it, regenerate the API, admin and mobile copies:
+
+```sh
+node packages/shared/generate-vehicle-catalog.mjs
+npm run test:catalog
+```
+
+The drift test fails if any generated file no longer matches the JSON source. Only well-known models are listed; every brand also offers "Other" with a free-text field. The API accepts catalog values (canonicalized) or sanitized free text, capped at 60 characters for make and 80 for model.
+
+Applying the new column to an existing database requires one migration (normally handled by `npm run start:railway` on deploy):
+
+```sh
+cd apps/api
+npx prisma migrate deploy
+```
+
 ## Captain wallet backfill
 
 كل مندوب جديد يُنشأ له `Wallet` برصيد `0` داخل نفس `prisma.user.create` (تسجيل بريد وGoogle). الحسابات القديمة قد تكون بلا صف محفظة؛ أصلحها يدويًا مرة واحدة على البيئة المعنية:

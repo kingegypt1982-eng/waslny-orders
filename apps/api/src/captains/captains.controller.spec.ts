@@ -150,11 +150,28 @@ describe('CaptainsController profile', () => {
         'vehicle',
         'vehicleDetails',
         'profilePhoto',
+        'vehiclePhoto',
       ]),
     );
     expect(result.missing).not.toContain('nationalId');
     expect(result.radiusBand).toEqual({ min: 2, max: 15 });
   });
+
+  it.each(['ACTIVE', 'SUSPENDED'])(
+    'GET /me does not mark the motorbike photo missing for a %s captain',
+    async (status) => {
+      prisma.captainProfile.findUnique.mockResolvedValue({
+        id: 'p1',
+        userId: 'u1',
+        status,
+        vehiclePhotoDocument: 'PENDING_UPLOAD',
+        user: { id: 'u1', name: 'Cap', email: 'c@x.com', phone: '01012345678', wallet: null },
+      });
+
+      const result = (await controller.profile({ id: 'u1' })) as any;
+      expect(result.missing).not.toContain('vehiclePhoto');
+    },
+  );
 
   it('uses safe defaults when the pricing settings row is absent', async () => {
     prisma.pricingSettings.findUnique.mockResolvedValue(null);
@@ -212,6 +229,28 @@ describe('CaptainsController profile', () => {
     expect(stored.vehicleColor).toBe('أبيض');
   });
 
+  it('canonicalizes known make/model values and keeps sanitized free text', async () => {
+    prisma.captainProfile.findFirst.mockResolvedValue(null);
+    prisma.captainProfile.update.mockResolvedValue({});
+
+    await controller.updateProfile(
+      { id: 'u1' },
+      { vehicleMake: ' honda ', vehicleModel: 'cg125' },
+    );
+    const canonical = prisma.captainProfile.update.mock.calls[0][0].data;
+    expect(canonical.vehicleMake).toBe('Honda');
+    expect(canonical.vehicleModel).toBe('CG125');
+
+    prisma.captainProfile.update.mockClear();
+    await controller.updateProfile(
+      { id: 'u1' },
+      { vehicleMake: 'هوندا', vehicleModel: 'CB 1100' },
+    );
+    const freeText = prisma.captainProfile.update.mock.calls[0][0].data;
+    expect(freeText.vehicleMake).toBe('هوندا');
+    expect(freeText.vehicleModel).toBe('CB 1100');
+  });
+
   it.each([
     ['identity', 'nationalIdDocument'],
     ['identity-back', 'nationalIdBackDocument'],
@@ -219,6 +258,7 @@ describe('CaptainsController profile', () => {
     ['license-back', 'licenseBackDocument'],
     ['vehicle', 'vehicleDocument'],
     ['vehicle-back', 'vehicleBackDocument'],
+    ['vehicle-photo', 'vehiclePhotoDocument'],
     ['profile-photo', 'profilePhotoDocument'],
   ])('stores %s documents in the %s field', async (type, field) => {
     prisma.captainProfile.update.mockResolvedValue({});

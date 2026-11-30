@@ -1,0 +1,29 @@
+{
+  "otherLabel": { "en": "Other", "ar": "أخرى" },
+  "maxLengths": { "make": 60, "model": 80 },
+  "brands": [
+    { "value": "Sanya", "ar": "سانيا", "models": [] },
+    { "value": "Zongshen", "ar": "زونجشن", "models": [] },
+    { "value": "Loncin", "ar": "لونسين", "models": [] },
+    { "value": "Lifan", "ar": "ليفان", "models": [] },
+    { "value": "Haojue", "ar": "هوجو", "models": [] },
+    { "value": "Qingqi", "ar": "تشينجكي", "models": [] },
+    { "value": "Jincheng", "ar": "جينشينج", "models": [] },
+    { "value": "Dayang", "ar": "دايانج", "models": [] },
+    { "value": "CFMoto", "ar": "سي إف موتو", "models": [] },
+    { "value": "Benelli", "ar": "بينيلي", "models": [] },
+    { "value": "Keeway", "ar": "كي وي", "models": [] },
+    { "value": "Zontes", "ar": "زونتيس", "models": [] },
+    { "value": "Voge", "ar": "فوجي", "models": [] },
+    { "value": "Honda", "ar": "هوندا", "models": ["CG125", "Wave"] },
+    { "value": "Yamaha", "ar": "ياماها", "models": ["YBR125"] },
+    { "value": "Suzuki", "ar": "سوزوكي", "models": ["GS125"] },
+    { "value": "Bajaj", "ar": "باجاج", "models": ["Boxer 150"] },
+    { "value": "TVS", "ar": "تي في إس", "models": [] },
+    { "value": "Hero", "ar": "هيرو", "models": [] },
+    { "value": "Kymco", "ar": "كيمكو", "models": [] },
+    { "value": "SYM", "ar": "سيم", "models": [] },
+    { "value": "Vespa", "ar": "فيسبا", "models": [] },
+    { "value": "Piaggio", "ar": "بياجيو", "models": [] }
+  ]
+}

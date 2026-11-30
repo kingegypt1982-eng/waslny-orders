@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { applicationReviewLabel, isDocUploaded } from './labels'
+import { applicationReviewLabel, captainDocFields, isDocUploaded } from './labels'
 
 describe('applicationReviewLabel', () => {
   it('uses the singular form for exactly one application', () => {
@@ -9,6 +9,17 @@ describe('applicationReviewLabel', () => {
   it('uses the plural form for zero and for many', () => {
     expect(applicationReviewLabel(0)).toBe('0 applications to review')
     expect(applicationReviewLabel(6)).toBe('6 applications to review')
+  })
+})
+
+describe('captainDocFields', () => {
+  it('shows the motorbike photo alongside the other seven review documents', () => {
+    expect(captainDocFields).toHaveLength(8)
+    expect(captainDocFields).toContainEqual([
+      'vehicle-photo',
+      'Motorbike photo',
+      'vehiclePhotoDocument',
+    ])
   })
 })
 
