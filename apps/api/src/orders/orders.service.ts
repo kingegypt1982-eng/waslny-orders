@@ -483,20 +483,25 @@ export class OrdersService {
         throw ackRequired(PolicyAcknowledgementType.SENSITIVE_CATEGORY, { orderId, category: order.category });
       }
       const required = Math.max(Number(order.commission), Number(pricing.minimumWalletBalance));
-      const debit = await tx.wallet.updateMany({
-        where: { userId: captainId, balance: { gte: new Prisma.Decimal(required) } },
-        data: { balance: { decrement: new Prisma.Decimal(order.commission) } },
-      });
-      if (!debit.count) throw new UnprocessableEntityException('Insufficient wallet balance to accept this order');
+      // A zero-cost order must not require a Wallet row or attempt a zero debit.
+      if (required > 0) {
+        const debit = await tx.wallet.updateMany({
+          where: { userId: captainId, balance: { gte: new Prisma.Decimal(required) } },
+          data: { balance: { decrement: new Prisma.Decimal(order.commission) } },
+        });
+        if (!debit.count) throw new UnprocessableEntityException('Insufficient wallet balance to accept this order');
+      }
       const assigned = await tx.order.updateMany({
         where: { id: orderId, captainId: null, status: { in: [OrderStatus.PENDING, OrderStatus.SEARCHING_CAPTAIN] } },
         data: { captainId, status: OrderStatus.ACCEPTED, acceptedAt: new Date() },
       });
       if (!assigned.count) throw new ConflictException('Order was accepted by another captain');
       await tx.orderSkip.deleteMany({ where: { orderId } });
-      await tx.walletTransaction.create({
-        data: { userId: captainId, orderId, type: WalletTransactionType.ORDER_COMMISSION, amount: new Prisma.Decimal(order.commission).negated(), note: 'Order commission reserved at acceptance' },
-      });
+      if (required > 0) {
+        await tx.walletTransaction.create({
+          data: { userId: captainId, orderId, type: WalletTransactionType.ORDER_COMMISSION, amount: new Prisma.Decimal(order.commission).negated(), note: 'Order commission reserved at acceptance' },
+        });
+      }
       const updated = await tx.order.findUnique({ where: { id: orderId } });
       await this.orderEvents.record(tx, {
         orderId,

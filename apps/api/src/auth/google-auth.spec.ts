@@ -81,6 +81,7 @@ describe('Google sign-in', () => {
     const result = await service.googleLogin({ idToken: 'tok', role: 'CAPTAIN', termsAccepted: true });
 
     const data = prisma.user.create.mock.calls[0][0].data;
+    expect(data.wallet).toEqual({ create: {} });
     expect(data.captain.create.vehicleType).toBeNull();
     expect(data.captain.create.vehiclePlate).toBeNull();
     expect(result.missing).toEqual(['phone', 'vehicle']);

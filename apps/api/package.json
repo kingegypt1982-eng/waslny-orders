@@ -26,6 +26,7 @@
     "prisma:migrate": "prisma migrate dev",
     "prisma:seed": "ts-node prisma/seed.ts",
     "admin:set-password": "ts-node prisma/set-admin-password.ts",
+    "wallets:backfill-captains": "ts-node prisma/backfill-captain-wallets.ts",
     "seed:demo-orders": "ts-node prisma/seed-demo-orders.ts"
   },
   "prisma": {

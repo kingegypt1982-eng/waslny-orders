@@ -330,4 +330,39 @@ describe('Order flow phase 2 guards, location and rating', () => {
       expect.objectContaining({ screen: 'ORDER_ACCEPTED' }),
     );
   });
+
+  const pendingZeroOrder = { id: 'o-zero', status: 'SEARCHING_CAPTAIN', captainId: null, commission: 0, reference: 'WS-0' };
+
+  async function acceptZeroOrder() {
+    tx.order.findUnique.mockResolvedValue(pendingZeroOrder);
+    tx.captainProfile.findUnique.mockResolvedValue({ userId: 'cap1', status: 'ACTIVE' });
+    tx.order.updateMany.mockResolvedValue({ count: 1 });
+    await expect(service.accept('o-zero', 'cap1')).resolves.toMatchObject({ id: 'o-zero' });
+  }
+
+  it('accepts a zero-cost order with a wallet row without attempting a zero debit', async () => {
+    tx.wallet.updateMany.mockResolvedValue({ count: 1 });
+    await acceptZeroOrder();
+    expect(tx.wallet.updateMany).not.toHaveBeenCalled();
+    expect(tx.walletTransaction.create).not.toHaveBeenCalled();
+  });
+
+  it('accepts a zero-cost order even when the captain has no wallet row', async () => {
+    await acceptZeroOrder();
+    expect(tx.wallet.updateMany).not.toHaveBeenCalled();
+    expect(tx.walletTransaction.create).not.toHaveBeenCalled();
+  });
+
+  it('still rejects an order whose commission exceeds the wallet balance', async () => {
+    tx.order.findUnique.mockResolvedValue({ ...pendingZeroOrder, commission: 10 });
+    tx.captainProfile.findUnique.mockResolvedValue({ userId: 'cap1', status: 'ACTIVE' });
+    tx.wallet.updateMany.mockResolvedValue({ count: 0 });
+
+    await expect(service.accept('o-zero', 'cap1')).rejects.toBeInstanceOf(UnprocessableEntityException);
+    expect(tx.wallet.updateMany).toHaveBeenCalledWith({
+      where: { userId: 'cap1', balance: { gte: expect.anything() } },
+      data: { balance: { decrement: expect.anything() } },
+    });
+    expect(tx.order.updateMany).not.toHaveBeenCalled();
+  });
 });

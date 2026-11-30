@@ -7,7 +7,20 @@ import { applicationReviewLabel, isDocUploaded } from './labels'
 import TopUpsPage from './TopUpsPage'
 import NotificationsBell from './NotificationsBell'
 import { API_BASE_URL } from './api-config'
+import {
+  buildPricingPayload,
+  describeApiSaveError,
+  fieldLabel,
+  formFromSettings,
+  normalizeNumericInput,
+  validatePricingForm,
+  type FieldErrors,
+  type PricingFieldKey,
+  type PricingForm,
+  type PricingPayload,
+} from './pricing-form'
 
+type PricingRecord = Record<string, unknown>
 type Order = { id: string; reference: string; status: string; pickupLabel: string; deliveryLabel: string; price: number; createdAt: string; client?: { name: string }; captain?: { id?: string; name: string } | null }
 type Captain = {
   id: string; status: string; vehicleType: string; vehiclePlate: string; createdAt: string
@@ -32,8 +45,6 @@ type DashboardData = {
   recentOrders: Order[]
   weeklyRevenue?: { date: string; day: string; revenue: number; commission: number; orders: number }[]
 }
-type Pricing = { basePrice: number; pricePerKm: number; commissionPercent: number; minimumWalletBalance: number }
-
 const navigation: { label: string; to: string; icon: typeof Users; stat?: 'openOrders' | 'pendingCaptains' }[] = [
   { label: 'Overview', to: '/', icon: LayoutDashboard },
   { label: 'Orders', to: '/orders', icon: ClipboardList, stat: 'openOrders' },
@@ -53,9 +64,11 @@ const money = (value: unknown) => `${CURRENCY} ${Number(value ?? 0).toFixed(2)}`
 
 class ApiError extends Error {
   status: number
-  constructor(message: string, status: number) {
+  details?: unknown
+  constructor(message: string, status: number, details?: unknown) {
     super(message)
     this.status = status
+    this.details = details
   }
 }
 
@@ -78,7 +91,11 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
     if (!path.startsWith('/auth/')) handleUnauthorized()
     throw new ApiError('Your session has expired or the credentials are invalid.', 401)
   }
-  if (!response.ok) throw new ApiError((await response.json().catch(() => ({}))).message ?? `Request failed (${response.status})`, response.status)
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({})) as { message?: unknown }
+    const message = typeof body.message === 'string' ? body.message : `Request failed (${response.status})`
+    throw new ApiError(message, response.status, body.message)
+  }
   return response.json() as Promise<T>
 }
 function useData<T>(key: string, path: string) {
@@ -363,17 +380,124 @@ function ClientsPage() {
   const rows = (clients.data ?? []).filter((row) => `${row.name} ${row.email}`.toLowerCase().includes(search.toLowerCase()))
   return <><Heading eyebrow="CUSTOMER DIRECTORY" title="Clients" description="Manage shipment senders and their account activity." /><QueryError error={clients.error} retry={clients.refetch} /><QueryError error={actionError ? { message: actionError } : null} retry={() => setActionError('')} /><section className="panel table-panel"><Toolbar value={search} setValue={setSearch} placeholder="Search clients" /><div className="table-scroll"><table><thead><tr><th>CLIENT</th><th>PHONE</th><th>ORDERS</th><th>ACCOUNT</th><th>ACTIONS</th></tr></thead><tbody>{rows.map((row) => <tr key={row.id} className={row.id === highlight ? 'highlight-row' : undefined}><td><div className="person-cell"><span className="person-avatar client-avatar">{row.name.slice(0, 2).toUpperCase()}</span><span><strong>{row.name}</strong><small>{row.email}</small></span></div></td><td>{row.phone ?? '—'}</td><td>{row._count?.clientOrders ?? 0}</td><td><Status value={row.suspendedAt ? 'SUSPENDED' : 'ACTIVE'} /></td><td><button className="text-action" disabled={!editable || suspension.isPending} onClick={() => suspension.mutate({ id: row.id, suspended: !row.suspendedAt })}>{row.suspendedAt ? 'Restore' : 'Suspend'}</button></td></tr>)}</tbody></table></div>{!clients.error && rows.length === 0 && <div className="empty-inline">{clients.isPending ? 'Loading…' : 'No clients match this search.'}</div>}</section></>
 }
-function PricingPage() {
+export function PricingPage() {
   const cache = useQueryClient()
-  const defaults: Pricing = { basePrice: 30, pricePerKm: 8, commissionPercent: 10, minimumWalletBalance: 0 }
-  const pricing = useData<Pricing>('pricing', '/admin/pricing')
-  const [form, setForm] = useState<Pricing>(defaults)
+  const pricing = useData<PricingRecord>('pricing', '/admin/pricing')
+  const [form, setForm] = useState<PricingForm>(() => formFromSettings(pricing.data))
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
+  const [saveErrors, setSaveErrors] = useState<string[]>([])
   const [saved, setSaved] = useState(false)
-  const [saveError, setSaveError] = useState('')
-  useEffect(() => { if (pricing.data) setForm(pricing.data) }, [pricing.data])
-  const mutation = useMutation({ mutationFn: () => { if (!pricing.data) return Promise.reject(new Error('Pricing has not loaded from the API yet.')); return api('/admin/pricing', { method: 'PATCH', body: JSON.stringify(form) }) }, onSuccess: () => { setSaved(true); setSaveError(''); cache.invalidateQueries({ queryKey: ['pricing'] }) }, onError: (error) => setSaveError(error.message) })
-  return <><Heading eyebrow="COMMERCIAL RULES" title="Pricing & commission" description="Set transparent, automatic rates for ready-shipment deliveries." /><QueryError error={pricing.error} retry={pricing.refetch} /><QueryError error={saveError ? { message: saveError } : null} retry={() => setSaveError('')} /><div className="settings-grid"><section className="panel settings-panel"><div className="panel-heading"><div><div className="panel-kicker">DELIVERY RATE</div><h2>Price calculation</h2></div><span className="settings-icon"><CircleDollarSign size={18} /></span></div><p className="settings-copy">Each order is priced from its pickup-to-dropoff distance. Clients see the final amount before confirming.</p><div className="field-grid"><label>Base price<span className="money-input"><span>{CURRENCY}</span><input type="number" min="0" value={form.basePrice} onChange={(event) => setForm({ ...form, basePrice: Number(event.target.value) })} /></span></label><label>Price per kilometre<span className="money-input"><span>{CURRENCY}</span><input type="number" min="0" value={form.pricePerKm} onChange={(event) => setForm({ ...form, pricePerKm: Number(event.target.value) })} /></span></label></div><div className="formula-note"><span>RATE FORMULA</span><strong>Base price + (distance × per km rate)</strong></div></section><section className="panel settings-panel"><div className="panel-heading"><div><div className="panel-kicker">CAPTAIN EARNINGS</div><h2>Commission & wallet</h2></div><span className="settings-icon orange-icon"><WalletCards size={18} /></span></div><p className="settings-copy">Commission is reserved from a captain's wallet when an order is accepted.</p><div className="field-grid"><label>Company commission<span className="money-input"><input type="number" min="0" max="100" value={form.commissionPercent} onChange={(event) => setForm({ ...form, commissionPercent: Number(event.target.value) })} /><span>%</span></span></label><label>Minimum wallet balance<span className="money-input"><span>{CURRENCY}</span><input type="number" min="0" value={form.minimumWalletBalance} onChange={(event) => setForm({ ...form, minimumWalletBalance: Number(event.target.value) })} /></span></label></div><div className="formula-note"><span>DEFAULT COMMISSION</span><strong>{form.commissionPercent}% per delivery</strong></div></section><div className="settings-save"><span>{saved ? 'Pricing changes saved.' : 'Changes apply to new orders only.'}</span><button className="button button-primary" onClick={() => mutation.mutate()} disabled={mutation.isPending}><Check size={15} />{mutation.isPending ? 'Saving…' : 'Save changes'}</button></div></div></>
+
+  // The form must resync when the server payload changes after a refetch.
+  useEffect(() => {
+    if (!pricing.data) return
+    // oxlint-disable-next-line react/set-state-in-effect
+    setForm(formFromSettings(pricing.data))
+    setFieldErrors({})
+  }, [pricing.data])
+
+  const mutation = useMutation({
+    mutationFn: (payload: PricingPayload) => api('/admin/pricing', { method: 'PATCH', body: JSON.stringify(payload) }),
+    onSuccess: async () => {
+      setSaved(true)
+      setSaveErrors([])
+      setFieldErrors({})
+      await cache.invalidateQueries({ queryKey: ['pricing'] })
+    },
+    onError: (error: unknown) => {
+      setSaved(false)
+      const lines = describeApiSaveError(error)
+      setSaveErrors(lines.length ? lines : ['تعذر حفظ الإعدادات. تحقق من الاتصال بالخادم وحاول مجددًا.'])
+    },
+  })
+
+  const change = (key: PricingFieldKey, value: string) => {
+    setSaved(false)
+    setForm((current) => ({ ...current, [key]: normalizeNumericInput(value) }))
+    setFieldErrors((current) => ({ ...current, [key]: undefined }))
+  }
+
+  const submit = () => {
+    const errors = validatePricingForm(form)
+    setFieldErrors(errors)
+    setSaved(false)
+    const localErrors = Object.entries(errors).map(([key, message]) => `${fieldLabel(key as PricingFieldKey)}: ${message}`)
+    if (localErrors.length) {
+      setSaveErrors(localErrors)
+      return
+    }
+    setSaveErrors([])
+    mutation.mutate(buildPricingPayload(form))
+  }
+
+  const input = (key: PricingFieldKey, prefix?: string, suffix?: string) => (
+    <span className="money-input">
+      {prefix && <span>{prefix}</span>}
+      <input
+        type="text"
+        inputMode="decimal"
+        aria-label={fieldLabel(key)}
+        value={form[key]}
+        onChange={(event) => change(key, event.target.value)}
+      />
+      {fieldErrors[key] && <small className="field-error" role="alert">{fieldErrors[key]}</small>}
+      {suffix && <span>{suffix}</span>}
+    </span>
+  )
+
+  const readOnly = (value: unknown) => (value === null || value === undefined || value === '' ? '—' : String(value))
+  const disabled = pricing.data?.disabledCategories
+  const disabledText = Array.isArray(disabled) && disabled.length ? disabled.join(', ') : '—'
+
+  return <>
+    <Heading eyebrow="COMMERCIAL RULES" title="Pricing & commission" description="Set transparent, automatic rates for ready-shipment deliveries." />
+    <QueryError error={pricing.error} retry={pricing.refetch} />
+    {saveErrors.length > 0 && <div className="error-banner save-error" role="alert">
+      <span><strong>تعذر حفظ الإعدادات</strong><ul>{saveErrors.map((line) => <li key={line}>{line}</li>)}</ul></span>
+      <button className="button button-outline" onClick={() => setSaveErrors([])}>إغلاق</button>
+    </div>}
+    {saved && <div className="success-banner" role="status">تم حفظ الإعدادات بنجاح. تم تحديث القيم من الخادم.</div>}
+    <div className="settings-grid">
+      <section className="panel settings-panel">
+        <div className="panel-heading"><div><div className="panel-kicker">DELIVERY RATE</div><h2>Price calculation</h2></div><span className="settings-icon"><CircleDollarSign size={18} /></span></div>
+        <p className="settings-copy">Each order is priced from its pickup-to-dropoff distance. Clients see the final amount before confirming.</p>
+        <div className="field-grid">
+          <label>Base price{input('basePrice', CURRENCY)}</label>
+          <label>Price per kilometre{input('pricePerKm', CURRENCY)}</label>
+        </div>
+        <div className="formula-note"><span>RATE FORMULA</span><strong>Base price + (distance × per km rate)</strong></div>
+      </section>
+      <section className="panel settings-panel">
+        <div className="panel-heading"><div><div className="panel-kicker">CAPTAIN EARNINGS</div><h2>Commission & wallet</h2></div><span className="settings-icon orange-icon"><WalletCards size={18} /></span></div>
+        <p className="settings-copy">Commission is reserved from a captain's wallet when an order is accepted.</p>
+        <div className="field-grid">
+          <label>Company commission{input('commissionPercent', undefined, '%')}</label>
+          <label>Minimum wallet balance{input('minimumWalletBalance', CURRENCY)}</label>
+          <label>Minimum top-up{input('minTopUpAmount', CURRENCY)}</label>
+          <label>Maximum top-up{input('maxTopUpAmount', CURRENCY)}</label>
+          <label>Payment fee % {input('paymentFeePercent', undefined, '%')}</label>
+          <label>Fixed payment fee{input('paymentFeeFixed', CURRENCY)}</label>
+        </div>
+        <div className="formula-note"><span>DEFAULT COMMISSION</span><strong>{form.commissionPercent}% per delivery</strong></div>
+      </section>
+      <section className="panel settings-panel">
+        <div className="panel-heading"><div><div className="panel-kicker">SEARCH &amp; PAYMENT</div><h2>Shared settings</h2></div><span className="settings-icon"><Settings2 size={18} /></span></div>
+        <p className="settings-copy">These values belong to the same PricingSettings row. Search limits and currency are read-only here because UpdatePricingDto does not accept them.</p>
+        <div className="detail-grid">
+          <DetailItem label="Minimum search radius (km)" value={readOnly(pricing.data?.minRadiusKm)} />
+          <DetailItem label="Maximum search radius (km)" value={readOnly(pricing.data?.maxRadiusKm)} />
+          <DetailItem label="Currency" value={readOnly(pricing.data?.currency)} />
+          <DetailItem label="Disabled categories" value={disabledText} />
+        </div>
+      </section>
+      <div className="settings-save">
+        <span>{saved ? 'تم حفظ الإعدادات بنجاح.' : 'Changes apply to new orders only.'}</span>
+        <button className="button button-primary" onClick={submit} disabled={mutation.isPending}><Check size={15} />{mutation.isPending ? 'Saving…' : 'Save changes'}</button>
+      </div>
+    </div>
+  </>
 }
+
 function WalletsPage() {
   const wallets = useData<WalletRecord[]>('wallets', '/admin/wallets')
   const data = wallets.data ?? []

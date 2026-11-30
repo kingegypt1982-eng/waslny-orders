@@ -15,6 +15,17 @@
 
 متغيرات البيئة: `ORS_API_KEY` (سري على Railway فقط)، `ROUTING_PROVIDER`، `ROUTING_BBOX` بصيغة `minLat,minLng,maxLat,maxLng` (الافتراضي يغطي مصر والمناطق المجاورة).
 
+## Captain wallet backfill
+
+كل مندوب جديد يُنشأ له `Wallet` برصيد `0` داخل نفس `prisma.user.create` (تسجيل بريد وGoogle). الحسابات القديمة قد تكون بلا صف محفظة؛ أصلحها يدويًا مرة واحدة على البيئة المعنية:
+
+```sh
+cd apps/api
+npm run wallets:backfill-captains
+```
+
+السكربت `prisma/backfill-captain-wallets.ts` idempotent: يستهدف المندوبين الذين `wallet: null` فقط، ويستخدم `createMany({ skipDuplicates: true })`، ويطبع عدّادًا فقط دون أي بيانات حساسة. لا يُشغّل تلقائيًا ولا يغيّر الرصيد الموجود.
+
 - **سبب التلف:** أدّى انقطاع التيار الكهربائي (حدث Windows Kernel-Power 41 بتاريخ 2026-10-17 08:32:50) إلى عدم تفريغ المخازن المؤقتة للملفات، فتحوّل محتوى `apps/mobile/lib/screens.dart` (92935 بايت) و `apps/mobile/test/captain_documents_test.dart` (7236 بايت) إلى أصفار (NUL) بالكامل. تمّت الاستعادة بنجاح من لقطات opencode المخزّنة في مستودع snapshot كـ git blob.
 - **الوقاية:** تفعيل الحفظ التلقائي للمحرر، وتكرار عمل `git commit` على فرع feature بدل ترك تغييرات كبيرة غير مثبّتة، والتحقّق من `git status` قبل إغلاق الجهاز.
 

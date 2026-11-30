@@ -40,6 +40,22 @@ describe('AuthService', () => {
     expect(await bcrypt.compare('Secret123', storedHash)).toBe(true);
   });
 
+  it('creates a zero-balance wallet with a captain in the same write', async () => {
+    prisma.user.findUnique.mockResolvedValue(null);
+    prisma.user.create.mockImplementation(async ({ data }: any) => ({
+      id: 'cap-1', email: data.email, name: data.name, role: data.role,
+    }));
+
+    await service.register({
+      email: 'captain@waslny.com', password: 'Secret123', name: 'Captain',
+      phone: '01000000000', role: 'CAPTAIN', vehicleType: 'BIKE', vehiclePlate: 'ABC-1',
+    });
+
+    const data = prisma.user.create.mock.calls[0][0].data;
+    expect(data.wallet).toEqual({ create: {} });
+    expect(data.captain.create).toMatchObject({ vehicleType: 'BIKE', vehiclePlate: 'ABC-1' });
+  });
+
   it('rejects duplicate emails on register', async () => {
     prisma.user.findUnique.mockResolvedValue({ id: 'existing' });
     await expect(
