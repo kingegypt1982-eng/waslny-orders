@@ -18,8 +18,14 @@ class MainActivity : FlutterActivity() {
 	private fun createNotificationChannels() {
 		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
 			val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+			val channelId = getString(R.string.channel_id_trip_alerts)
+
+			// Android ignores changes to an existing channel. Recreate it so the
+			// custom sound and high importance always match the API payload.
+			manager.deleteNotificationChannel(channelId)
+
 			val tripAlertsChannel = NotificationChannel(
-				"trip_alerts",
+				channelId,
 				getString(R.string.channel_name_trip_alerts),
 				NotificationManager.IMPORTANCE_HIGH
 			).apply {

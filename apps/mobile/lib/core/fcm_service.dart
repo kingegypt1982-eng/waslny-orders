@@ -14,10 +14,37 @@ final fcmServiceProvider = Provider<FcmService>((ref) => FcmService(ref));
 /// Background message handler for FCM.
 /// Must be a top-level function (not a class method).
 @pragma('vm:entry-point')
-Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
+Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
+  // The background isolate has no running app instance, so Firebase must be
+  // initialized here with the same options used everywhere else.
+  if (Firebase.apps.isEmpty) {
+    await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+  }
   debugPrint('[FCM] Background message received: ${message.messageId}');
-  // The app is in background/terminated. We don't have Riverpod here,
-  // but the notification will be shown by the system.
+  // The system shows the notification; no Riverpod is available here.
+}
+
+/// Order id from a notification tapped while the app was terminated. It is
+/// retained until a captain is signed in, then consumed exactly once.
+final ValueNotifier<String?> initialTripOrderId = ValueNotifier<String?>(null);
+
+/// Reads the tap that launched a terminated app. Called at startup, before
+/// login, so the destination is not lost silently.
+Future<void> readInitialTripMessageOnStartup() async {
+  if (kIsWeb || !kFcmEnabled) return;
+  try {
+    if (Firebase.apps.isEmpty) {
+      await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+    }
+    final message = await FirebaseMessaging.instance.getInitialMessage();
+    if (message?.data['type'] != 'trip_alert') return;
+    final orderId = message!.data['orderId']?.toString();
+    if (orderId != null && orderId.isNotEmpty) {
+      initialTripOrderId.value = orderId;
+    }
+  } catch (_) {
+    // A notification must never break startup; keep state unchanged.
+  }
 }
 
 class FcmService {
@@ -66,9 +93,6 @@ class FcmService {
         return false;
       }
 
-      // Register background handler
-      FirebaseMessaging.onBackgroundMessage(_firebaseMessagingBackgroundHandler);
-
       await _setupMessageHandlers();
       await _registerToken();
 
@@ -98,15 +122,7 @@ class FcmService {
       _handleMessage(message);
     });
 
-    // Terminated state (app was killed, user taps notification)
-    final initialMessage = await FirebaseMessaging.instance.getInitialMessage();
-    if (initialMessage != null) {
-      debugPrint('[FCM] Initial message (terminated): ${initialMessage.messageId}');
-      // Give the router a moment to initialize
-      await Future.delayed(const Duration(milliseconds: 500));
-      _handleMessage(initialMessage);
-    }
-
+    // Terminated taps are handled at startup by readInitialTripMessageOnStartup().
     // Token refresh handling - automatically re-register when token changes
     _tokenRefreshSubscription = FirebaseMessaging.instance.onTokenRefresh.listen((token) {
       // Never log the token itself; it is a credential for this device.

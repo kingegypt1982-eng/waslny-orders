@@ -131,13 +131,9 @@ export class FcmService {
     const settings = await this.prisma.pricingSettings.findUnique({ where: { id: 'default' } });
     const minWalletBalance = Number(settings?.minimumWalletBalance ?? 0);
 
-    // Find all active, online captains with FCM tokens
+    // Load every profile and apply the same eligibility rules in code so each
+    // skip reason can be counted. No FCM token is ever included in the logs.
     const captains = await this.prisma.captainProfile.findMany({
-      where: {
-        status: 'ACTIVE',
-        isOnline: true,
-        fcmToken: { not: null },
-      },
       select: {
         userId: true,
         fcmToken: true,
@@ -145,20 +141,42 @@ export class FcmService {
         lastLat: true,
         lastLng: true,
         isOnline: true,
+        status: true,
       },
     });
 
+    const skipped = {
+      inactive: 0,
+      noToken: 0,
+      offline: 0,
+      wallet: 0,
+      radius: 0,
+    };
     let notified = 0;
+
     for (const captain of captains) {
-      // Double-check online status (may have changed)
-      if (!captain.isOnline) continue;
+      if (captain.status !== CaptainStatus.ACTIVE) {
+        skipped.inactive++;
+        continue;
+      }
+      if (!captain.fcmToken) {
+        skipped.noToken++;
+        continue;
+      }
+      if (!captain.isOnline) {
+        skipped.offline++;
+        continue;
+      }
 
       // Check wallet balance
       const wallet = await this.prisma.wallet.findUnique({
         where: { userId: captain.userId },
         select: { balance: true },
       });
-      if (!wallet || Number(wallet.balance) < minWalletBalance) continue;
+      if (!wallet || Number(wallet.balance) < minWalletBalance) {
+        skipped.wallet++;
+        continue;
+      }
 
       // Check distance if captain has location
       if (captain.lastLat !== null && captain.lastLng !== null) {
@@ -169,7 +187,10 @@ export class FcmService {
           order.pickupLongitude,
         );
         const maxRadius = Number(captain.serviceRadiusKm) || 10;
-        if (distance > maxRadius) continue;
+        if (distance > maxRadius) {
+          skipped.radius++;
+          continue;
+        }
       }
 
       const sent = await this.sendTripAlert(captain.userId, orderId, {
@@ -185,7 +206,12 @@ export class FcmService {
       if (sent) notified++;
     }
 
-    this.logger.log(`Notified ${notified} captains for order ${orderId}`);
+    this.logger.log(
+      `Trip alert summary order=${orderId} totalCandidates=${captains.length} ` +
+        `skippedInactive=${skipped.inactive} skippedNoToken=${skipped.noToken} ` +
+        `skippedOffline=${skipped.offline} skippedWallet=${skipped.wallet} ` +
+        `skippedRadius=${skipped.radius} notified=${notified}`,
+    );
     return notified;
   }
 
