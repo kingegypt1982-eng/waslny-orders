@@ -26,6 +26,23 @@ npm run wallets:backfill-captains
 
 السكربت `prisma/backfill-captain-wallets.ts` idempotent: يستهدف المندوبين الذين `wallet: null` فقط، ويستخدم `createMany({ skipDuplicates: true })`، ويطبع عدّادًا فقط دون أي بيانات حساسة. لا يُشغّل تلقائيًا ولا يغيّر الرصيد الموجود.
 
+## Trip-alert FCM
+
+`FirebaseService` يهيّئ Admin SDK فور ضبط `FIREBASE_SERVICE_ACCOUNT_PATH` أو `FIREBASE_SERVICE_ACCOUNT_JSON`، مستقلاً عن `CHAT_ENABLED`. المسار يُستخدم أولًا، والمتغير JSON بديل مناسب لـ Railway؛ يُحوّل `\\n` النصية في `private_key` إلى أسطر حقيقية قبل `cert`. الشات يبقى محكومًا بـ `CHAT_ENABLED` في `ChatService`/`FirebaseController`، و`FIREBASE_DATABASE_URL` مطلوب فقط عندما يكون الشات مفعّلاً. إن غابت البيانات أو كانت غير صالحة، يُسجّل تحذير واحد وتُتخطى الإشعارات دون إفشال إنشاء الطلب. اللوج يسجّل فقط `source=path|env-json` و`stage=read|parse|cert` دون أي محتوى أو توكن.
+
+على Railway API اضبط المتغيرات التالية فقط (إما ملف JSON مُحمّل كـ secret file، أو متغير JSON سري؛ لا يُخزّن أي منهما في Git):
+
+- `FIREBASE_SERVICE_ACCOUNT_PATH` — مسار ملف service-account المُحمّل (أولوية أولى).
+- `FIREBASE_SERVICE_ACCOUNT_JSON` — محتوى JSON كمتغير سري بديل على Railway عند غياب المسار.
+- `FIREBASE_DATABASE_URL` — مطلوب فقط مع `CHAT_ENABLED=true`.
+- `CHAT_ENABLED` — اختياري، افتراضي `false`، لا يؤثر على FCM.
+
+بعد إنشاء طلب ابحث في لوج الـ API عن:
+`Trip alert summary order=<id> totalCandidates=.. skippedInactive=.. skippedNoToken=.. skippedOffline=.. skippedWallet=.. skippedRadius=.. notified=..`
+وعند الإرسال الناجح عن `Trip alert sent to captain ..`، أو `Firebase Admin SDK not initialized; skipping push notification` عند غياب الإعداد، أو `Firebase Admin SDK initialization failed source=.. stage=..` عند فشل التهيئة.
+
+على جهاز المندوب: حالة الحساب `ACTIVE`، متصل (`isOnline=true`)، رصيد المحفظة لا يقل عن `minimumWalletBalance`، داخل نطاق `serviceRadiusKm`، إذن الإشعارات ممنوح، والتوكن مسجّل عبر `/captains/me/fcm-token`. قناة Android `trip_alerts` تُنشأ من جديد عند إقلاع التطبيق لضمان صوت `trip_alert_sound`.
+
 - **سبب التلف:** أدّى انقطاع التيار الكهربائي (حدث Windows Kernel-Power 41 بتاريخ 2026-10-17 08:32:50) إلى عدم تفريغ المخازن المؤقتة للملفات، فتحوّل محتوى `apps/mobile/lib/screens.dart` (92935 بايت) و `apps/mobile/test/captain_documents_test.dart` (7236 بايت) إلى أصفار (NUL) بالكامل. تمّت الاستعادة بنجاح من لقطات opencode المخزّنة في مستودع snapshot كـ git blob.
 - **الوقاية:** تفعيل الحفظ التلقائي للمحرر، وتكرار عمل `git commit` على فرع feature بدل ترك تغييرات كبيرة غير مثبّتة، والتحقّق من `git status` قبل إغلاق الجهاز.
 

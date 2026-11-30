@@ -87,9 +87,9 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
                 colors: [
-                  const Color(0xFF03131E).withOpacity(0.25),
+                  const Color(0xFF03131E).withValues(alpha: 0.25),
                   Colors.transparent,
-                  const Color(0xFF03131E).withOpacity(0.75),
+                  const Color(0xFF03131E).withValues(alpha: 0.75),
                 ],
               ),
             ),
@@ -108,10 +108,10 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
                         width: 92,
                         height: 92,
                         decoration: BoxDecoration(
-                          color: const Color(0xFF03131E).withOpacity(0.55),
+                          color: const Color(0xFF03131E).withValues(alpha: 0.55),
                           shape: BoxShape.circle,
                           border: Border.all(
-                            color: const Color(0xFF00D875).withOpacity(0.7),
+                            color: const Color(0xFF00D875).withValues(alpha: 0.7),
                             width: 1.5,
                           ),
                         ),

@@ -28,5 +28,7 @@ backups/
 .vscode/
 
 config/firebase-service-account.json
+# Locally mounted Firebase service account (Railway secret file) - never commit.
+apps/api/secrets/
 
 .firebase/

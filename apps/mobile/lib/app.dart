@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -61,9 +62,15 @@ void bootstrap() {
         });
       }
 
-
+      // Capture a notification tap that launched a terminated app before
+      // any captain login, so the route survives until sign-in.
+      if (kFcmEnabled && !kIsWeb) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          unawaited(readInitialTripMessageOnStartup());
+        });
+      }
     },
-    (_, __) => _showFatalScreen(),
+    (_, _) => _showFatalScreen(),
   );
 }
 
@@ -257,6 +264,25 @@ Future<void> prepareFcmForCaptain(WidgetRef ref) async {
   await fcm.registerTokenOnLogin();
 }
 
+/// Routes a tapped trip notification using its `orderId`. If no captain is
+/// signed in yet, the order id stays queued until the session appears.
+void _consumeTripNavigation(WidgetRef ref, GoRouter router) {
+  final session = ref.read(sessionProvider);
+  final fromTap = ref
+      .read(fcmServiceProvider)
+      .consumePendingNavigation()?['orderId']
+      ?.toString();
+  if (fromTap != null && fromTap.isNotEmpty) {
+    initialTripOrderId.value = fromTap;
+  }
+  final orderId = initialTripOrderId.value;
+  if (orderId == null || orderId.isEmpty) return;
+  // Keep the tap until login; it is cleared only after a successful route.
+  if (session == null) return;
+  initialTripOrderId.value = null;
+  router.go('/captain/trip/$orderId');
+}
+
 class WasalnyApp extends ConsumerWidget {
   const WasalnyApp({super.key});
 
@@ -271,6 +297,8 @@ class WasalnyApp extends ConsumerWidget {
         // NestJS login just completed: explain, then register the device token.
         unawaited(prepareFcmForCaptain(ref));
       } else if (previous != null && next == null) {
+        // A future captain login should be able to ask/register again.
+        _fcmPromptShown = false;
         unawaited(ref.read(fcmServiceProvider).clearTokenOnLogout());
       }
     });
@@ -284,43 +312,44 @@ class WasalnyApp extends ConsumerWidget {
     // Handle FCM notification navigation - must be inside build but after router is ready
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!kFcmEnabled) return;
-
-      final fcmService = ref.read(fcmServiceProvider);
-      final session = ref.read(sessionProvider);
-      final navData = fcmService.consumePendingNavigation();
-      if (navData == null) return;
-
-      // Check if we have a logged-in captain
-      if (session == null) return;
-
-      final orderId = navData['orderId'] as String?;
-      if (orderId == null) return;
-
-      // Navigate to the order trip screen
-      router.go('/captain/trip/$orderId');
+      _consumeTripNavigation(ref, router);
     });
 
     // firebase_messaging does not raise a system notification while the app is
     // in the foreground, so surface the message as an in-app banner.
-    return ValueListenableBuilder<Completer<bool>?>(
-      valueListenable: fcmPermissionRequest,
-      builder: (context, request, child) {
+    return ValueListenableBuilder<String?>(
+      valueListenable: initialTripOrderId,
+      builder: (context, _, child) {
+        // Re-check when a queued tap appears (startup or later login).
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!kFcmEnabled) return;
+          _consumeTripNavigation(ref, router);
+        });
+        return child!;
+      },
+      child: ValueListenableBuilder<Completer<bool>?>(
+        valueListenable: fcmPermissionRequest,
+        builder: (context, request, child) {
         if (request == null) return child!;
         return _FcmPermissionPrompt(request: request, child: child!);
       },
       child: ValueListenableBuilder<RemoteMessage?>(
       valueListenable: ref.read(fcmServiceProvider).foregroundMessage,
       builder: (context, message, child) {
-        if (kFcmEnabled && message != null) {
+        if (kFcmEnabled && message != null && message.data['type'] == 'trip_alert') {
           WidgetsBinding.instance.addPostFrameCallback((_) {
-            final title = message.notification?.title ?? 'طلب جديد';
-            final body = message.notification?.body ?? '';
+            final dataTitle = message.data['title']?.toString();
+            final dataBody = message.data['body']?.toString();
+            final title = message.notification?.title ?? dataTitle ?? 'طلب جديد متاح';
+            final body = message.notification?.body ?? dataBody ?? '';
             _fcmMessengerKey.currentState?.showSnackBar(
               SnackBar(
                 content: Text('$title\n$body'),
                 duration: const Duration(seconds: 6),
               ),
             );
+            // Clear so a later rebuild cannot reshow the same alert.
+            ref.read(fcmServiceProvider).foregroundMessage.value = null;
           });
         }
         return child!;
@@ -369,6 +398,7 @@ class WasalnyApp extends ConsumerWidget {
           routerConfig: router,
         ),
       ),
+    ),
     ),
     );
   }

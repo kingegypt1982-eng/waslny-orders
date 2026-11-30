@@ -1,14 +1,20 @@
 import { Injectable, OnModuleInit, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { initializeApp, cert, getApp, App } from 'firebase-admin/app';
+import { initializeApp, cert, getApps, App, ServiceAccount } from 'firebase-admin/app';
 import { getAuth, Auth } from 'firebase-admin/auth';
 import { getDatabase, Database } from 'firebase-admin/database';
 import { getMessaging, Messaging } from 'firebase-admin/messaging';
+
+type RawServiceAccount = {
+  private_key?: unknown;
+  [key: string]: unknown;
+};
 
 @Injectable()
 export class FirebaseService implements OnModuleInit {
   private readonly logger = new Logger(FirebaseService.name);
   private app: App | null = null;
+  private warnedMissingServiceAccount = false;
 
   constructor(private readonly config: ConfigService) {}
 
@@ -16,25 +22,59 @@ export class FirebaseService implements OnModuleInit {
     this.initialize();
   }
 
+  /**
+   * Firebase Admin is required for FCM trip alerts, so it must not depend on
+   * CHAT_ENABLED. Chat is gated separately in ChatService / FirebaseController.
+   */
   private initialize() {
-    if (!this.config.get<boolean>('CHAT_ENABLED')) return;
     const serviceAccountPath = this.config.get<string>('FIREBASE_SERVICE_ACCOUNT_PATH');
+    const serviceAccountJson = this.config.get<string>('FIREBASE_SERVICE_ACCOUNT_JSON');
 
-    if (!serviceAccountPath) {
-      this.logger.warn('FIREBASE_SERVICE_ACCOUNT_PATH not set. Firebase Admin SDK not initialized.');
+    if (!serviceAccountPath && !serviceAccountJson) {
+      if (!this.warnedMissingServiceAccount) {
+        this.logger.warn(
+          'Firebase credentials are not configured (FIREBASE_SERVICE_ACCOUNT_PATH or FIREBASE_SERVICE_ACCOUNT_JSON). Firebase Admin (FCM/chat) is disabled; trip-alert pushes will be skipped.',
+        );
+        this.warnedMissingServiceAccount = true;
+      }
       return;
     }
 
+    // The mounted path stays the first choice; the JSON env var is the
+    // Railway-friendly fallback. Neither value is ever logged.
+    const source = serviceAccountPath ? 'path' : 'env-json';
+    let stage: 'read' | 'parse' | 'cert' = 'read';
+
     try {
-      const serviceAccount = require(serviceAccountPath);
-      this.app = initializeApp({
-        credential: cert(serviceAccount),
-        databaseURL: this.config.get<string>('FIREBASE_DATABASE_URL'),
-      });
+      let serviceAccount: RawServiceAccount;
+      if (serviceAccountPath) {
+        serviceAccount = require(serviceAccountPath) as RawServiceAccount;
+      } else {
+        stage = 'parse';
+        serviceAccount = JSON.parse(serviceAccountJson as string) as RawServiceAccount;
+        // Env vars keep literal \n inside private_key; convert them to real
+        // newlines before the Admin SDK validates the credential.
+        const privateKey = serviceAccount?.private_key;
+        if (typeof privateKey === 'string') {
+          serviceAccount.private_key = privateKey.replace(/\\n/g, '\n');
+        }
+      }
+
+      stage = 'cert';
+      // Reuse an already-initialized default app instead of creating a second one.
+      this.app = getApps().length
+        ? getApps()[0]
+        : initializeApp({
+            credential: cert(serviceAccount as unknown as ServiceAccount),
+            databaseURL: this.config.get<string>('FIREBASE_DATABASE_URL'),
+          });
       this.logger.log('Firebase Admin SDK initialized successfully');
-    } catch (error) {
-      this.logger.error('Failed to initialize Firebase Admin SDK', error);
-      throw error;
+    } catch {
+      this.app = null;
+      // Report only the failing source/stage: no path, JSON, or error text.
+      this.logger.error(
+        `Firebase Admin SDK initialization failed source=${source} stage=${stage} (values intentionally not logged)`,
+      );
     }
   }
 
@@ -77,7 +117,9 @@ export class FirebaseService implements OnModuleInit {
     data?: Record<string, string>,
   ): Promise<void> {
     if (!this.app) {
-      throw new Error('Firebase Admin SDK not initialized');
+      // Missing/invalid credentials must never break order creation.
+      this.logger.warn('Firebase Admin SDK not initialized; skipping push notification');
+      return;
     }
     const messaging = getMessaging(this.app);
     await messaging.send({

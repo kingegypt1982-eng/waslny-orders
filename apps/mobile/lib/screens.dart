@@ -70,7 +70,7 @@ class WelcomeScreen extends ConsumerWidget {
               end: Alignment.bottomCenter,
               colors: [
                 Colors.transparent,
-                const Color(0xFF03131E).withOpacity(0.85),
+                const Color(0xFF03131E).withValues(alpha: 0.85),
               ],
             ),
           ),
@@ -2227,8 +2227,11 @@ class _CreateOrderScreenState extends ConsumerState<CreateOrderScreen> {
     if (result == null || !mounted) return;
     final point = LatLng(asDouble(result['lat']), asDouble(result['lon']));
     setState(() {
-      if (pickup) _pickup = point;
-      else _delivery = point;
+      if (pickup) {
+        _pickup = point;
+      } else {
+        _delivery = point;
+      }
     });
     await _fillLabel(pickup ? _pickupLabel : _deliveryLabel, point);
     if (!mounted) return;
@@ -2836,15 +2839,17 @@ class _OrderFeed extends ConsumerWidget {
       FutureBuilder<List<dynamic>>(
         future: ref.watch(apiClientProvider).getList('/orders'),
         builder: (context, snapshot) {
-          if (snapshot.connectionState == ConnectionState.waiting)
+          if (snapshot.connectionState == ConnectionState.waiting) {
             return const Center(
               child: Padding(
                 padding: EdgeInsets.all(20),
                 child: CircularProgressIndicator(),
               ),
             );
-          if (snapshot.hasError)
+          }
+          if (snapshot.hasError) {
             return _ErrorBox(message: ApiClient.errorMessage(snapshot.error!));
+          }
           final orders = (snapshot.data ?? [])
               .where(
                 (item) =>
@@ -2852,7 +2857,7 @@ class _OrderFeed extends ConsumerWidget {
               )
               .take(3)
               .toList();
-          if (orders.isEmpty)
+          if (orders.isEmpty) {
             return _EmptyState(
               icon: Icons.inventory_2_outlined,
               title: isArabic ? 'لا توجد شحنات نشطة' : 'No active shipments',
@@ -2860,6 +2865,7 @@ class _OrderFeed extends ConsumerWidget {
                   ? 'أنشئ طلب توصيل للبدء.'
                   : 'Create a delivery request to get started.',
             );
+          }
           return Column(
             children: [
               for (final item in orders)
@@ -3204,12 +3210,14 @@ class _WalletScreenState extends ConsumerState<WalletScreen>
     body: FutureBuilder<Map<String, dynamic>>(
       future: _wallet,
       builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.waiting)
+        if (snapshot.connectionState == ConnectionState.waiting) {
           return const Center(child: CircularProgressIndicator());
-        if (snapshot.hasError)
+        }
+        if (snapshot.hasError) {
           return Center(
             child: _ErrorBox(message: ApiClient.errorMessage(snapshot.error!)),
           );
+        }
         final wallet = snapshot.data ?? {};
         final balance = asDouble(wallet['balance']);
         final minimumWalletBalance = asDouble(wallet['minimumWalletBalance']);
