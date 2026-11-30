@@ -11,10 +11,28 @@ import 'firebase_options.dart';
 
 final fcmServiceProvider = Provider<FcmService>((ref) => FcmService(ref));
 
+/// Initializes Firebase on the main isolate before the FCM handler is
+/// registered. Fail-soft: a missing/broken config must not block the UI.
+Future<bool> initializeFcmFirebase() async {
+  if (kIsWeb || !kFcmEnabled) return false;
+  if (Firebase.apps.isNotEmpty) return true;
+  try {
+    await Firebase.initializeApp(
+      options: DefaultFirebaseOptions.currentPlatform,
+    ).timeout(const Duration(seconds: 5));
+    return true;
+  } catch (_) {
+    debugPrint('[FCM] Firebase init failed; continuing without push');
+    return false;
+  }
+}
+
 /// Background message handler for FCM.
 /// Must be a top-level function (not a class method).
 @pragma('vm:entry-point')
 Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
+  // Even in the background isolate a binding is required before any plugin.
+  WidgetsFlutterBinding.ensureInitialized();
   // The background isolate has no running app instance, so Firebase must be
   // initialized here with the same options used everywhere else.
   if (Firebase.apps.isEmpty) {
