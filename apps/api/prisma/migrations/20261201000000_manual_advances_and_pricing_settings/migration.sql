@@ -1,4 +1,4 @@
-﻿-- Phase B: manual captain advances/settlements + pricing settings
+-- Phase B: manual captain advances/settlements + pricing settings
 
 ALTER TYPE "WalletTransactionType" ADD VALUE IF NOT EXISTS 'ADVANCE';
 ALTER TYPE "WalletTransactionType" ADD VALUE IF NOT EXISTS 'ADVANCE_RECOVERY';
@@ -39,7 +39,6 @@ CREATE TABLE IF NOT EXISTS "CaptainAdvance" (
 
 CREATE UNIQUE INDEX IF NOT EXISTS "CaptainAdvance_idempotencyKey_key" ON "CaptainAdvance"("idempotencyKey");
 CREATE INDEX IF NOT EXISTS "CaptainAdvance_captainId_status_createdAt_idx" ON "CaptainAdvance"("captainId", "status", "createdAt");
-CREATE INDEX IF NOT EXISTS "CaptainAdvance_status_createdAt_idx" ON "CaptainAdvance"("status", "createdAt");
 
 DO $$ BEGIN
   ALTER TABLE "CaptainAdvance" ADD CONSTRAINT "CaptainAdvance_captainId_fkey"
@@ -55,7 +54,8 @@ DO $$ BEGIN
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 
 ALTER TABLE "WalletTransaction" ADD COLUMN IF NOT EXISTS "advanceId" TEXT;
-CREATE INDEX IF NOT EXISTS "WalletTransaction_advanceId_type_idx" ON "WalletTransaction"("advanceId", "type");
+CREATE INDEX IF NOT EXISTS "WalletTransaction_advanceId_idx" ON "WalletTransaction"("advanceId");
+CREATE INDEX IF NOT EXISTS "WalletTransaction_topUpId_idx" ON "WalletTransaction"("topUpId");
 
 DO $$ BEGIN
   ALTER TABLE "WalletTransaction" ADD CONSTRAINT "WalletTransaction_advanceId_fkey"

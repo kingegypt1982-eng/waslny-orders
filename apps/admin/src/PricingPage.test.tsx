@@ -7,6 +7,8 @@ const settings = {
   id: 'default',
   basePrice: '30.00', pricePerKm: '8.00', commissionPercent: '10.00', minimumWalletBalance: '0.00',
   minTopUpAmount: '50.00', maxTopUpAmount: '10000.00', paymentFeePercent: '2.50', paymentFeeFixed: '0.00',
+  manualCreditMaxAmount: '200.00', advanceMaxOpenTotal: '400.00', commissionRefundDelayHours: 24,
+  captainReleaseRefundDelayed: false,
   minRadiusKm: '0.50', maxRadiusKm: '15.00', currency: 'EGP', disabledCategories: [], updatedAt: '2026-01-01',
 }
 
@@ -55,7 +57,8 @@ describe('PricingPage save flow', () => {
     const patch = fetchMock.mock.calls.find((call) => (call[1] as RequestInit | undefined)?.method === 'PATCH')!
     const body = JSON.parse(patch[1].body as string) as Record<string, unknown>
     expect(Object.keys(body).sort()).toEqual([
-      'basePrice', 'commissionPercent', 'maxTopUpAmount', 'minTopUpAmount',
+      'advanceMaxOpenTotal', 'basePrice', 'captainReleaseRefundDelayed', 'commissionPercent',
+      'commissionRefundDelayHours', 'manualCreditMaxAmount', 'maxTopUpAmount', 'minTopUpAmount',
       'minimumWalletBalance', 'paymentFeeFixed', 'paymentFeePercent', 'pricePerKm',
     ])
     expect(body.basePrice).toBe(35.5)
@@ -80,11 +83,11 @@ describe('PricingPage save flow', () => {
     })
 
     fireEvent.click(screen.getByRole('button', { name: /Save changes/ }))
-    const alert = await screen.findByRole('alert')
-    expect(alert.textContent).toContain('تعذر حفظ الإعدادات')
-    expect(alert.textContent).toContain('Record id (معرّف السجل): حقل غير مسموح في التحديث')
-    expect(alert.textContent).toContain('Base price (السعر الأساسي): يجب أن يكون رقمًا')
-    expect(alert.textContent).not.toContain('conforming to the specified constraints')
+    const alerts = await screen.findAllByRole('alert')
+    const banner = alerts.find((node) => node.textContent?.includes('تعذر حفظ الإعدادات'))
+    expect(banner?.textContent).toContain('Record id (معرّف السجل): حقل غير مسموح في التحديث')
+    expect(banner?.textContent).toContain('Base price (السعر الأساسي): يجب أن يكون رقمًا')
+    expect(banner?.textContent).not.toContain('conforming to the specified constraints')
   })
 
   it('blocks an empty numeric field before any PATCH request', async () => {
