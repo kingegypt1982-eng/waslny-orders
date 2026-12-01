@@ -22,7 +22,7 @@ void main() {
       ProviderScope(
         overrides: [preferencesProvider.overrideWithValue(preferences)],
         child: const MaterialApp(
-          home: AuthScreen(register: false, role: 'CLIENT'),
+          home: AuthScreen(register: false),
         ),
       ),
     );
@@ -30,6 +30,82 @@ void main() {
 
     expect(find.text('Continue with Google'), findsOneWidget);
     expect(find.text('Forgot password?'), findsOneWidget);
+  });
+
+  testWidgets('AuthScreen register without role requires explicit role choice', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final preferences = await SharedPreferences.getInstance();
+    final api = _AuthTestApiClient(preferences);
+    final router = GoRouter(
+      initialLocation: '/auth?mode=register',
+      routes: [
+        GoRoute(
+          path: '/auth',
+          builder: (context, state) => AuthScreen(
+            register: state.uri.queryParameters['mode'] == 'register',
+            role: state.uri.queryParameters['role']?.toUpperCase(),
+          ),
+        ),
+        GoRoute(
+          path: '/register',
+          builder: (context, state) => const Scaffold(body: Text('register screen')),
+        ),
+      ],
+    );
+    addTearDown(router.dispose);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          preferencesProvider.overrideWithValue(preferences),
+          apiClientProvider.overrideWithValue(api),
+        ],
+        child: MaterialApp.router(routerConfig: router),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('اختر نوع الحساب'), findsOneWidget);
+    expect(find.text('يجب اختيار نوع الحساب قبل إنشاء حساب جديد.'), findsOneWidget);
+    final createButton = tester.widget<FilledButton>(
+      find.widgetWithText(FilledButton, 'Create account'),
+    );
+    expect(createButton.onPressed, isNull);
+    expect(api.requestPath, isNull);
+
+    // In register mode, switching should go to sign-in, not silently create.
+    await tester.ensureVisible(find.text('Already have an account? Sign in'));
+    await tester.tap(find.text('Already have an account? Sign in'), warnIfMissed: false);
+    await tester.pumpAndSettle();
+    expect(router.routeInformationProvider.value.uri.path, '/auth');
+    expect(find.text('New to Wasalny? Create an account'), findsOneWidget);
+  });
+
+  testWidgets('AuthScreen register without role does not submit Google silently', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final preferences = await SharedPreferences.getInstance();
+    final api = _AuthTestApiClient(preferences);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          preferencesProvider.overrideWithValue(preferences),
+          apiClientProvider.overrideWithValue(api),
+        ],
+        child: const MaterialApp(
+          home: AuthScreen(register: true),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Sign up with Google'), findsNothing);
+    expect(find.text('اختر نوع الحساب أولاً لتفعيل إنشاء الحساب عبر Google.'), findsOneWidget);
+    expect(api.requestPath, isNull);
   });
 
   testWidgets('RegisterScreen shows Google button', (tester) async {

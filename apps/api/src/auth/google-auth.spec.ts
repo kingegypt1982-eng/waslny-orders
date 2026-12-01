@@ -99,6 +99,29 @@ describe('Google sign-in', () => {
     expect(result).toMatchObject({ accessToken: 'signed-token' });
   });
 
+  it('logs an existing account in with its stored role and never changes it', async () => {
+    prisma.user.findUnique
+      .mockResolvedValueOnce({
+        id: 'cap-1',
+        email: 'captain@waslny.com',
+        name: 'Captain',
+        role: 'CAPTAIN',
+        googleId: 'google-123',
+        passwordHash: null,
+        suspendedAt: null,
+      })
+      .mockResolvedValueOnce({ phone: '+201000000000', captain: { vehicleType: 'BIKE', vehiclePlate: 'A1' } });
+
+    const result = await service.googleLogin({
+      idToken: 'tok',
+      role: 'CLIENT', // caller asks for CLIENT, but account is CAPTAIN
+    } as any);
+
+    expect(result.user.role).toBe('CAPTAIN');
+    expect(prisma.user.update).not.toHaveBeenCalled();
+    expect(prisma.user.create).not.toHaveBeenCalled();
+  });
+
   it('refuses to link an existing password account instead of taking it over', async () => {
     const passwordHash = '$2b$12$notARealHashJustForTheMock';
     const existing = {

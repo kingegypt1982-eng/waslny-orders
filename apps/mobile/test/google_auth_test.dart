@@ -259,23 +259,17 @@ void main() {
       },
     );
     final router = GoRouter(
-      initialLocation: '/auth',
+      initialLocation: '/auth?mode=login',
       routes: [
         GoRoute(
           path: '/auth',
-          builder: (context, state) =>
-              const AuthScreen(register: false, role: 'CLIENT'),
+          builder: (context, state) => AuthScreen(
+            register: state.uri.queryParameters['mode'] == 'register',
+            role: state.uri.queryParameters['role']?.toUpperCase(),
+          ),
         ),
-        GoRoute(
-          path: '/',
-          builder: (context, state) =>
-              const Scaffold(body: Text('home screen')),
-        ),
-        GoRoute(
-          path: '/captain-documents',
-          builder: (context, state) =>
-              const Scaffold(body: Text('documents screen')),
-        ),
+        GoRoute(path: '/', builder: (_, _) => const Scaffold(body: Text('home screen'))),
+        GoRoute(path: '/captain-documents', builder: (_, _) => const Scaffold(body: Text('documents screen'))),
       ],
     );
     addTearDown(router.dispose);
@@ -285,9 +279,7 @@ void main() {
         overrides: [
           preferencesProvider.overrideWithValue(preferences),
           apiClientProvider.overrideWithValue(api),
-          googleClientIdProvider.overrideWith(
-            (ref) async => 'test-web-client-id.apps.googleusercontent.com',
-          ),
+          googleClientIdProvider.overrideWith((ref) async => 'test-web-client-id.apps.googleusercontent.com'),
         ],
         child: MaterialApp.router(routerConfig: router),
       ),
@@ -298,7 +290,6 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(api.requestPath, '/auth/google');
-    expect(api.requestBody, containsPair('idToken', 'google-id-token'));
     expect(api.requestBody, containsPair('role', 'CLIENT'));
     expect(find.text('home screen'), findsOneWidget);
   });

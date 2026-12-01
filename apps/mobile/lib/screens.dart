@@ -47,7 +47,6 @@ class WelcomeScreen extends ConsumerWidget {
     WidgetRef ref,
     String role,
   ) async {
-    await ref.read(preferencesProvider).setString('selected_role', role);
     if (context.mounted) {
       context.push(
         role == 'CAPTAIN' ? '/captain-start' : '/register?role=$role',
@@ -184,9 +183,13 @@ class WelcomeScreen extends ConsumerWidget {
 }
 
 class AuthScreen extends ConsumerStatefulWidget {
-  const AuthScreen({super.key, required this.register, required this.role});
+  const AuthScreen({
+    super.key,
+    required this.register,
+    this.role,
+  });
   final bool register;
-  final String role;
+  final String? role;
   @override
   ConsumerState<AuthScreen> createState() => _AuthScreenState();
 }
@@ -199,10 +202,35 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
   final _phone = TextEditingController();
   final _vehicleType = TextEditingController(text: 'Motorcycle');
   final _plate = TextEditingController();
-  late bool _register = widget.register;
-  late String _role = widget.role;
+  bool _register = false;
+  String _role = 'CLIENT';
+  bool _registerRoleChosen = false;
   bool _busy = false;
   bool _termsAccepted = false;
+
+  bool get _canCreateAccount => !_register || _registerRoleChosen;
+
+  @override
+  void initState() {
+    super.initState();
+    _applyWidgetState();
+  }
+
+  @override
+  void didUpdateWidget(covariant AuthScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.register != widget.register || oldWidget.role != widget.role) {
+      _applyWidgetState();
+    }
+  }
+
+  void _applyWidgetState() {
+    _register = widget.register;
+    final role = widget.role?.toUpperCase();
+    _registerRoleChosen = role == 'CLIENT' || role == 'CAPTAIN';
+    _role = _registerRoleChosen ? role! : 'CLIENT';
+    _termsAccepted = false;
+  }
 
   @override
   void dispose() {
@@ -220,6 +248,10 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
   }
 
   Future<void> _submit() async {
+    if (_register && !_registerRoleChosen) {
+      _showMessage(context, 'اختر نوع الحساب أولاً: عميل أو مندوب.');
+      return;
+    }
     if (!_formKey.currentState!.validate()) return;
     setState(() => _busy = true);
     try {
@@ -242,15 +274,14 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
               data: {'email': _email.text.trim(), 'password': _password.text},
             );
       await api.saveSession(payload);
-      ref.read(sessionProvider.notifier).state = Map<String, dynamic>.from(
-        payload['user'] as Map,
-      );
+      final user = Map<String, dynamic>.from(payload['user'] as Map);
+      ref.read(sessionProvider.notifier).state = user;
       if (mounted) {
         await goToLandingRoute(
           context,
           ref,
-          Map<String, dynamic>.from(payload['user'] as Map),
-          freshCaptainRegistration: _register && _role == 'CAPTAIN',
+          user,
+          freshCaptainRegistration: _register && user['role'] == 'CAPTAIN',
         );
       }
     } catch (error) {
@@ -263,6 +294,10 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
   /// Exchanges a Google ID token for a Wasalny session. Shared by the native
   /// and web Google buttons.
   Future<void> _submitGoogle(String idToken) async {
+    if (_register && !_registerRoleChosen) {
+      _showMessage(context, 'اختر نوع الحساب أولاً: عميل أو مندوب.');
+      return;
+    }
     // A brand-new Google account needs explicit consent; the API rejects the
     // request with TERMS_REQUIRED otherwise, so gate it here as well.
     if (_register && !_termsAccepted) {
@@ -290,8 +325,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
       await api.saveSession(payload);
       final user = Map<String, dynamic>.from(payload['user'] as Map);
       ref.read(sessionProvider.notifier).state = user;
-      // Only a fresh captain sign-up goes to the documents step. Existing
-      // users use the shared role/status resolver (active-trip restore included).
+      // Existing users keep their stored role; server is the source of truth.
       if (mounted) {
         await goToLandingRoute(
           context,
@@ -346,15 +380,32 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                   ),
                   const SizedBox(height: 24),
                   if (_register) ...[
+                    const Text(
+                      'اختر نوع الحساب',
+                      style: TextStyle(fontWeight: FontWeight.w700, color: _ink),
+                    ),
+                    const SizedBox(height: 8),
                     SegmentedButton<String>(
                       segments: const [
-                        ButtonSegment(value: 'CLIENT', label: Text('Client')),
-                        ButtonSegment(value: 'CAPTAIN', label: Text('Captain')),
+                        ButtonSegment(value: 'CLIENT', label: Text('عميل')),
+                        ButtonSegment(value: 'CAPTAIN', label: Text('مندوب')),
                       ],
-                      selected: {_role},
-                      onSelectionChanged: (value) =>
-                          setState(() => _role = value.first),
+                      selected: _registerRoleChosen ? {_role} : const <String>{},
+                      emptySelectionAllowed: true,
+                      onSelectionChanged: _busy
+                          ? null
+                          : (value) => setState(() {
+                                _role = value.first;
+                                _registerRoleChosen = true;
+                              }),
                     ),
+                    if (!_registerRoleChosen) ...[
+                      const SizedBox(height: 8),
+                      const Text(
+                        'يجب اختيار نوع الحساب قبل إنشاء حساب جديد.',
+                        style: TextStyle(color: Color(0xFFB3261E), fontSize: 12),
+                      ),
+                    ],
                     const SizedBox(height: 17),
                     _field(
                       _name,
@@ -369,7 +420,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                       icon: Icons.phone_outlined,
                       optional: true,
                     ),
-                    if (_role == 'CAPTAIN') ...[
+                    if (_registerRoleChosen && _role == 'CAPTAIN') ...[
                       const SizedBox(height: 14),
                       const Text(
                         'VEHICLE DETAILS',
@@ -445,12 +496,23 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                         ? 'Create account'
                         : 'Sign in',
                     busy: _busy,
-                    onPressed: _busy ? null : _submit,
+                    onPressed: (_busy || !_canCreateAccount) ? null : _submit,
                   ),
                   const SizedBox(height: 10),
                   Center(
                     child: TextButton(
-                      onPressed: () => setState(() => _register = !_register),
+                      onPressed: _busy
+                          ? null
+                          : () {
+                              if (_register) {
+                                setState(() {
+                                  _register = false;
+                                  _termsAccepted = false;
+                                });
+                                return;
+                              }
+                              context.push('/register');
+                            },
                       child: Text(
                         _register
                             ? 'Already have an account? Sign in'
@@ -469,36 +531,44 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                       Expanded(child: Divider()),
                     ],
                   ),
-                  const SizedBox(height: 10),
-                  Text(
-                    _register
-                        ? 'Signing up as a ${_role == 'CAPTAIN' ? 'captain' : 'client'}'
-                        : 'Signing in as a ${_role == 'CAPTAIN' ? 'captain' : 'client'}',
-                    style: const TextStyle(fontSize: 11, color: _muted),
-                  ),
-                  const SizedBox(height: 6),
-                  GoogleSignInButton(
-                    clientId: ref.watch(googleClientIdProvider).valueOrNull,
-                    label: _register
-                        ? 'Sign up with Google'
-                        : 'Continue with Google',
-                    text: _register
-                        ? GoogleButtonText.signUp
-                        : GoogleButtonText.continueWith,
-                    busy: _busy,
-                    onIdToken: _submitGoogle,
-                    onCancel: () => _showMessage(
-                      context,
-                      googleAuthErrorMessage(
-                        const GoogleAuthCancelled(),
-                        isArabic: false,
+                  if (_register && !_registerRoleChosen) ...[
+                    const SizedBox(height: 10),
+                    const Text(
+                      'اختر نوع الحساب أولاً لتفعيل إنشاء الحساب عبر Google.',
+                      style: TextStyle(fontSize: 11, color: _muted),
+                    ),
+                  ] else ...[
+                    const SizedBox(height: 10),
+                    Text(
+                      _register
+                          ? 'Signing up as a ${_role == 'CAPTAIN' ? 'captain' : 'client'}'
+                          : 'Signing in as a ${_role == 'CAPTAIN' ? 'captain' : 'client'}',
+                      style: const TextStyle(fontSize: 11, color: _muted),
+                    ),
+                    const SizedBox(height: 6),
+                    GoogleSignInButton(
+                      clientId: ref.watch(googleClientIdProvider).valueOrNull,
+                      label: _register
+                          ? 'Sign up with Google'
+                          : 'Continue with Google',
+                      text: _register
+                          ? GoogleButtonText.signUp
+                          : GoogleButtonText.continueWith,
+                      busy: _busy,
+                      onIdToken: _submitGoogle,
+                      onCancel: () => _showMessage(
+                        context,
+                        googleAuthErrorMessage(
+                          const GoogleAuthCancelled(),
+                          isArabic: false,
+                        ),
+                      ),
+                      onError: (error) => _showMessage(
+                        context,
+                        googleAuthErrorMessage(error, isArabic: false),
                       ),
                     ),
-                    onError: (error) => _showMessage(
-                      context,
-                      googleAuthErrorMessage(error, isArabic: false),
-                    ),
-                  ),
+                  ],
                   if (!_register) ...[
                     const SizedBox(height: 4),
                     Center(

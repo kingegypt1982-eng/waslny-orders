@@ -179,9 +179,29 @@ class ApiClient {
     unawaited(signInFirebaseWithCustomToken(dio, token));
   }
 
+  Future<Map<String, dynamic>?> refreshSessionFromServer() async {
+    final token = preferences.getString('access_token');
+    if (token == null) return null;
+    try {
+      final user = await getMap('/auth/me');
+      if (user.isEmpty) return null;
+      await preferences.setString('session_user', jsonEncode(user));
+      return Map<String, dynamic>.from(user);
+    } on DioException catch (error) {
+      if (error.response?.statusCode == 401) {
+        await clearSession();
+        return null;
+      }
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> clearSession() async {
     await preferences.remove('access_token');
     await preferences.remove('session_user');
+    await preferences.remove('selected_role');
     unawaited(signOutFirebase());
   }
 

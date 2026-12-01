@@ -35,6 +35,13 @@ export class AuthController {
 
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard)
+  @Get('me')
+  me(@CurrentUser() user: { id: string }) {
+    return this.auth.me(user.id);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
   @Get('password-status')
   passwordStatus(@CurrentUser() user: { id: string }) {
     return this.auth.passwordStatus(user.id);

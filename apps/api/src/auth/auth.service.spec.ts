@@ -5,7 +5,7 @@ import { AuthService } from './auth.service';
 import { PrismaService } from '../prisma/prisma.service';
 
 describe('AuthService', () => {
-  const prisma = { user: { findUnique: jest.fn(), create: jest.fn() } };
+  const prisma = { user: { findUnique: jest.fn(), create: jest.fn(), update: jest.fn() } };
   const jwt = { signAsync: jest.fn().mockResolvedValue('signed-token') };
   const service = new AuthService(
     prisma as unknown as PrismaService,
@@ -128,5 +128,28 @@ describe('AuthService', () => {
     await expect(service.login({ email: 'banned@waslny.com', password: 'Secret123' })).rejects.toBeInstanceOf(
       UnauthorizedException,
     );
+  });
+
+  it('returns the current user profile from the database via me()', async () => {
+    prisma.user.findUnique.mockResolvedValue({
+      id: 'u1',
+      email: 'captain@waslny.com',
+      name: 'Cap',
+      phone: '+201000000000',
+      role: 'CAPTAIN',
+    });
+
+    const me = await service.me('u1');
+
+    expect(prisma.user.findUnique).toHaveBeenCalledWith({
+      where: { id: 'u1' },
+      select: { id: true, email: true, name: true, phone: true, role: true },
+    });
+    expect(me.role).toBe('CAPTAIN');
+  });
+
+  it('rejects me() when the user is missing', async () => {
+    prisma.user.findUnique.mockResolvedValue(null);
+    await expect(service.me('missing')).rejects.toBeInstanceOf(UnauthorizedException);
   });
 });

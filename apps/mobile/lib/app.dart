@@ -141,10 +141,13 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(path: '/', builder: (context, state) => const HomeGate()),
       GoRoute(
         path: '/auth',
-        builder: (context, state) => AuthScreen(
-          register: state.uri.queryParameters['mode'] == 'register',
-          role: state.uri.queryParameters['role'] ?? 'CLIENT',
-        ),
+        builder: (context, state) {
+          final role = state.uri.queryParameters['role']?.toUpperCase();
+          return AuthScreen(
+            register: state.uri.queryParameters['mode'] == 'register',
+            role: role == 'CLIENT' || role == 'CAPTAIN' ? role : null,
+          );
+        },
       ),
       GoRoute(
         path: '/register',
@@ -303,6 +306,7 @@ class WasalnyApp extends ConsumerWidget {
       }
     });
     ref.listen(unauthorizedProvider, (_, _) {
+      ref.read(apiClientProvider).clearSession();
       ref.read(sessionProvider.notifier).state = null;
       if (router.routeInformationProvider.value.uri.path != '/auth') {
         router.go('/auth');

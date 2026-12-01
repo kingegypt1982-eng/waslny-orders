@@ -49,12 +49,23 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
       if (!mounted) return;
 
       /// A saved session is restored through the same resolver used after
-      /// login: an active captain trip / client order comes back to the foreground,
-      /// a fresh captain still sees the documents wizard, and signed-out users
-      /// fall through to the welcome pages at '/'.
+      /// login. Refresh from the server so role is always the DB source of truth.
       final session = ref.read(sessionProvider);
       if (session != null) {
-        // The resolver always navigates (including when lookups fail).
+        final api = ref.read(apiClientProvider);
+        final fresh = await api.refreshSessionFromServer();
+        if (!mounted) return;
+        if (fresh != null) {
+          ref.read(sessionProvider.notifier).state = fresh;
+          await goToRelaunchRoute(context, ref, fresh);
+          return;
+        }
+        final token = api.preferences.getString('access_token');
+        if (token == null) {
+          ref.read(sessionProvider.notifier).state = null;
+          context.go('/');
+          return;
+        }
         await goToRelaunchRoute(context, ref, session);
         return;
       }

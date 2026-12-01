@@ -116,4 +116,17 @@ describe('POST /auth/google (endpoint)', () => {
     expect(error.response).toMatchObject({ code: 'TERMS_REQUIRED' });
     expect(prisma.user.create).not.toHaveBeenCalled();
   });
+
+  it('GET /auth/me returns the database-backed role via controller', async () => {
+    prisma.user.findUnique.mockResolvedValue({
+      id: 'u1',
+      email: 'cap@waslny.com',
+      name: 'Cap',
+      phone: '+201000000000',
+      role: 'CAPTAIN',
+    });
+
+    const result = await controller.me({ id: 'u1' } as any);
+    expect(result).toMatchObject({ id: 'u1', role: 'CAPTAIN' });
+  });
 });

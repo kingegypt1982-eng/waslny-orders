@@ -225,6 +225,16 @@ export class AuthService {
     return { message: 'Password has been reset. Please sign in with your new password.' };
   }
 
+  /** Current user profile/role from the database (source of truth for clients). */
+  async me(userId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, email: true, name: true, phone: true, role: true },
+    });
+    if (!user) throw new UnauthorizedException('Invalid or expired session');
+    return user;
+  }
+
   /** Whether the signed-in account already has a password. Used by the mobile
    * profile screen to choose between "set password" and "change password". */
   async passwordStatus(userId: string) {
