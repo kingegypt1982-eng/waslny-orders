@@ -53,19 +53,15 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
       final session = ref.read(sessionProvider);
       if (session != null) {
         final api = ref.read(apiClientProvider);
-        final fresh = await api.refreshSessionFromServer();
-        if (!mounted) return;
-        if (fresh != null) {
-          ref.read(sessionProvider.notifier).state = fresh;
-          await goToRelaunchRoute(context, ref, fresh);
-          return;
-        }
-        final token = api.preferences.getString('access_token');
-        if (token == null) {
-          ref.read(sessionProvider.notifier).state = null;
-          context.go('/');
-          return;
-        }
+        final sessionController = ref.read(sessionProvider.notifier);
+        final router = GoRouter.of(context);
+        unawaited(
+          _refreshSavedSession(
+            api,
+            router,
+            (user) => sessionController.state = user,
+          ),
+        );
         await goToRelaunchRoute(context, ref, session);
         return;
       }
@@ -193,5 +189,23 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
         ],
       ),
     );
+  }
+}
+
+Future<void> _refreshSavedSession(
+  ApiClient api,
+  GoRouter router,
+  void Function(Map<String, dynamic>?) updateSession,
+) async {
+  final hadAccessToken = api.preferences.getString('access_token') != null;
+  final fresh = await api.refreshSessionFromServer();
+  if (fresh != null) {
+    updateSession(fresh);
+    router.go(await resolveRelaunchRoute(api, fresh));
+    return;
+  }
+  if (hadAccessToken && api.preferences.getString('access_token') == null) {
+    updateSession(null);
+    router.go('/');
   }
 }

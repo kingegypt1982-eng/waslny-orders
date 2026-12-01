@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -78,12 +80,14 @@ void main() {
 
   testWidgets('splash restores a saved active trip on relaunch', (tester) async {
     final preferences = await _preferences(withSession: true);
+    final authRefreshGate = Completer<void>();
     final api = _RestoreApi(
       preferences,
       profile: {'status': 'ACTIVE'},
       orders: [
         {'id': 'live-4', 'status': 'ACCEPTED'},
       ],
+      authRefreshGate: authRefreshGate,
     );
     final router = GoRouter(
       initialLocation: '/splash',
@@ -117,12 +121,21 @@ void main() {
     await tester.pump(const Duration(seconds: 6));
     await tester.pumpAndSettle();
 
+    expect(api.authRefreshRequested, isTrue);
     expect(find.text('trip live-4'), findsOneWidget);
+
+    authRefreshGate.complete();
+    await tester.pumpAndSettle();
+
+    expect(find.text('trip live-4'), findsOneWidget);
+    expect(preferences.getString('access_token'), 'saved-token');
+    expect(preferences.getString('session_user'), isNotNull);
   });
 }
 
 Future<SharedPreferences> _preferences({bool withSession = false}) async {
   SharedPreferences.setMockInitialValues({
+    if (withSession) 'access_token': 'saved-token',
     if (withSession)
       'session_user': jsonEncode({'id': 'u1', 'role': 'CAPTAIN'}),
   });
@@ -134,18 +147,32 @@ class _RestoreApi extends ApiClient {
     super.preferences, {
     this.profile = const {'status': 'PENDING'},
     this.orders = const [],
+    this.authRefreshGate,
   });
 
   final Map<String, dynamic> profile;
   final List<dynamic> orders;
+  final Completer<void>? authRefreshGate;
+  bool authRefreshRequested = false;
 
   @override
   Future<Map<String, dynamic>> getMap(
     String path, {
     Map<String, dynamic>? query,
-  }) async => path == '/captains/me'
-      ? Map<String, dynamic>.from(profile)
-      : <String, dynamic>{};
+  }) async {
+    if (path == '/auth/me' && authRefreshGate != null) {
+      authRefreshRequested = true;
+      await authRefreshGate!.future;
+      final request = RequestOptions(path: path);
+      throw DioException(
+        requestOptions: request,
+        response: Response(requestOptions: request, statusCode: 503),
+      );
+    }
+    return path == '/captains/me'
+        ? Map<String, dynamic>.from(profile)
+        : <String, dynamic>{};
+  }
 
   @override
   Future<List<dynamic>> getList(
