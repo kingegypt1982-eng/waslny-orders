@@ -11,13 +11,15 @@ describe('AdminService', () => {
     order: { findUnique: jest.fn(), update: jest.fn() },
     orderEvent: { create: jest.fn().mockResolvedValue({ id: 'e1' }) },
     captainProfile: { findUnique: jest.fn() },
-    wallet: { updateMany: jest.fn(), update: jest.fn() },
+    wallet: { updateMany: jest.fn(), update: jest.fn(), upsert: jest.fn() },
     walletTransaction: { create: jest.fn() },
+    captainAdvance: { findUnique: jest.fn(), create: jest.fn(), update: jest.fn(), aggregate: jest.fn() },
   };
   const prisma = {
-    user: { count: jest.fn(), findMany: jest.fn(), update: jest.fn() },
+    user: { count: jest.fn(), findMany: jest.fn(), update: jest.fn(), findUnique: jest.fn() },
     captainProfile: { count: jest.fn(), findMany: jest.fn(), findUnique: jest.fn(), update: jest.fn() },
     order: { count: jest.fn(), aggregate: jest.fn(), findMany: jest.fn(), findUnique: jest.fn() },
+    captainAdvance: { findMany: jest.fn(), findUnique: jest.fn() },
     orderEvent: { findMany: jest.fn() },
     orderProof: { findMany: jest.fn() },
     policyAcknowledgement: { findMany: jest.fn() },

@@ -65,6 +65,20 @@ enum WalletTransactionType {
   ORDER_COMMISSION
   COMMISSION_REFUND
   ADJUSTMENT
+  ADVANCE
+  ADVANCE_RECOVERY
+}
+
+enum CaptainAdvanceKind {
+  ADVANCE
+  SETTLEMENT
+}
+
+enum CaptainAdvanceStatus {
+  OPEN
+  RECOVERED
+  CLOSED
+  CANCELLED
 }
 
 enum PaymentStatus {
@@ -129,6 +143,9 @@ model User {
   capturedInvoices       PurchaseInvoice[]       @relation("CapturedInvoices")
   passwordResetTokens    PasswordResetToken[]
   skippedOrders          OrderSkip[]             @relation("CaptainOrderSkips")
+  advances               CaptainAdvance[]        @relation("CaptainAdvanceCaptain")
+  createdAdvances        CaptainAdvance[]        @relation("CaptainAdvanceAdmin")
+  closedAdvances         CaptainAdvance[]        @relation("CaptainAdvanceClosedBy")
   sentMessages           ChatMessage[]           @relation("Sender")
   receivedMessages       ChatMessage[]           @relation("Receiver")
 }
@@ -228,6 +245,7 @@ model WalletTransaction {
   userId    String
   orderId   String?
   topUpId   String?               @unique
+  advanceId String?
   type      WalletTransactionType
   amount    Decimal               @db.Decimal(12, 2)
   currency  String                @default("EGP")
@@ -236,9 +254,12 @@ model WalletTransaction {
   user      User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
   order     Order?                @relation(fields: [orderId], references: [id], onDelete: SetNull)
   topUp     TopUp?                @relation(fields: [topUpId], references: [id], onDelete: SetNull)
+  advance   CaptainAdvance?       @relation(fields: [advanceId], references: [id], onDelete: SetNull)
 
   @@index([userId, createdAt])
   @@index([orderId])
+  @@index([topUpId])
+  @@index([advanceId])
 }
 
 model TopUp {
@@ -261,9 +282,49 @@ model TopUp {
   failureReason         String?
   user                  User               @relation(fields: [userId], references: [id], onDelete: Cascade)
   walletTransaction     WalletTransaction?
+  advanceRecoveries     AdvanceRecovery[]
 
   @@index([userId, createdAt])
   @@index([status, createdAt])
+}
+
+model CaptainAdvance {
+  id               String               @id @default(cuid())
+  captainId        String
+  createdByAdminId String
+  closedByAdminId  String?
+  kind             CaptainAdvanceKind
+  status           CaptainAdvanceStatus @default(OPEN)
+  amount           Decimal              @db.Decimal(12, 2)
+  remainingAmount  Decimal              @db.Decimal(12, 2)
+  currency         String               @default("EGP")
+  reason           String
+  idempotencyKey   String               @unique
+  closeNote        String?
+  createdAt        DateTime             @default(now())
+  updatedAt        DateTime             @updatedAt
+  recoveredAt      DateTime?
+  closedAt         DateTime?
+  captain          User                 @relation("CaptainAdvanceCaptain", fields: [captainId], references: [id], onDelete: Cascade)
+  createdByAdmin   User                 @relation("CaptainAdvanceAdmin", fields: [createdByAdminId], references: [id], onDelete: Restrict)
+  closedByAdmin    User?                @relation("CaptainAdvanceClosedBy", fields: [closedByAdminId], references: [id], onDelete: SetNull)
+  transactions     WalletTransaction[]
+  recoveries       AdvanceRecovery[]
+
+  @@index([captainId, status, createdAt])
+}
+
+model AdvanceRecovery {
+  id        String         @id @default(cuid())
+  advanceId String
+  topUpId   String
+  amount    Decimal        @db.Decimal(12, 2)
+  createdAt DateTime       @default(now())
+  advance   CaptainAdvance @relation(fields: [advanceId], references: [id], onDelete: Cascade)
+  topUp     TopUp          @relation(fields: [topUpId], references: [id], onDelete: Cascade)
+
+  @@unique([advanceId, topUpId])
+  @@index([topUpId, createdAt])
 }
 
 model Order {
@@ -408,9 +469,13 @@ model PricingSettings {
   maxTopUpAmount       Decimal            @default(10000) @db.Decimal(12, 2)
   paymentFeePercent    Decimal            @default(2.5) @db.Decimal(5, 2)
   paymentFeeFixed      Decimal            @default(0) @db.Decimal(10, 2)
-  disabledCategories   ShipmentCategory[] @default([])
-  currency             String             @default("EGP")
-  updatedAt            DateTime           @updatedAt
+  disabledCategories          ShipmentCategory[] @default([])
+  currency                    String             @default("EGP")
+  manualCreditMaxAmount       Decimal            @default(200) @db.Decimal(12, 2)
+  advanceMaxOpenTotal         Decimal            @default(400) @db.Decimal(12, 2)
+  commissionRefundDelayHours  Int                @default(24)
+  captainReleaseRefundDelayed Boolean            @default(false)
+  updatedAt                   DateTime           @updatedAt
 }
 
 model PaymentIntent {

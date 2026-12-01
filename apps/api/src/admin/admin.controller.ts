@@ -19,6 +19,9 @@ import { AdminService } from './admin.service';
 import { AdminNotificationsService } from '../admin-notifications/admin-notifications.service';
 import { AdminNotificationsQueryDto } from './dto/admin-notifications-query.dto';
 import { TopUpsService } from '../topups/topups.service';
+import { AdminAdvancesQueryDto } from './dto/admin-advances-query.dto';
+import { CreateCaptainAdvanceDto } from './dto/create-captain-advance.dto';
+import { CloseCaptainAdvanceDto } from './dto/close-captain-advance.dto';
 
 class SuspendDto { @IsBoolean() suspended: boolean; }
 
@@ -83,6 +86,15 @@ export class AdminController {
   @Get('clients') clients() { return this.admin.clients(); }
   @Get('wallets') wallets() { return this.admin.wallets(); }
   @Get('transactions') transactions(@Query() query: AdminTransactionsQueryDto) { return this.admin.transactions(query); }
+  @Get('advances') advances(@Query() query: AdminAdvancesQueryDto) { return this.admin.advances(query); }
+  @Post('captains/:userId/advances')
+  createAdvance(@Param('userId') userId: string, @Body() body: CreateCaptainAdvanceDto, @CurrentUser() user: { id: string }) {
+    return this.admin.createAdvance(userId, body, user.id);
+  }
+  @Post('advances/:id/close')
+  closeAdvance(@Param('id') id: string, @Body() body: CloseCaptainAdvanceDto, @CurrentUser() user: { id: string }) {
+    return this.admin.closeAdvance(id, body, user.id);
+  }
   @Get('topups') topUps(@Query() query: AdminTopUpsQueryDto) { return this.admin.topUps(query); }
   @Post('topups/:id/reconcile')
   reconcileTopUp(@Param('id') id: string, @CurrentUser() user: { id: string }) {

@@ -1,5 +1,5 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
-import { CaptainStatus, EventActor, NotificationType, OrderStatus, PolicyAcknowledgementType, Prisma, TopUpStatus, UserRole, WalletTransactionType } from '@prisma/client';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
+import { CaptainAdvanceKind, CaptainAdvanceStatus, CaptainStatus, EventActor, NotificationType, OrderStatus, PolicyAcknowledgementType, Prisma, TopUpStatus, UserRole, WalletTransactionType } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { OrderEventsService } from '../order-events/order-events.service';
@@ -15,6 +15,9 @@ import { AdminTopUpsQueryDto } from '../topups/dto/admin-topups-query.dto';
 import { AdminAcknowledgementsQueryDto } from './dto/admin-acknowledgements-query.dto';
 import { resolveUploadPath, toPosixPath } from '../orders/proof-upload';
 import { NationalIdCryptoService } from '../captains/national-id-crypto.service';
+import { AdminAdvancesQueryDto } from './dto/admin-advances-query.dto';
+import { CloseCaptainAdvanceDto } from './dto/close-captain-advance.dto';
+import { CreateCaptainAdvanceDto } from './dto/create-captain-advance.dto';
 
 @Injectable()
 export class AdminService {
@@ -471,11 +474,133 @@ export class AdminService {
       return updated;
     });
   }
+
+  advances(query: AdminAdvancesQueryDto) {
+    const where: Prisma.CaptainAdvanceWhereInput = {};
+    if (query.captainId) where.captainId = query.captainId;
+    if (query.status) where.status = query.status as CaptainAdvanceStatus;
+    return this.prisma.captainAdvance.findMany({
+      where,
+      take: query.take ?? 100,
+      skip: query.skip ?? 0,
+      orderBy: { createdAt: 'desc' },
+      include: {
+        captain: { select: { id: true, name: true, email: true } },
+        createdByAdmin: { select: { id: true, name: true } },
+        closedByAdmin: { select: { id: true, name: true } },
+      },
+    });
+  }
+
+  async createAdvance(captainId: string, input: CreateCaptainAdvanceDto, adminId: string) {
+    const captain = await this.prisma.user.findUnique({ where: { id: captainId }, select: { id: true, role: true } });
+    if (!captain || captain.role !== UserRole.CAPTAIN) throw new NotFoundException('Captain not found');
+
+    const pricing = await this.prisma.pricingSettings.upsert({ where: { id: 'default' }, update: {}, create: {} });
+    const amount = new Prisma.Decimal(input.amount);
+    const perOpMax = new Prisma.Decimal(pricing.manualCreditMaxAmount);
+    if (amount.lte(0)) throw new BadRequestException('Amount must be positive');
+    if (amount.gt(perOpMax)) {
+      throw new UnprocessableEntityException(`Amount exceeds manualCreditMaxAmount (${perOpMax.toFixed(2)})`);
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const existing = await tx.captainAdvance.findUnique({ where: { idempotencyKey: input.idempotencyKey } });
+      if (existing) {
+        if (existing.captainId !== captainId || existing.kind !== input.kind || !new Prisma.Decimal(existing.amount).eq(amount)) {
+          throw new ConflictException('idempotencyKey already used for a different advance request');
+        }
+        return existing;
+      }
+
+      const kind = input.kind;
+      const isSettlement = kind === CaptainAdvanceKind.SETTLEMENT;
+
+      if (!isSettlement) {
+        const openTotal = await tx.captainAdvance.aggregate({
+          where: { captainId, status: CaptainAdvanceStatus.OPEN },
+          _sum: { remainingAmount: true },
+        });
+        const nextOpen = new Prisma.Decimal(openTotal._sum.remainingAmount ?? 0).plus(amount);
+        const maxOpen = new Prisma.Decimal(pricing.advanceMaxOpenTotal);
+        if (nextOpen.gt(maxOpen)) {
+          throw new UnprocessableEntityException(`Open advances total would exceed advanceMaxOpenTotal (${maxOpen.toFixed(2)})`);
+        }
+      }
+
+      await tx.wallet.upsert({ where: { userId: captainId }, create: { userId: captainId, balance: 0 }, update: {} });
+
+      if (isSettlement) {
+        const debit = await tx.wallet.updateMany({
+          where: { userId: captainId, balance: { gte: amount } },
+          data: { balance: { decrement: amount } },
+        });
+        if (!debit.count) throw new UnprocessableEntityException('Captain wallet cannot cover settlement amount');
+      } else {
+        await tx.wallet.update({ where: { userId: captainId }, data: { balance: { increment: amount } } });
+      }
+
+      const advance = await tx.captainAdvance.create({
+        data: {
+          captainId,
+          createdByAdminId: adminId,
+          kind,
+          status: isSettlement ? CaptainAdvanceStatus.CLOSED : CaptainAdvanceStatus.OPEN,
+          amount,
+          remainingAmount: isSettlement ? new Prisma.Decimal(0) : amount,
+          currency: input.currency ?? 'EGP',
+          reason: input.reason.trim(),
+          idempotencyKey: input.idempotencyKey,
+          closeNote: isSettlement ? 'Non-recoverable settlement' : null,
+          closedAt: isSettlement ? new Date() : null,
+          closedByAdminId: isSettlement ? adminId : null,
+        },
+      });
+
+      await tx.walletTransaction.create({
+        data: {
+          userId: captainId,
+          advanceId: advance.id,
+          type: isSettlement ? WalletTransactionType.ADJUSTMENT : WalletTransactionType.ADVANCE,
+          amount: isSettlement ? amount.negated() : amount,
+          currency: advance.currency,
+          note: isSettlement ? `Settlement (non-recoverable): ${advance.reason}` : `Manual advance: ${advance.reason}`,
+        },
+      });
+
+      try {
+        await this.notifications.create(
+          captainId,
+          isSettlement ? 'تم تسجيل تسوية على المحفظة' : 'تم إضافة رصيد يدوي مؤقت',
+          isSettlement
+            ? `تم خصم تسوية بمبلغ ${amount.toFixed(2)} ${advance.currency}. السبب: ${advance.reason}`
+            : `تم إضافة سلفة بمبلغ ${amount.toFixed(2)} ${advance.currency}. سيتم خصمها تلقائيًا من الشحنات الناجحة. السبب: ${advance.reason}`,
+          NotificationType.PAYMENT,
+          { advanceId: advance.id, kind, amount: amount.toFixed(2) },
+        );
+      } catch {}
+
+      return advance;
+    });
+  }
+
+  async closeAdvance(advanceId: string, input: CloseCaptainAdvanceDto, adminId: string) {
+    return this.prisma.$transaction(async (tx) => {
+      const advance = await tx.captainAdvance.findUnique({ where: { id: advanceId } });
+      if (!advance) throw new NotFoundException('Advance not found');
+      if (advance.status !== CaptainAdvanceStatus.OPEN) return advance;
+      return tx.captainAdvance.update({
+        where: { id: advanceId },
+        data: { status: CaptainAdvanceStatus.CLOSED, closeNote: input.note.trim(), closedAt: new Date(), closedByAdminId: adminId },
+      });
+    });
+  }
 }
+
 function arabicAdminStatus(status: OrderStatus) {
   switch (status) {
     case OrderStatus.PENDING: return 'قيد الانتظار';
-    case OrderStatus.SEARCHING_CAPTAIN: return 'جارٍ البحث عن مندوب';
+    case OrderStatus.SEARCHING_CAPTAIN: return 'جاري البحث عن مندوب';
     case OrderStatus.ACCEPTED: return 'تم قبول الطلب';
     case OrderStatus.ARRIVED_AT_PICKUP: return 'وصل المندوب إلى موقع الاستلام';
     case OrderStatus.PICKED_UP: return 'تم استلام الشحنة';

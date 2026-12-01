@@ -468,6 +468,20 @@ export function PricingPage() {
           <label>Maximum top-up{input('maxTopUpAmount', CURRENCY)}</label>
           <label>Payment fee % {input('paymentFeePercent', undefined, '%')}</label>
           <label>Fixed payment fee{input('paymentFeeFixed', CURRENCY)}</label>
+          <label>Manual credit max per operation{input('manualCreditMaxAmount', CURRENCY)}</label>
+          <label>Max open advances per captain{input('advanceMaxOpenTotal', CURRENCY)}</label>
+          <label>Commission refund delay (hours){input('commissionRefundDelayHours')}</label>
+          <label className="checkbox-field">
+            <span>Delay captain release refund</span>
+            <input
+              type="checkbox"
+              checked={form.captainReleaseRefundDelayed}
+              onChange={(event) => {
+                setSaved(false)
+                setForm((current) => ({ ...current, captainReleaseRefundDelayed: event.target.checked }))
+              }}
+            />
+          </label>
         </div>
         <div className="formula-note"><span>DEFAULT COMMISSION</span><strong>{form.commissionPercent}% per delivery</strong></div>
       </section>
@@ -489,12 +503,86 @@ export function PricingPage() {
   </>
 }
 
+type Advance = {
+  id: string; captainId: string; kind: 'ADVANCE'|'SETTLEMENT'; status: 'OPEN'|'RECOVERED'|'CLOSED'|'CANCELLED';
+  amount: number|string; remainingAmount: number|string; currency: string; reason: string; idempotencyKey: string;
+  createdAt: string; recoveredAt?: string|null; closedAt?: string|null;
+  captain?: { id: string; name: string; email: string } | null;
+  createdByAdmin?: { id: string; name: string } | null;
+}
+
 function WalletsPage() {
+  const cache = useQueryClient()
   const wallets = useData<WalletRecord[]>('wallets', '/admin/wallets')
+  const advances = useData<Advance[]>('advances', '/admin/advances?status=OPEN&take=100')
+  const [showAdvance, setShowAdvance] = useState(false)
+  const [advanceCaptainId, setAdvanceCaptainId] = useState('')
+  const [advanceKind, setAdvanceKind] = useState<'ADVANCE'|'SETTLEMENT'>('ADVANCE')
+  const [advanceAmount, setAdvanceAmount] = useState('')
+  const [advanceReason, setAdvanceReason] = useState('')
+  const [advanceKey, setAdvanceKey] = useState('')
+  const [txType, setTxType] = useState('')
+  const [actionMessage, setActionMessage] = useState('')
+  const [actionError, setActionError] = useState('')
+  const createAdvance = useMutation({
+    mutationFn: () => api('/admin/captains/' + advanceCaptainId + '/advances', {
+      method: 'POST',
+      body: JSON.stringify({ kind: advanceKind, amount: Number(advanceAmount), reason: advanceReason.trim(), idempotencyKey: advanceKey.trim() || ('adv-' + Date.now()) }),
+    }),
+    onSuccess: () => {
+      setActionError(''); setActionMessage('تم حفظ الرصيد اليدوي / التسوية.'); setShowAdvance(false);
+      setAdvanceAmount(''); setAdvanceReason(''); setAdvanceKey('');
+      cache.invalidateQueries({ queryKey: ['advances'] }); cache.invalidateQueries({ queryKey: ['wallets'] });
+    },
+    onError: (e: ApiError) => { setActionMessage(''); setActionError(e.message) },
+  })
   const data = wallets.data ?? []
   const totalBalance = data.reduce((sum, row) => sum + Number(row.wallet?.balance ?? 0), 0)
-  const transactions = data.flatMap((row) => row.walletTransactions.map((transaction) => ({ ...transaction, captain: row.name }))).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 100)
-  return <><Heading eyebrow="CAPTAIN FINANCES" title="Wallets & transactions" description="Monitor captain balances, commission reservations, and top-ups." /><QueryError error={wallets.error} retry={wallets.refetch} /><section className="metric-grid report-metrics"><Metric label="Captain wallets" value={String(data.length)} change="Active accounts" icon={Bike} /><Metric label="Total available balance" value={money(totalBalance)} change="Across all captains" icon={WalletCards} tone="blue" /></section><section className="panel table-panel"><div className="panel-heading table-heading"><div><div className="panel-kicker">WALLET LEDGER</div><h2>Recent transactions</h2></div></div><div className="table-scroll"><table><thead><tr><th>CAPTAIN</th><th>TYPE</th><th>DETAIL</th><th>DATE</th><th>AMOUNT</th></tr></thead><tbody>{transactions.map((transaction) => <tr key={transaction.id}><td>{transaction.captain}</td><td>{transaction.type.replaceAll('_', ' ')}</td><td>{transaction.note ?? '—'}</td><td>{new Date(transaction.createdAt).toLocaleString()}</td><td className="amount">{money(transaction.amount)}</td></tr>)}</tbody></table></div>{!wallets.error && transactions.length === 0 && <div className="empty-inline">{wallets.isPending ? 'Loading…' : 'No wallet transactions recorded yet.'}</div>}</section></>
+  const transactions = data.flatMap((row) => row.walletTransactions.map((transaction) => ({ ...transaction, captain: row.name, captainId: row.id })))
+    .filter((t) => !txType || t.type === txType)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 100)
+  const openAdvances = advances.data ?? []
+  return <>
+    <Heading eyebrow="CAPTAIN FINANCES" title="Wallets & transactions" description="Monitor captain balances, manual advances, commission reservations, and top-ups." action={<button className="button button-primary" onClick={() => { setAdvanceCaptainId(data[0]?.id ?? ''); setShowAdvance(true) }}>Add manual credit</button>} />
+    <QueryError error={wallets.error} retry={wallets.refetch} />
+    <QueryError error={advances.error} retry={advances.refetch} />
+    {actionError && <div className="error-banner" role="alert"><span><strong>Action failed:</strong> {actionError}</span></div>}
+    {actionMessage && <div className="success-banner" role="status">{actionMessage}</div>}
+    <section className="metric-grid report-metrics"><Metric label="Captain wallets" value={String(data.length)} change="Active accounts" icon={Bike} /><Metric label="Total available balance" value={money(totalBalance)} change="Across all captains" icon={WalletCards} tone="blue" /><Metric label="Open advances" value={String(openAdvances.length)} change="Manual/temporary credits" icon={CircleDollarSign} tone="orange" /></section>
+
+    <section className="panel table-panel">
+      <div className="panel-heading table-heading"><div><div className="panel-kicker">OPEN ADVANCES</div><h2>Temporary credits / settlements</h2></div></div>
+      <div className="table-scroll"><table><thead><tr><th>CAPTAIN</th><th>KIND</th><th>AMOUNT</th><th>REMAINING</th><th>STATUS</th><th>REASON</th><th>CREATED</th></tr></thead><tbody>{openAdvances.map((a) => <tr key={a.id}><td>{a.captain?.name ?? a.captainId}</td><td>{a.kind}</td><td className="amount">{money(a.amount)}</td><td className="amount">{money(a.remainingAmount)}</td><td><Status value={a.status === 'OPEN' ? 'PENDING' : a.status === 'RECOVERED' ? 'COMPLETED' : 'CANCELLED'} /></td><td>{a.reason}</td><td>{new Date(a.createdAt).toLocaleString()}</td></tr>)}</tbody></table></div>
+      {!advances.error && openAdvances.length === 0 && <div className="empty-inline">{advances.isPending ? 'Loading...' : 'No open advances.'}</div>}
+    </section>
+
+    <section className="panel table-panel">
+      <div className="panel-heading table-heading"><div><div className="panel-kicker">WALLET LEDGER</div><h2>Recent transactions</h2></div>
+        <select className="table-select" aria-label="Filter transactions by type" value={txType} onChange={(e) => setTxType(e.target.value)}>
+          <option value="">All types</option>
+          {['TOP_UP','ORDER_COMMISSION','COMMISSION_REFUND','ADJUSTMENT','ADVANCE','ADVANCE_RECOVERY'].map((t) => <option key={t} value={t}>{t.replaceAll('_',' ')}</option>)}
+        </select>
+      </div>
+      <div className="table-scroll"><table><thead><tr><th>CAPTAIN</th><th>TYPE</th><th>DETAIL</th><th>DATE</th><th>AMOUNT</th></tr></thead><tbody>{transactions.map((transaction) => <tr key={transaction.id}><td>{transaction.captain}</td><td>{transaction.type.replaceAll('_', ' ')}</td><td>{transaction.note ?? '—'}</td><td>{new Date(transaction.createdAt).toLocaleString()}</td><td className="amount">{money(transaction.amount)}</td></tr>)}</tbody></table></div>
+      {!wallets.error && transactions.length === 0 && <div className="empty-inline">{wallets.isPending ? 'Loading...' : 'No wallet transactions recorded yet.'}</div>}
+    </section>
+
+    {showAdvance && <div className="modal-scrim" role="dialog" aria-modal="true"><div className="modal-card">
+      <div className="panel-heading"><div><div className="panel-kicker">MANUAL CREDIT</div><h2>Add advance / settlement</h2></div><button className="icon-button" aria-label="Close" onClick={() => setShowAdvance(false)}><X size={16} /></button></div>
+      <p className="settings-copy">ADVANCE creates a temporary recoverable credit. SETTLEMENT creates a non-recoverable adjustment and requires a reason.</p>
+      <div className="field-grid">
+        <label>Captain<select className="table-select" value={advanceCaptainId} onChange={(e) => setAdvanceCaptainId(e.target.value)}>{data.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.email})</option>)}</select></label>
+        <label>Kind<select className="table-select" value={advanceKind} onChange={(e) => setAdvanceKind(e.target.value as 'ADVANCE'|'SETTLEMENT')}><option value="ADVANCE">ADVANCE (recoverable)</option><option value="SETTLEMENT">SETTLEMENT (ADJUSTMENT)</option></select></label>
+        <label>Amount<input type="number" min="0" step="0.01" value={advanceAmount} onChange={(e) => setAdvanceAmount(e.target.value)} /></label>
+        <label>Idempotency key<input value={advanceKey} onChange={(e) => setAdvanceKey(e.target.value)} placeholder="unique key for retry safety" /></label>
+      </div>
+      <label>Reason<textarea className="reason-input" rows={3} value={advanceReason} onChange={(e) => setAdvanceReason(e.target.value)} /></label>
+      <div className="modal-actions">
+        <button className="button button-outline" onClick={() => setShowAdvance(false)}>Cancel</button>
+        <button className="button button-primary" disabled={createAdvance.isPending || !advanceCaptainId || !advanceAmount || !advanceReason.trim()} onClick={() => createAdvance.mutate()}>{createAdvance.isPending ? 'Saving...' : 'Save'}</button>
+      </div>
+    </div></div>}
+  </>
 }
 function ReportsPage() {
   const reports = useData<DashboardData>('dashboard', '/admin/dashboard')

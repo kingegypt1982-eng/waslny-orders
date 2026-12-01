@@ -12,11 +12,14 @@ export const PRICING_FIELDS = [
   { key: 'maxTopUpAmount', label: 'Maximum top-up (أقصى شحن)', min: 1 },
   { key: 'paymentFeePercent', label: 'Payment fee % (نسبة رسوم الدفع)', min: 0, max: 20 },
   { key: 'paymentFeeFixed', label: 'Fixed payment fee (رسوم دفع ثابتة)', min: 0 },
+  { key: 'manualCreditMaxAmount', label: 'Manual credit max per operation (أقصى رصيد يدوي للعملية)', min: 0 },
+  { key: 'advanceMaxOpenTotal', label: 'Max open advances per captain (أقصى سلف مفتوحة للمندوب)', min: 0 },
+  { key: 'commissionRefundDelayHours', label: 'Commission refund delay hours (مهلة استرداد العمولة بالساعات)', min: 0, max: 168, integer: true },
 ] as const;
 
 export type PricingFieldKey = (typeof PRICING_FIELDS)[number]['key']
-export type PricingForm = Record<PricingFieldKey, string>
-export type PricingPayload = Record<PricingFieldKey, number>
+export type PricingForm = Record<PricingFieldKey, string> & { captainReleaseRefundDelayed: boolean }
+export type PricingPayload = Record<PricingFieldKey, number> & { captainReleaseRefundDelayed: boolean }
 export type FieldErrors = Partial<Record<PricingFieldKey, string>>
 
 export function fieldLabel(key: PricingFieldKey): string {
@@ -38,6 +41,7 @@ export function formFromSettings(data: Record<string, unknown> | null | undefine
   for (const field of PRICING_FIELDS) {
     form[field.key] = normalizeNumericInput(data?.[field.key])
   }
+  form.captainReleaseRefundDelayed = Boolean(data?.captainReleaseRefundDelayed)
   return form
 }
 
@@ -56,26 +60,31 @@ export function validatePricingForm(form: PricingForm): FieldErrors {
     const number = Number(value)
     if (!Number.isFinite(number)) {
       errors[field.key] = 'أدخل رقمًا صالحًا.'
+    } else if ('integer' in field && field.integer && !Number.isInteger(number)) {
+      errors[field.key] = 'أدخل رقمًا صحيحًا.'
     } else if (field.min !== undefined && number < field.min) {
       errors[field.key] = `الحد الأدنى ${field.min}.`
     } else if ('max' in field && field.max !== undefined && number > field.max) {
-      errors[field.key] = `الحد الأعلى ${field.max}.`
+      errors[field.key] = `الحد الأقصى ${field.max}.`
     }
   }
   return errors
 }
 
-/** Returns only DTO fields, always as real JS numbers. */
+/** Returns only DTO fields, always as real JS numbers/boolean. */
 export function buildPricingPayload(form: PricingForm): PricingPayload {
   const payload = {} as PricingPayload
   for (const field of PRICING_FIELDS) {
-    payload[field.key] = Number(normalizeNumericInput(form[field.key]).trim())
+    const raw = normalizeNumericInput(form[field.key]).trim()
+    payload[field.key] = 'integer' in field && field.integer ? Math.trunc(Number(raw)) : Number(raw)
   }
+  payload.captainReleaseRefundDelayed = Boolean(form.captainReleaseRefundDelayed)
   return payload
 }
 
 const ERROR_LABELS: Record<string, string> = {
   ...Object.fromEntries(PRICING_FIELDS.map((field) => [field.key, field.label])),
+  captainReleaseRefundDelayed: 'Delay captain release refund (تأجيل استرداد عمولة release)',
   id: 'Record id (معرّف السجل)',
   updatedAt: 'Updated at (تاريخ التحديث)',
   currency: 'Currency (العملة)',
@@ -86,11 +95,12 @@ const ERROR_LABELS: Record<string, string> = {
 function friendlyReason(message: string): string {
   if (/should not exist/.test(message)) return 'حقل غير مسموح في التحديث'
   if (/must be a number|must be a number string/.test(message)) return 'يجب أن يكون رقمًا'
+  if (/must be an integer number/.test(message)) return 'يجب أن يكون رقمًا صحيحًا'
   if (/must be at least (\d+(?:\.\d+)?)/.test(message)) {
     return `الحد الأدنى ${RegExp.$1}`
   }
   if (/must be less than or equal to (\d+(?:\.\d+)?)/.test(message)) {
-    return `الحد الأعلى ${RegExp.$1}`
+    return `الحد الأقصى ${RegExp.$1}`
   }
   if (/must be one of|should be one of/.test(message)) return 'قيمة غير مسموحة'
   return 'قيمة غير صالحة'

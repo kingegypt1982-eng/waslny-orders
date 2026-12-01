@@ -19,6 +19,7 @@ describe('UpdatePricingDto fee ranges', () => {
     expect(await validate(validDto({ paymentFeePercent: 0, paymentFeeFixed: 0 }))).toHaveLength(0);
     expect(await validate(validDto({ paymentFeePercent: 20 }))).toHaveLength(0);
     expect(await validate(validDto({}))).toHaveLength(0);
+    expect(await validate(validDto({ manualCreditMaxAmount: 0, advanceMaxOpenTotal: 0, commissionRefundDelayHours: 0, captainReleaseRefundDelayed: true }))).toHaveLength(0);
   });
 
   it('rejects fee settings outside their ranges', async () => {

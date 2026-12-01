@@ -42,8 +42,10 @@ function webhookData(overrides: Record<string, unknown> = {}) {
 describe('TopUpsService (Kashier sandbox, all network mocked)', () => {
   const tx = {
     topUp: { updateMany: jest.fn() },
-    wallet: { update: jest.fn() },
+    wallet: { update: jest.fn(), updateMany: jest.fn(), findUnique: jest.fn() },
     walletTransaction: { create: jest.fn() },
+    captainAdvance: { findMany: jest.fn(), update: jest.fn() },
+    advanceRecovery: { createMany: jest.fn() },
   };
   const prisma = {
     $transaction: jest.fn(async (callback: any) => callback(tx)),
@@ -63,9 +65,11 @@ describe('TopUpsService (Kashier sandbox, all network mocked)', () => {
     redirectUrl: 'https://app.test/payment-redirect',
   };
 
+  const notifications = { create: jest.fn().mockResolvedValue({ id: 'n1' }) };
   const service = new TopUpsService(
     prisma as unknown as PrismaService,
     kashier as unknown as KashierClient,
+    notifications as any,
   );
 
   const ENV_KEYS = ['CLIENT_ORIGIN', 'CORS_ORIGINS', 'NODE_ENV'] as const;
@@ -89,6 +93,10 @@ describe('TopUpsService (Kashier sandbox, all network mocked)', () => {
     prisma.$transaction.mockImplementation(async (callback: any) => callback(tx));
     prisma.pricingSettings.upsert.mockResolvedValue({ minTopUpAmount: 50, maxTopUpAmount: 10000, paymentFeePercent: 2.5, paymentFeeFixed: 0 });
     prisma.topUp.findFirst.mockResolvedValue(null);
+    tx.captainAdvance.findMany.mockResolvedValue([]);
+    tx.advanceRecovery.createMany.mockResolvedValue({ count: 0 });
+    tx.wallet.findUnique.mockResolvedValue({ balance: 0 });
+    tx.wallet.updateMany.mockResolvedValue({ count: 1 });
   });
 
   function stubPendingTopUp() {
@@ -506,6 +514,7 @@ describe('TopUpsService (Kashier sandbox, all network mocked)', () => {
         secretKey: 'test-secret',
         redirectUrl: 'myapp://x',
       }),
+      notifications as any,
     );
     const data = webhookData();
     const signature = signWebhook(data);

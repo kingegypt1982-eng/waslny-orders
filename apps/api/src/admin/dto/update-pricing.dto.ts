@@ -1,5 +1,5 @@
 import { Transform } from 'class-transformer';
-import { IsArray, IsEnum, IsNumber, IsOptional, Max, Min } from 'class-validator';
+import { IsArray, IsBoolean, IsEnum, IsInt, IsNumber, IsOptional, Max, Min } from 'class-validator';
 import { ShipmentCategory } from '@prisma/client';
 
 /**
@@ -29,5 +29,9 @@ export class UpdatePricingDto {
   @IsOptional() @Numeric() @IsNumber() @Min(1) maxTopUpAmount?: number;
   @IsOptional() @Numeric() @IsNumber() @Min(0) @Max(20) paymentFeePercent?: number;
   @IsOptional() @Numeric() @IsNumber() @Min(0) paymentFeeFixed?: number;
+  @IsOptional() @Numeric() @IsNumber() @Min(0) manualCreditMaxAmount?: number;
+  @IsOptional() @Numeric() @IsNumber() @Min(0) advanceMaxOpenTotal?: number;
+  @IsOptional() @Numeric() @IsInt() @Min(0) @Max(168) commissionRefundDelayHours?: number;
+  @IsOptional() @IsBoolean() captainReleaseRefundDelayed?: boolean;
   @IsOptional() @IsArray() @IsEnum(ShipmentCategory, { each: true }) disabledCategories?: ShipmentCategory[];
 }

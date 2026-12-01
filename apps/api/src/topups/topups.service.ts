@@ -8,8 +8,9 @@ import {
   UnauthorizedException,
   UnprocessableEntityException,
 } from '@nestjs/common';
-import { CaptainStatus, Prisma, TopUpStatus, WalletTransactionType } from '@prisma/client';
+import { CaptainAdvanceStatus, CaptainStatus, NotificationType, Prisma, TopUpStatus, WalletTransactionType } from '@prisma/client';
 import { randomUUID } from 'crypto';
+import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { KashierClient } from './kashier.client';
 import { resolvePaymentReturnUrl } from './payment-return-url';
@@ -73,7 +74,11 @@ export function classifyStoredStatus(status: string | null): 'success' | 'failur
 export class TopUpsService {
   private readonly logger = new Logger(TopUpsService.name);
 
-  constructor(private readonly prisma: PrismaService, private readonly kashier: KashierClient) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly kashier: KashierClient,
+    private readonly notifications: NotificationsService,
+  ) {}
 
   private async expireStale() {
     const cutoff = new Date(Date.now() - TOPUP_EXPIRY_MINUTES * 60_000);
@@ -399,6 +404,12 @@ export class TopUpsService {
         note: `Wallet top-up ${topUp.providerOrderRef} confirmed (net ${topUp.creditAmount} after fees)`,
       },
     });
+    await this.applyAdvanceRecoveries(tx, {
+      id: topUp.id,
+      userId: topUp.userId,
+      creditAmount: topUp.creditAmount,
+      currency: topUp.currency,
+    });
     return topUp.status === TopUpStatus.PENDING ? 'charged' : 'reprocessed';
   }
 
@@ -500,6 +511,80 @@ export class TopUpsService {
       return 'pending';
     } catch {
       return 'lookup-failed';
+    }
+  }
+
+  private async applyAdvanceRecoveries(
+    tx: Prisma.TransactionClient,
+    topUp: { id: string; userId: string; creditAmount: Prisma.Decimal; currency: string },
+  ) {
+    const advances = await tx.captainAdvance.findMany({
+      where: { captainId: topUp.userId, status: CaptainAdvanceStatus.OPEN, remainingAmount: { gt: 0 } },
+      orderBy: { createdAt: 'asc' },
+    });
+    if (advances.length === 0) return;
+
+    const wallet = await tx.wallet.findUnique({ where: { userId: topUp.userId }, select: { balance: true } });
+    let available = new Prisma.Decimal(wallet?.balance ?? 0);
+    if (available.lte(0)) return;
+
+    for (const advance of advances) {
+      if (available.lte(0)) break;
+      const remaining = new Prisma.Decimal(advance.remainingAmount);
+      if (remaining.lte(0)) continue;
+      const recoveryAmount = Prisma.Decimal.min(remaining, available);
+      if (recoveryAmount.lte(0)) continue;
+
+      const inserted = await tx.advanceRecovery.createMany({
+        data: [{ advanceId: advance.id, topUpId: topUp.id, amount: recoveryAmount }],
+        skipDuplicates: true,
+      });
+      if (!inserted.count) continue;
+
+      const debit = await tx.wallet.updateMany({
+        where: { userId: topUp.userId, balance: { gte: recoveryAmount } },
+        data: { balance: { decrement: recoveryAmount } },
+      });
+      if (!debit.count) {
+        throw new ConflictException('Wallet balance changed during advance recovery');
+      }
+
+      await tx.walletTransaction.create({
+        data: {
+          userId: topUp.userId,
+          topUpId: topUp.id,
+          advanceId: advance.id,
+          type: WalletTransactionType.ADVANCE_RECOVERY,
+          amount: recoveryAmount.negated(),
+          currency: topUp.currency,
+          note: `Automatic advance recovery from top-up ${topUp.id}`,
+        },
+      });
+
+      const nextRemaining = remaining.minus(recoveryAmount);
+      await tx.captainAdvance.update({
+        where: { id: advance.id },
+        data: {
+          remainingAmount: nextRemaining,
+          status: nextRemaining.lte(0) ? CaptainAdvanceStatus.RECOVERED : CaptainAdvanceStatus.OPEN,
+          recoveredAt: nextRemaining.lte(0) ? new Date() : null,
+        },
+      });
+
+      available = available.minus(recoveryAmount);
+      try {
+        await this.notifications.create(
+          topUp.userId,
+          nextRemaining.lte(0) ? 'تم استرداد السلفة' : 'تم خصم جزء من السلفة',
+          nextRemaining.lte(0)
+            ? `تم استرداد السلفة بالكامل (${recoveryAmount.toFixed(2)} ${topUp.currency}) من شحن محفظتك.`
+            : `تم خصم ${recoveryAmount.toFixed(2)} ${topUp.currency} من شحن محفظتك لسداد السلفة. المتبقي ${nextRemaining.toFixed(2)} ${topUp.currency}.`,
+          NotificationType.PAYMENT,
+          { topUpId: topUp.id, advanceId: advance.id, amount: recoveryAmount.toFixed(2), remaining: nextRemaining.toFixed(2) },
+        );
+      } catch {
+        // Notifications are non-critical.
+      }
     }
   }
 }
