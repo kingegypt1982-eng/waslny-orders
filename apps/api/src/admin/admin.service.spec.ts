@@ -1,4 +1,4 @@
-import { BadRequestException, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
+import { BadRequestException, ConflictException, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
 import * as fs from 'fs';
 import { NotificationsService } from '../notifications/notifications.service';
 import { OrderEventsService } from '../order-events/order-events.service';
@@ -12,8 +12,10 @@ describe('AdminService', () => {
     orderEvent: { create: jest.fn().mockResolvedValue({ id: 'e1' }) },
     captainProfile: { findUnique: jest.fn() },
     wallet: { updateMany: jest.fn(), update: jest.fn(), upsert: jest.fn() },
-    walletTransaction: { create: jest.fn() },
+    walletTransaction: { create: jest.fn(), findFirst: jest.fn() },
     captainAdvance: { findUnique: jest.fn(), create: jest.fn(), update: jest.fn(), aggregate: jest.fn() },
+    commissionRefundCase: { create: jest.fn(), findUnique: jest.fn(), findMany: jest.fn(), update: jest.fn(), updateMany: jest.fn() },
+    pricingSettings: { upsert: jest.fn() },
   };
   const prisma = {
     user: { count: jest.fn(), findMany: jest.fn(), update: jest.fn(), findUnique: jest.fn() },
@@ -26,6 +28,7 @@ describe('AdminService', () => {
     purchaseInvoice: { findUnique: jest.fn() },
     walletTransaction: { findMany: jest.fn() },
     pricingSettings: { upsert: jest.fn() },
+    commissionRefundCase: { create: jest.fn(), findUnique: jest.fn(), findMany: jest.fn(), update: jest.fn(), updateMany: jest.fn() },
     $transaction: jest.fn(async (callback: any) => callback(tx)),
   };
   const notifications = { create: jest.fn().mockResolvedValue({ id: 'n1' }) };
@@ -139,23 +142,39 @@ describe('AdminService', () => {
     const creations = tx.walletTransaction.create.mock.calls.map((call) => call[0].data);
     expect(creations).toHaveLength(1);
     expect(creations[0]).toMatchObject({ userId: 'capA', type: 'COMMISSION_REFUND' });
+    expect(tx.commissionRefundCase.create).not.toHaveBeenCalled();
     expect(tx.order.update).toHaveBeenCalledWith({
       where: { id: 'o1' },
       data: expect.objectContaining({ status: 'CANCELLED' }),
     });
   });
 
-  it('cancels an assigned order with a refund to the holder', async () => {
+  it('creates a delayed commission refund case when admin cancels an assigned ACCEPTED order', async () => {
     tx.order.findUnique.mockResolvedValue({ ...assignedOrder });
     tx.order.update.mockImplementation(async ({ data }: any) => ({ ...assignedOrder, ...data }));
+    tx.pricingSettings.upsert.mockResolvedValue({ commissionRefundDelayHours: 24 });
+    tx.commissionRefundCase.findUnique.mockResolvedValue(null);
+    tx.walletTransaction.findFirst.mockResolvedValue({ amount: -20 });
+    tx.commissionRefundCase.create.mockResolvedValue({ id: 'crc1' });
+    prisma.pricingSettings.upsert.mockResolvedValue({ commissionRefundDelayHours: 24 });
 
-    await service.updateOrder('o1', { status: 'CANCELLED' });
+    await service.updateOrder('o1', { status: 'CANCELLED' }, 'admin1');
 
-    expect(tx.wallet.update).toHaveBeenCalledWith({
+    expect(tx.commissionRefundCase.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        orderId: 'o1',
+        captainId: 'capA',
+        source: 'ADMIN_CANCEL',
+        status: 'PENDING',
+        dueAt: expect.any(Date),
+      }),
+    });
+    expect(tx.commissionRefundCase.create.mock.calls[0][0].data.amount.toString()).toBe('20');
+    expect(tx.wallet.update).not.toHaveBeenCalledWith({
       where: { userId: 'capA' },
       data: { balance: { increment: expect.anything() } },
     });
-    expect(tx.walletTransaction.create).toHaveBeenCalledWith({
+    expect(tx.walletTransaction.create).not.toHaveBeenCalledWith({
       data: expect.objectContaining({ userId: 'capA', type: 'COMMISSION_REFUND' }),
     });
   });
@@ -380,6 +399,60 @@ describe('AdminService', () => {
       prisma.captainProfile.findUnique.mockResolvedValue({ nationalIdDocument: 'PENDING_UPLOAD' });
 
       await expect(service.captainDocument('u1', 'identity')).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    describe('commission refund admin actions', () => {
+      beforeEach(() => {
+        tx.commissionRefundCase.findUnique.mockReset();
+        tx.commissionRefundCase.update.mockReset();
+        tx.commissionRefundCase.updateMany.mockReset();
+        tx.order.findUnique.mockReset();
+        tx.wallet.update.mockReset();
+        tx.walletTransaction.create.mockReset();
+        prisma.commissionRefundCase.findUnique.mockReset();
+        prisma.commissionRefundCase.update.mockReset();
+      });
+
+      it('refund-now processes a pending case', async () => {
+        prisma.commissionRefundCase.findUnique.mockResolvedValue({
+          id: 'crc1', orderId: 'o1', captainId: 'cap1', amount: 15, currency: 'EGP', status: 'PENDING',
+          order: { id: 'o1', reference: 'WS-1', status: 'CANCELLED' },
+        });
+        tx.commissionRefundCase.findUnique
+          .mockResolvedValueOnce({ status: 'PENDING', walletTransactionId: null, captainId: 'cap1', orderId: 'o1', amount: 15, currency: 'EGP' })
+          .mockResolvedValueOnce({ walletTransactionId: null })
+          .mockResolvedValueOnce({ id: 'crc1', status: 'REFUNDED', captainId: 'cap1', orderId: 'o1' });
+        tx.commissionRefundCase.updateMany.mockResolvedValue({ count: 1 });
+        tx.order.findUnique.mockResolvedValue({ status: 'CANCELLED', reference: 'WS-1' });
+        tx.wallet.update.mockResolvedValue({});
+        tx.walletTransaction.create.mockResolvedValue({ id: 'wt1' });
+        tx.commissionRefundCase.update.mockResolvedValue({ id: 'crc1', status: 'REFUNDED', captainId: 'cap1', orderId: 'o1' });
+
+        const result = await service.refundCommissionRefundCaseNow('crc1', 'admin1');
+
+        expect(tx.wallet.update).toHaveBeenCalledWith({ where: { userId: 'cap1' }, data: { balance: { increment: expect.anything() } } });
+        expect(tx.walletTransaction.create).toHaveBeenCalledWith({ data: expect.objectContaining({ type: 'COMMISSION_REFUND', orderId: 'o1' }) });
+        expect(result).toMatchObject({ status: 'REFUNDED' });
+      });
+
+      it('refund-now rejects if order is not CANCELLED', async () => {
+        prisma.commissionRefundCase.findUnique.mockResolvedValue({
+          id: 'crc1', orderId: 'o1', captainId: 'cap1', amount: 15, currency: 'EGP', status: 'PENDING',
+          order: { id: 'o1', reference: 'WS-1', status: 'DELIVERED' },
+        });
+
+        await expect(service.refundCommissionRefundCaseNow('crc1', 'admin1')).rejects.toBeInstanceOf(ConflictException);
+      });
+
+      it('cancel blocks refunded case and cancels pending case', async () => {
+        prisma.commissionRefundCase.findUnique.mockResolvedValue({ id: 'crc1', status: 'REFUNDED' });
+        await expect(service.cancelCommissionRefundCase('crc1', 'admin1')).rejects.toBeInstanceOf(ConflictException);
+
+        prisma.commissionRefundCase.findUnique.mockResolvedValue({ id: 'crc2', status: 'PENDING' });
+        prisma.commissionRefundCase.update.mockResolvedValue({ id: 'crc2', status: 'CANCELLED', cancelledByAdminId: 'admin1' });
+        const result = await service.cancelCommissionRefundCase('crc2', 'admin1');
+        expect(result).toMatchObject({ status: 'CANCELLED' });
+      });
     });
 
     it('serves invoice photos stored with Windows separators', async () => {

@@ -541,6 +541,7 @@ model CommissionRefundCase {
   cancelledByAdmin   User?                  @relation("CommissionRefundCancelledBy", fields: [cancelledByAdminId], references: [id], onDelete: SetNull)
   walletTransaction  WalletTransaction?     @relation(fields: [walletTransactionId], references: [id], onDelete: SetNull)
 
+  @@unique([orderId, captainId, source])
   @@index([status, dueAt])
   @@index([captainId, createdAt])
 }
@@ -549,6 +550,7 @@ enum CommissionRefundStatus {
   PENDING
   PROCESSING
   PAID
+  REFUNDED
   FAILED
   CANCELLED
 }
@@ -556,4 +558,5 @@ enum CommissionRefundStatus {
 enum CommissionRefundSource {
   CLIENT_CANCEL
   ADMIN_CANCEL
+  CAPTAIN_RELEASE
 }

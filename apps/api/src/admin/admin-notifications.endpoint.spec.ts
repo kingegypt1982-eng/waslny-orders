@@ -34,6 +34,7 @@ describe('Admin notification endpoints (guards)', () => {
         { provide: PrismaService, useValue: { user: { findUnique: jest.fn(async ({ where }: any) => users[where.id]) } } },
         { provide: AdminService, useValue: {} },
         { provide: AdminNotificationsService, useValue: notifications },
+        { provide: (await import('../topups/topups.service')).TopUpsService, useValue: {} },
       ],
     }).compile();
     app = module.createNestApplication();

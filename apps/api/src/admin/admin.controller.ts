@@ -15,6 +15,7 @@ import { AdminTransactionsQueryDto } from './dto/admin-transactions-query.dto';
 import { UpdatePricingDto } from './dto/update-pricing.dto';
 import { AdminTopUpsQueryDto } from '../topups/dto/admin-topups-query.dto';
 import { AdminAcknowledgementsQueryDto } from './dto/admin-acknowledgements-query.dto';
+import { AdminCommissionRefundsQueryDto } from './dto/admin-commission-refunds-query.dto';
 import { AdminService } from './admin.service';
 import { AdminNotificationsService } from '../admin-notifications/admin-notifications.service';
 import { AdminNotificationsQueryDto } from './dto/admin-notifications-query.dto';
@@ -95,7 +96,7 @@ export class AdminController {
   closeAdvance(@Param('id') id: string, @Body() body: CloseCaptainAdvanceDto, @CurrentUser() user: { id: string }) {
     return this.admin.closeAdvance(id, body, user.id);
   }
-  @Get('topups') topUps(@Query() query: AdminTopUpsQueryDto) { return this.admin.topUps(query); }
+  @Get('topups') listTopUps(@Query() query: AdminTopUpsQueryDto) { return this.admin.topUps(query); }
   @Post('topups/:id/reconcile')
   reconcileTopUp(@Param('id') id: string, @CurrentUser() user: { id: string }) {
     return this.topUps.reconcileTopUpByAdmin(id, user.id);
@@ -103,4 +104,19 @@ export class AdminController {
   @Patch('users/:userId/suspension') suspendUser(@Param('userId') id: string, @Body() body: SuspendDto) { return this.admin.suspendUser(id, body.suspended); }
   @Get('pricing') pricing() { return this.admin.pricing(); }
   @Patch('pricing') savePricing(@Body() body: UpdatePricingDto) { return this.admin.savePricing(body); }
+
+  @Get('commission-refunds')
+  commissionRefunds(@Query() query: AdminCommissionRefundsQueryDto) {
+    return this.admin.commissionRefunds(query);
+  }
+
+  @Post('commission-refunds/:id/refund-now')
+  refundCommissionRefundNow(@Param('id') id: string, @CurrentUser() user: { id: string }) {
+    return this.admin.refundCommissionRefundCaseNow(id, user.id);
+  }
+
+  @Post('commission-refunds/:id/cancel')
+  cancelCommissionRefund(@Param('id') id: string, @CurrentUser() user: { id: string }) {
+    return this.admin.cancelCommissionRefundCase(id, user.id);
+  }
 }

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, NavLink, Navigate, Outlet, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Activity, ArrowRight, ArrowUpRight, Bike, Boxes, Check, ChevronDown, CircleDollarSign, ClipboardList, Download, Eye, LayoutDashboard, LifeBuoy, Menu, MoreHorizontal, Search, Settings2, ShieldCheck, Users, WalletCards, X } from 'lucide-react'
+import { Activity, ArrowRight, ArrowUpRight, Bike, Boxes, Check, ChevronDown, CircleDollarSign, ClipboardList, Download, Eye, LayoutDashboard, LifeBuoy, Menu, MoreHorizontal, Search, Settings2, ShieldCheck, Undo2, Users, WalletCards, X } from 'lucide-react'
 import './dashboard.css'
 import { applicationReviewLabel, captainDocFields, isDocUploaded } from './labels'
 import { vehicleBrandLabel, vehicleModelLabel } from './vehicle-catalog'
@@ -53,6 +53,8 @@ const navigation: { label: string; to: string; icon: typeof Users; stat?: 'openO
   { label: 'Clients', to: '/clients', icon: Users },
   { label: 'Wallets', to: '/wallets', icon: WalletCards },
   { label: 'Top-ups', to: '/topups', icon: CircleDollarSign },
+  { label: 'Commission refunds', to: '/commission-refunds', icon: Undo2 },
+  { label: 'Commission refunds', to: '/commission-refunds', icon: Undo2 },
   { label: 'Reports', to: '/reports', icon: Activity },
 ]
 
@@ -130,7 +132,7 @@ function Metric({ label, value, change, icon: Icon, tone = 'mint' }: { label: st
   return <article className="metric-card"><div className="metric-top"><span>{label}</span><span className={`metric-icon ${tone}`}><Icon size={17} /></span></div><div className="metric-value">{value}</div>{change && <div className="metric-foot"><span className="trend"><ArrowUpRight size={13} />{change}</span><span>vs last week</span></div>}</article>
 }
 function Status({ value }: { value: string }) {
-  const labels: Record<string, string> = { PENDING: 'Pending', SEARCHING_CAPTAIN: 'Finding captain', ACCEPTED: 'Accepted', ARRIVED_AT_PICKUP: 'At pickup', PICKED_UP: 'Picked up', ON_THE_WAY: 'On the way', DELIVERED: 'Delivered', COMPLETED: 'Completed', CANCELLED: 'Cancelled', ACTIVE: 'Approved', REJECTED: 'Rejected', SUSPENDED: 'Suspended' }
+  const labels: Record<string, string> = { PENDING: 'Pending', SEARCHING_CAPTAIN: 'Finding captain', ACCEPTED: 'Accepted', ARRIVED_AT_PICKUP: 'At pickup', PICKED_UP: 'Picked up', ON_THE_WAY: 'On the way', DELIVERED: 'Delivered', COMPLETED: 'Completed', CANCELLED: 'Cancelled', ACTIVE: 'Approved', REJECTED: 'Rejected', SUSPENDED: 'Suspended', PROCESSING: 'Processing', PAID: 'Paid', REFUNDED: 'Refunded', FAILED: 'Failed', OPEN: 'Open', RECOVERED: 'Recovered', CLOSED: 'Closed' }
   return <span className={`status status-${value.toLowerCase()}`}><i />{labels[value] ?? value}</span>
 }
 function OrdersTable({ rows }: { rows: Order[] }) {
@@ -511,6 +513,25 @@ type Advance = {
   createdByAdmin?: { id: string; name: string } | null;
 }
 
+type CommissionRefundCaseRow = {
+  id: string
+  orderId: string
+  captainId: string
+  amount: number | string
+  currency: string
+  source: 'CLIENT_CANCEL' | 'ADMIN_CANCEL' | 'CAPTAIN_RELEASE'
+  status: 'PENDING' | 'PROCESSING' | 'PAID' | 'REFUNDED' | 'FAILED' | 'CANCELLED'
+  dueAt: string
+  processedAt?: string | null
+  cancelledByAdminId?: string | null
+  walletTransactionId?: string | null
+  createdAt: string
+  updatedAt: string
+  captain?: { id: string; name: string; email?: string | null } | null
+  order?: { id: string; reference: string; status: string } | null
+  walletTransaction?: { id: string; amount: number | string; createdAt: string } | null
+}
+
 function WalletsPage() {
   const cache = useQueryClient()
   const wallets = useData<WalletRecord[]>('wallets', '/admin/wallets')
@@ -627,6 +648,81 @@ function AdminAccessGate() {
   return <Outlet />
 }
 
+function CommissionRefundsPage() {
+  const cache = useQueryClient()
+  const [status, setStatus] = useState('')
+  const [actionMessage, setActionMessage] = useState('')
+  const [actionError, setActionError] = useState('')
+  const path = `/admin/commission-refunds?take=200${status ? `&status=${encodeURIComponent(status)}` : ''}`
+  const refunds = useQuery<CommissionRefundCaseRow[], ApiError>({ queryKey: ['commission-refunds', status], queryFn: () => api<CommissionRefundCaseRow[]>(path) })
+
+  const refundNow = useMutation({
+    mutationFn: (id: string) => api(`/admin/commission-refunds/${id}/refund-now`, { method: 'POST' }),
+    onSuccess: () => { setActionError(''); setActionMessage('تم استرداد العمولة الآن.'); cache.invalidateQueries({ queryKey: ['commission-refunds'] }); cache.invalidateQueries({ queryKey: ['wallets'] }) },
+    onError: (e: ApiError) => { setActionMessage(''); setActionError(e.message) },
+  })
+  const cancelCase = useMutation({
+    mutationFn: (id: string) => api(`/admin/commission-refunds/${id}/cancel`, { method: 'POST' }),
+    onSuccess: () => { setActionError(''); setActionMessage('تم إلغاء حالة الاسترداد.'); cache.invalidateQueries({ queryKey: ['commission-refunds'] }) },
+    onError: (e: ApiError) => { setActionMessage(''); setActionError(e.message) },
+  })
+
+  const rows = refunds.data ?? []
+  const sourceLabel: Record<string, string> = { CLIENT_CANCEL: 'Client cancel', ADMIN_CANCEL: 'Admin cancel', CAPTAIN_RELEASE: 'Captain release' }
+  const fmtDate = (v?: string | null) => v ? new Date(v).toLocaleString() : '—'
+  const remaining = (dueAt: string) => {
+    const ms = new Date(dueAt).getTime() - Date.now()
+    if (ms <= 0) return 'Due now'
+    const mins = Math.ceil(ms / 60000)
+    if (mins < 60) return `${mins}m`
+    const hrs = Math.floor(mins / 60)
+    const rm = mins % 60
+    return rm ? `${hrs}h ${rm}m` : `${hrs}h`
+  }
+
+  return <>
+    <Heading eyebrow="FINANCE OPERATIONS" title="Commission refunds" description="Track delayed commission refunds, process them now, or cancel pending cases." />
+    <QueryError error={refunds.error} retry={refunds.refetch} />
+    {actionError && <div className="error-banner" role="alert"><span><strong>Action failed:</strong> {actionError}</span></div>}
+    {actionMessage && <div className="success-banner" role="status">{actionMessage}</div>}
+    <section className="panel table-panel">
+      <div className="panel-heading table-heading">
+        <div><div className="panel-kicker">REFUND CASES</div><h2>Delayed commission refunds</h2></div>
+        <div className="table-tools">
+          <label className="filter-select">
+            <span>Status</span>
+            <select value={status} onChange={(e) => setStatus(e.target.value)}>
+              <option value="">All</option>
+              {['PENDING','PROCESSING','REFUNDED','FAILED','CANCELLED'].map((s) => <option key={s} value={s}>{s}</option>)}
+            </select>
+          </label>
+        </div>
+      </div>
+      <div className="table-scroll"><table><thead><tr><th>ORDER</th><th>CAPTAIN</th><th>AMOUNT</th><th>SOURCE</th><th>STATUS</th><th>DUE AT</th><th>REMAINING</th><th>PROCESSED</th><th>ACTIONS</th></tr></thead><tbody>{rows.map((r) => {
+        const busy = (refundNow.isPending && refundNow.variables === r.id) || (cancelCase.isPending && cancelCase.variables === r.id)
+        const canAct = r.status === 'PENDING' || r.status === 'FAILED'
+        return <tr key={r.id}>
+          <td><strong className="mono">{r.order?.reference ?? r.orderId}</strong><small>{r.order?.status ?? '—'}</small></td>
+          <td>{r.captain?.name ?? r.captainId}</td>
+          <td className="amount">{money(r.amount)}</td>
+          <td>{sourceLabel[r.source] ?? r.source}</td>
+          <td><Status value={r.status} /></td>
+          <td>{fmtDate(r.dueAt)}</td>
+          <td>{r.status === 'PENDING' ? remaining(r.dueAt) : '—'}</td>
+          <td>{fmtDate(r.processedAt)}</td>
+          <td>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button className="button button-outline" disabled={!canAct || busy} onClick={() => refundNow.mutate(r.id)}>Refund now</button>
+              <button className="button button-outline" disabled={r.status !== 'PENDING' || busy} onClick={() => cancelCase.mutate(r.id)}>Cancel</button>
+            </div>
+          </td>
+        </tr>
+      })}</tbody></table></div>
+      {!refunds.error && rows.length === 0 && <div className="empty-inline">{refunds.isPending ? 'Loading...' : 'No commission refund cases.'}</div>}
+    </section>
+  </>
+}
+
 export default function Dashboard() {
-  return <Routes><Route path="/login" element={<AuthPage />} /><Route element={<AdminAccessGate />}><Route element={<Frame />}><Route index element={<Overview />} /><Route path="orders" element={<OrdersPage />} /><Route path="captains" element={<CaptainsPage />} /><Route path="captains/:userId" element={<CaptainReviewPage />} /><Route path="clients" element={<ClientsPage />} /><Route path="wallets" element={<WalletsPage />} /><Route path="topups" element={<TopUpsPage />} /><Route path="reports" element={<ReportsPage />} /><Route path="pricing" element={<PricingPage />} /><Route path="settings" element={<SettingsPage />} /><Route path="*" element={<Navigate to="/login" replace />} /></Route></Route></Routes>
+  return <Routes><Route path="/login" element={<AuthPage />} /><Route element={<AdminAccessGate />}><Route element={<Frame />}><Route index element={<Overview />} /><Route path="orders" element={<OrdersPage />} /><Route path="captains" element={<CaptainsPage />} /><Route path="captains/:userId" element={<CaptainReviewPage />} /><Route path="clients" element={<ClientsPage />} /><Route path="wallets" element={<WalletsPage />} /><Route path="topups" element={<TopUpsPage />} /><Route path="commission-refunds" element={<CommissionRefundsPage />} /><Route path="reports" element={<ReportsPage />} /><Route path="pricing" element={<PricingPage />} /><Route path="settings" element={<SettingsPage />} /><Route path="*" element={<Navigate to="/login" replace />} /></Route></Route></Routes>
 }

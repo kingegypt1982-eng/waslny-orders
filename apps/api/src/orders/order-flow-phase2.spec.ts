@@ -281,17 +281,20 @@ describe('Order flow phase 2 guards, location and rating', () => {
     ).resolves.toBeNull();
   });
 
-  it('refunds the reserved commission when the client cancels before pickup', async () => {
+  it('creates a delayed refund case when the client cancels before pickup', async () => {
     tx.order.findUnique.mockResolvedValue({ id: 'o1', status: 'ACCEPTED', captainId: 'cap1', clientId: 'cl1', commission: 15, reference: 'WS-1' });
-    tx.order.updateMany.mockResolvedValue({ count: 1 });
-    tx.wallet.update.mockResolvedValue({});
-    tx.walletTransaction.create.mockResolvedValue({});
+    tx.order.update.mockResolvedValue({ id: 'o1', status: 'CANCELLED', captainId: 'cap1', clientId: 'cl1', reference: 'WS-1' });
+    tx.pricingSettings.upsert.mockResolvedValue({ commissionRefundDelayHours: 24 });
+    tx.commissionRefundCase = { findUnique: jest.fn().mockResolvedValue(null), create: jest.fn().mockResolvedValue({ id: 'crc1' }) };
+    tx.walletTransaction.findFirst = jest.fn().mockResolvedValue({ amount: -15 });
 
     await service.cancel('o1', 'cl1');
-    expect(tx.wallet.update).toHaveBeenCalledWith({ where: { userId: 'cap1' }, data: { balance: { increment: expect.anything() } } });
-    expect(tx.walletTransaction.create).toHaveBeenCalledWith(
-      expect.objectContaining({ data: expect.objectContaining({ type: 'COMMISSION_REFUND', userId: 'cap1' }) }),
-    );
+
+    expect(tx.commissionRefundCase.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ orderId: 'o1', captainId: 'cap1', source: 'CLIENT_CANCEL', status: 'PENDING' }),
+    });
+    expect(tx.wallet.update).not.toHaveBeenCalled();
+    expect(tx.walletTransaction.create).not.toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ type: 'COMMISSION_REFUND' }) }));
   });
 
   it('increments totalTrips only on client completion, with no wallet movement', async () => {

@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
-import { CaptainAdvanceKind, CaptainAdvanceStatus, CaptainStatus, EventActor, NotificationType, OrderStatus, PolicyAcknowledgementType, Prisma, TopUpStatus, UserRole, WalletTransactionType } from '@prisma/client';
+import { CaptainAdvanceKind, CaptainAdvanceStatus, CaptainStatus, EventActor, NotificationType, OrderStatus, PolicyAcknowledgementType, Prisma, TopUpStatus, UserRole, WalletTransactionType, CommissionRefundStatus, CommissionRefundSource } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { OrderEventsService } from '../order-events/order-events.service';
@@ -18,6 +18,7 @@ import { NationalIdCryptoService } from '../captains/national-id-crypto.service'
 import { AdminAdvancesQueryDto } from './dto/admin-advances-query.dto';
 import { CloseCaptainAdvanceDto } from './dto/close-captain-advance.dto';
 import { CreateCaptainAdvanceDto } from './dto/create-captain-advance.dto';
+import { AdminCommissionRefundsQueryDto } from './dto/admin-commission-refunds-query.dto';
 
 @Injectable()
 export class AdminService {
@@ -373,21 +374,19 @@ export class AdminService {
 
   /**
    * Admin override: reassign captain and/or force any status.
-   * Money rules (all inside one transaction, refund happens at most once):
+   * Money rules:
    * - New assignee (unless cancelling): must be ACTIVE + cover commission -> reserve.
-   * - Previous holder loses the order, or order is cancelled while assigned
-   *   -> exactly one COMMISSION_REFUND to the previous holder.
-   * - Unassign without explicit status returns the order to SEARCHING_CAPTAIN.
+   * - Reassign: immediate COMMISSION_REFUND to previous holder.
+   * - Admin cancel of assigned ACCEPTED/ARRIVED_AT_PICKUP: creates a delayed
+   *   CommissionRefundCase (same delay as client cancel). No immediate refund.
+   * - Unassign without explicit status returns the order to SEARCHING_CAPTAIN
+   *   with immediate refund to previous holder.
    */
   updateOrder(orderId: string, input: AdminOrderDto, adminId?: string) {
     return this.prisma.$transaction(async (tx) => {
       const order = await tx.order.findUnique({ where: { id: orderId } });
       if (!order) throw new NotFoundException('Order not found');
 
-      // Terminal-state guard: COMPLETED and CANCELLED orders are immutable,
-      // even for admins. Reopening them would corrupt wallet history.
-      // NOTE: `.includes()` on a typed array is used (instead of `===`)
-      // so TypeScript does not narrow `currentStatus` for the code below.
       const TERMINAL_STATUSES: OrderStatus[] = [OrderStatus.COMPLETED, OrderStatus.CANCELLED];
       const currentStatus: OrderStatus = order.status;
       if (TERMINAL_STATUSES.includes(currentStatus)) {
@@ -407,25 +406,78 @@ export class AdminService {
       const cancelling = nextStatus === OrderStatus.CANCELLED && currentStatus !== OrderStatus.CANCELLED;
       const previousHolder = order.captainId;
 
-      // Product policy (deliberately unchanged behavior): cancelling a DELIVERED
-      // order stays rejected. The delivery commission is already earned at that
-      // point, and refunding it still needs an explicit product decision
-      // (partial refund? penalty? approval flow?). See OrderEvent history for audit.
       if (cancelling && order.status === OrderStatus.DELIVERED) {
         throw new BadRequestException('Delivered orders cannot be cancelled yet. Please contact support.');
       }
 
+      // Reassign to a new captain (not cancelling): reserve commission on new captain.
       if (captainChanged && newCaptainId && !cancelling) {
         const captain = await tx.captainProfile.findUnique({ where: { userId: newCaptainId } });
         if (!captain || captain.status !== CaptainStatus.ACTIVE) throw new ForbiddenException('Captain is not approved');
-        const debit = await tx.wallet.updateMany({ where: { userId: newCaptainId, balance: { gte: order.commission } }, data: { balance: { decrement: order.commission } } });
+        const debit = await tx.wallet.updateMany({
+          where: { userId: newCaptainId, balance: { gte: order.commission } },
+          data: { balance: { decrement: order.commission } },
+        });
         if (!debit.count) throw new UnprocessableEntityException('Captain wallet cannot cover the commission');
-        await tx.walletTransaction.create({ data: { userId: newCaptainId, orderId, type: WalletTransactionType.ORDER_COMMISSION, amount: new Prisma.Decimal(order.commission).negated(), note: 'Commission reserved on admin reassignment' } });
+        await tx.walletTransaction.create({
+          data: {
+            userId: newCaptainId,
+            orderId,
+            type: WalletTransactionType.ORDER_COMMISSION,
+            amount: new Prisma.Decimal(order.commission).negated(),
+            note: 'Commission reserved on admin reassignment',
+          },
+        });
       }
 
+      // Handle previous holder commission.
       if (previousHolder && (newCaptainId !== previousHolder || cancelling)) {
-        await tx.wallet.update({ where: { userId: previousHolder }, data: { balance: { increment: order.commission } } });
-        await tx.walletTransaction.create({ data: { userId: previousHolder, orderId, type: WalletTransactionType.COMMISSION_REFUND, amount: order.commission, note: cancelling ? 'Commission refunded on admin cancellation' : 'Commission released on admin reassignment' } });
+        const isReassign = captainChanged && newCaptainId && newCaptainId !== previousHolder;
+        const isAdminCancelAssigned = cancelling && !isReassign
+          && (currentStatus === OrderStatus.ACCEPTED || currentStatus === OrderStatus.ARRIVED_AT_PICKUP);
+
+        if (isAdminCancelAssigned) {
+          const pricing = await tx.pricingSettings.upsert({ where: { id: 'default' }, update: {}, create: {} });
+          const delayHours = Number(pricing.commissionRefundDelayHours ?? 24);
+          const dueAt = new Date(Date.now() + delayHours * 60 * 60 * 1000);
+          const existing = await tx.commissionRefundCase.findUnique({
+            where: { orderId_captainId_source: { orderId, captainId: previousHolder, source: CommissionRefundSource.ADMIN_CANCEL } },
+          });
+          if (!existing) {
+            const commissionTx = await tx.walletTransaction.findFirst({
+              where: { orderId, userId: previousHolder, type: WalletTransactionType.ORDER_COMMISSION },
+              orderBy: { createdAt: 'desc' },
+              select: { amount: true },
+            });
+            const amount = commissionTx ? new Prisma.Decimal(commissionTx.amount).abs() : new Prisma.Decimal(order.commission);
+            try {
+              await tx.commissionRefundCase.create({
+                data: {
+                  orderId,
+                  captainId: previousHolder,
+                  amount,
+                  source: CommissionRefundSource.ADMIN_CANCEL,
+                  status: CommissionRefundStatus.PENDING,
+                  dueAt,
+                },
+              });
+            } catch (e) {
+              if (!(e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002')) throw e;
+            }
+          }
+        } else {
+          // Immediate refund: reassign or unassign.
+          await tx.wallet.update({ where: { userId: previousHolder }, data: { balance: { increment: order.commission } } });
+          await tx.walletTransaction.create({
+            data: {
+              userId: previousHolder,
+              orderId,
+              type: WalletTransactionType.COMMISSION_REFUND,
+              amount: order.commission,
+              note: cancelling ? 'Commission refunded on admin cancellation' : 'Commission released on admin reassignment',
+            },
+          });
+        }
       }
 
       const data: Prisma.OrderUpdateInput = {};
@@ -458,18 +510,44 @@ export class AdminService {
         });
       }
 
+      // Post-commit side effects are done outside tx in original code? No, original did them inside try/catch.
+      // Keep notification best-effort inside tx block context not possible; do after.
+      // We'll return info for post-tx notifications.
+      return { updated, previousHolder, cancelling, captainChanged, nextStatus, currentStatus, newCaptainId, orderRef: order.reference };
+    }).then(async (result) => {
+      const { updated, previousHolder, cancelling, captainChanged, nextStatus, currentStatus, newCaptainId, orderRef } = result;
       try {
-        if (captainChanged || (input.status !== undefined && nextStatus !== currentStatus)) {
+        if (captainChanged || nextStatus !== currentStatus) {
           await this.notifications.create(
-            order.clientId,
+            updated.clientId,
             'تحديث من الدعم',
-            `تم تحديث الطلب ${order.reference}: ${arabicAdminStatus(nextStatus)}${newCaptainId ? ' (تم تعيين مندوب)' : ''}.`,
+            `تم تحديث الطلب ${orderRef}: ${arabicAdminStatus(nextStatus)}${newCaptainId ? ' (تم تعيين مندوب)' : ''}.`,
             NotificationType.ORDER,
             { orderId },
           );
         }
       } catch {
-        // Notifications are non-critical.
+        // non-critical
+      }
+      // Notify captain about delayed refund on admin cancel.
+      if (cancelling && previousHolder && !captainChanged) {
+        try {
+          const pricing = await this.prisma.pricingSettings.upsert({ where: { id: 'default' }, update: {}, create: {} });
+          const delayHours = Number(pricing.commissionRefundDelayHours ?? 24);
+          const dueAt = new Date(Date.now() + delayHours * 60 * 60 * 1000);
+          const dueText = delayHours > 0
+            ? `سيتم استرداد العمولة في ${dueAt.toLocaleString('ar-EG')}.`
+            : 'تم استرداد العمولة المحجوزة فورًا.';
+          await this.notifications.create(
+            previousHolder,
+            'تم إلغاء الطلب من الدعم',
+            `تم إلغاء الطلب ${orderRef} من قبل الدعم. ${dueText}`,
+            NotificationType.ORDER,
+            { orderId },
+          );
+        } catch {
+          // non-critical
+        }
       }
       return updated;
     });
@@ -593,6 +671,147 @@ export class AdminService {
         where: { id: advanceId },
         data: { status: CaptainAdvanceStatus.CLOSED, closeNote: input.note.trim(), closedAt: new Date(), closedByAdminId: adminId },
       });
+    });
+  }
+
+  async commissionRefunds(query: AdminCommissionRefundsQueryDto) {
+    const where: Prisma.CommissionRefundCaseWhereInput = {};
+    if (query.status) where.status = query.status;
+    if (query.captainId) where.captainId = query.captainId;
+    if (query.orderId) where.orderId = query.orderId;
+    return this.prisma.commissionRefundCase.findMany({
+      where,
+      take: query.take ?? 100,
+      skip: query.skip ?? 0,
+      orderBy: { createdAt: 'desc' },
+      include: {
+        captain: { select: { id: true, name: true, email: true } },
+        order: { select: { id: true, reference: true, status: true } },
+        walletTransaction: { select: { id: true, amount: true, createdAt: true } },
+      },
+    });
+  }
+
+  async refundCommissionRefundCaseNow(id: string, adminId: string) {
+    const refundCase = await this.prisma.commissionRefundCase.findUnique({
+      where: { id },
+      include: { order: { select: { id: true, reference: true, status: true, captainId: true } } },
+    });
+    if (!refundCase) throw new NotFoundException('Commission refund case not found');
+    if (refundCase.status === CommissionRefundStatus.REFUNDED) return refundCase;
+    if (refundCase.status === CommissionRefundStatus.CANCELLED) {
+      throw new ConflictException('Commission refund case is cancelled');
+    }
+    const isRelease = refundCase.source === CommissionRefundSource.CAPTAIN_RELEASE;
+    if (!refundCase.order) throw new NotFoundException('Order not found');
+    if (!isRelease && refundCase.order.status !== OrderStatus.CANCELLED) {
+      throw new ConflictException('Order is not cancelled; cannot refund commission');
+    }
+    if (isRelease && refundCase.order.captainId === refundCase.captainId) {
+      throw new ConflictException('Captain is currently assigned to this order; cannot refund release case');
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const current = await tx.commissionRefundCase.findUnique({
+        where: { id },
+        select: { status: true, walletTransactionId: true, captainId: true, orderId: true, amount: true, currency: true },
+      });
+      if (!current) throw new NotFoundException('Commission refund case not found');
+      if (current.status === CommissionRefundStatus.REFUNDED && current.walletTransactionId) {
+        return tx.commissionRefundCase.findUnique({ where: { id } });
+      }
+
+      // Claim: only PENDING/FAILED/PROCESSING can be processed now by admin, but be careful with scheduler race.
+      const claimed = await tx.commissionRefundCase.updateMany({
+        where: { id, status: { in: [CommissionRefundStatus.PENDING, CommissionRefundStatus.FAILED, CommissionRefundStatus.PROCESSING] } },
+        data: { status: CommissionRefundStatus.PROCESSING },
+      });
+      if (!claimed.count) {
+        const latest = await tx.commissionRefundCase.findUnique({ where: { id } });
+        if (latest?.status === CommissionRefundStatus.REFUNDED) return latest;
+        throw new ConflictException('Commission refund case cannot be processed in its current state');
+      }
+
+      // Idempotency by existing walletTransactionId.
+      const afterClaim = await tx.commissionRefundCase.findUnique({ where: { id }, select: { walletTransactionId: true } });
+      if (afterClaim?.walletTransactionId) {
+        await tx.commissionRefundCase.update({
+          where: { id },
+          data: { status: CommissionRefundStatus.REFUNDED, processedAt: new Date() },
+        });
+        return tx.commissionRefundCase.findUnique({ where: { id } });
+      }
+
+      const order = await tx.order.findUnique({ where: { id: current.orderId }, select: { status: true, reference: true, captainId: true } });
+      const release = refundCase.source === CommissionRefundSource.CAPTAIN_RELEASE;
+      if (!order) {
+        await tx.commissionRefundCase.update({ where: { id }, data: { status: CommissionRefundStatus.CANCELLED } });
+        throw new ConflictException('Order not found; cannot refund commission');
+      }
+      if (!release && order.status !== OrderStatus.CANCELLED) {
+        await tx.commissionRefundCase.update({ where: { id }, data: { status: CommissionRefundStatus.CANCELLED } });
+        throw new ConflictException('Order is not cancelled; cannot refund commission');
+      }
+      if (release && order.captainId === current.captainId) {
+        await tx.commissionRefundCase.update({ where: { id }, data: { status: CommissionRefundStatus.CANCELLED } });
+        throw new ConflictException('Captain is currently assigned to this order; cannot refund release case');
+      }
+
+      const amount = new Prisma.Decimal(current.amount);
+      await tx.wallet.update({
+        where: { userId: current.captainId },
+        data: { balance: { increment: amount } },
+      });
+      const walletTransaction = await tx.walletTransaction.create({
+        data: {
+          userId: current.captainId,
+          orderId: current.orderId,
+          type: WalletTransactionType.COMMISSION_REFUND,
+          amount,
+          currency: current.currency ?? 'EGP',
+          note: `Commission refunded by admin for order ${order.reference}`,
+        },
+      });
+      const updated = await tx.commissionRefundCase.update({
+        where: { id },
+        data: {
+          status: CommissionRefundStatus.REFUNDED,
+          processedAt: new Date(),
+          walletTransactionId: walletTransaction.id,
+        },
+      });
+
+      return updated;
+    }).then(async (updated) => {
+      if (updated) {
+        try {
+          await this.notifications.create(
+            updated.captainId,
+            'تم استرداد العمولة',
+            `تم استرداد عمولة الطلب من قبل الدعم.`,
+            NotificationType.PAYMENT,
+            { commissionRefundCaseId: id, orderId: updated.orderId },
+          );
+        } catch {}
+      }
+      return updated;
+    });
+  }
+
+  async cancelCommissionRefundCase(id: string, adminId: string) {
+    const refundCase = await this.prisma.commissionRefundCase.findUnique({ where: { id } });
+    if (!refundCase) throw new NotFoundException('Commission refund case not found');
+    if (refundCase.status === CommissionRefundStatus.REFUNDED) {
+      throw new ConflictException('Refunded case cannot be cancelled');
+    }
+    if (refundCase.status === CommissionRefundStatus.CANCELLED) return refundCase;
+
+    return this.prisma.commissionRefundCase.update({
+      where: { id },
+      data: {
+        status: CommissionRefundStatus.CANCELLED,
+        cancelledByAdminId: adminId,
+      },
     });
   }
 }

@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
-import { CaptainStatus, EventActor, NotificationType, OrderStatus, PolicyAcknowledgementType, Prisma, ProofType, PurchaseInvoiceStatus, ShipmentCategory, UserRole, WalletTransactionType } from '@prisma/client';
+import { CaptainStatus, EventActor, NotificationType, OrderStatus, PolicyAcknowledgementType, Prisma, ProofType, PurchaseInvoiceStatus, ShipmentCategory, UserRole, WalletTransactionType, CommissionRefundStatus, CommissionRefundSource, CommissionRefundCase } from '@prisma/client';
 import { existsSync } from 'fs';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.module';
@@ -88,6 +88,228 @@ export class OrdersService {
         data: { userId: captainId, orderId: order.id, type: WalletTransactionType.COMMISSION_REFUND, amount, note },
       });
     })();
+  }
+
+  /**
+   * Returns the configured commission refund delay in hours (defaults to 24).
+   * A delay of 0 means an immediate refund (legacy behaviour).
+   */
+  private async commissionRefundDelayHours(): Promise<number> {
+    const settings = await this.prisma.pricingSettings.upsert({
+      where: { id: 'default' },
+      update: {},
+      create: {},
+    });
+    return Number(settings.commissionRefundDelayHours ?? 24);
+  }
+
+  /**
+   * Creates a PENDING CommissionRefundCase with a due time for a delayed refund.
+   * Amount is taken from the actual ORDER_COMMISSION wallet transaction for the
+   * same order/captain (absolute value), falling back to order.commission only if
+   * no such transaction exists. Idempotent on (orderId,captainId,source).
+   */
+  private async createCommissionRefundCase(
+    tx: Prisma.TransactionClient,
+    order: { id: string; captainId: string | null; commission: unknown; currency?: string },
+    source: CommissionRefundSource,
+    delayHours: number,
+  ): Promise<CommissionRefundCase> {
+    if (!order.captainId) {
+      throw new Error('Cannot create commission refund case without captainId');
+    }
+    const existing = await tx.commissionRefundCase.findUnique({
+      where: { orderId_captainId_source: { orderId: order.id, captainId: order.captainId, source } },
+    });
+    if (existing) return existing;
+
+    const commissionTx = await tx.walletTransaction.findFirst({
+      where: { orderId: order.id, userId: order.captainId, type: WalletTransactionType.ORDER_COMMISSION },
+      orderBy: { createdAt: 'desc' },
+      select: { amount: true },
+    });
+    const amount = commissionTx
+      ? new Prisma.Decimal(commissionTx.amount).abs()
+      : new Prisma.Decimal(order.commission as number);
+
+    const dueAt = new Date(Date.now() + delayHours * 60 * 60 * 1000);
+    try {
+      return await tx.commissionRefundCase.create({
+        data: {
+          orderId: order.id,
+          captainId: order.captainId,
+          amount,
+          source,
+          status: CommissionRefundStatus.PENDING,
+          dueAt,
+        },
+      });
+    } catch (e) {
+      // Atomic safety for concurrent creators: unique(orderId,captainId,source).
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
+        const row = await tx.commissionRefundCase.findUnique({
+          where: { orderId_captainId_source: { orderId: order.id, captainId: order.captainId, source } },
+        });
+        if (row) return row;
+      }
+      throw e;
+    }
+  }
+
+  /**
+   * Processes due commission refund cases (PENDING, dueAt <= now).
+   * Verification by source:
+   * - CLIENT_CANCEL / ADMIN_CANCEL: order must still be CANCELLED.
+   * - CAPTAIN_RELEASE: order must NOT be currently assigned to the same captain
+   *   (captainId null or different) and no prior refund already applied.
+   * Claims PENDING→PROCESSING atomically per case; executes refund in a tx.
+   * Idempotent via walletTransactionId/unique case; recovers stuck PROCESSING.
+   */
+  async processDueCommissionRefunds(batchLimit = 50) {
+    const now = new Date();
+
+    // Recover stuck PROCESSING cases older than 10 minutes back to PENDING.
+    const stuckCutoff = new Date(Date.now() - 10 * 60 * 1000);
+    await this.prisma.commissionRefundCase.updateMany({
+      where: { status: CommissionRefundStatus.PROCESSING, updatedAt: { lt: stuckCutoff } },
+      data: { status: CommissionRefundStatus.PENDING },
+    });
+
+    const due = await this.prisma.commissionRefundCase.findMany({
+      where: { status: CommissionRefundStatus.PENDING, dueAt: { lte: now } },
+      orderBy: { dueAt: 'asc' },
+      take: batchLimit,
+      select: { id: true },
+    });
+
+    let processed = 0;
+    let skipped = 0;
+
+    for (const { id } of due) {
+      const claimed = await this.prisma.commissionRefundCase.updateMany({
+        where: { id, status: CommissionRefundStatus.PENDING },
+        data: { status: CommissionRefundStatus.PROCESSING },
+      });
+      if (!claimed.count) continue;
+
+      const caseRow = await this.prisma.commissionRefundCase.findUnique({
+        where: { id },
+        include: {
+          order: { select: { id: true, status: true, captainId: true, commission: true, reference: true } },
+        },
+      });
+      if (!caseRow) {
+        skipped += 1;
+        continue;
+      }
+
+      const caseOrder = caseRow.order;
+      const isRelease = caseRow.source === CommissionRefundSource.CAPTAIN_RELEASE;
+      if (!caseOrder) {
+        await this.prisma.commissionRefundCase.updateMany({
+          where: { id, status: CommissionRefundStatus.PROCESSING },
+          data: { status: CommissionRefundStatus.CANCELLED },
+        });
+        skipped += 1;
+        continue;
+      }
+      if (!isRelease && caseOrder.status !== OrderStatus.CANCELLED) {
+        await this.prisma.commissionRefundCase.updateMany({
+          where: { id, status: CommissionRefundStatus.PROCESSING },
+          data: { status: CommissionRefundStatus.CANCELLED },
+        });
+        skipped += 1;
+        continue;
+      }
+      if (isRelease && caseOrder.captainId === caseRow.captainId) {
+        // Same captain accepted/re-assigned again; do not refund.
+        await this.prisma.commissionRefundCase.updateMany({
+          where: { id, status: CommissionRefundStatus.PROCESSING },
+          data: { status: CommissionRefundStatus.CANCELLED },
+        });
+        skipped += 1;
+        continue;
+      }
+
+      try {
+        await this.prisma.$transaction(async (tx) => {
+          const existing = await tx.commissionRefundCase.findUnique({
+            where: { id },
+            select: { walletTransactionId: true },
+          });
+          if (existing?.walletTransactionId) {
+            await tx.commissionRefundCase.update({
+              where: { id },
+              data: { status: CommissionRefundStatus.REFUNDED, processedAt: new Date() },
+            });
+            return;
+          }
+
+          const order = await tx.order.findUnique({ where: { id: caseRow.orderId }, select: { status: true, captainId: true } });
+          if (!order) throw new Error('INVALID_STATE');
+          if (!isRelease && order.status !== OrderStatus.CANCELLED) {
+            throw new Error('INVALID_STATE');
+          }
+          if (isRelease && order.captainId === caseRow.captainId) {
+            throw new Error('INVALID_STATE');
+          }
+
+          const amount = new Prisma.Decimal(caseRow.amount);
+          const currency = caseRow.currency ?? 'EGP';
+
+          await tx.wallet.update({
+            where: { userId: caseRow.captainId },
+            data: { balance: { increment: amount } },
+          });
+
+          const walletTransaction = await tx.walletTransaction.create({
+            data: {
+              userId: caseRow.captainId,
+              orderId: caseRow.orderId,
+              type: WalletTransactionType.COMMISSION_REFUND,
+              amount,
+              currency,
+              note: `Commission refunded automatically for order ${caseOrder.reference}`,
+            },
+          });
+
+          await tx.commissionRefundCase.update({
+            where: { id },
+            data: {
+              status: CommissionRefundStatus.REFUNDED,
+              processedAt: new Date(),
+              walletTransactionId: walletTransaction.id,
+            },
+          });
+        });
+
+        processed += 1;
+
+        await this.notify(
+          caseRow.captainId,
+          'تم استرداد العمولة',
+          `تم استرداد عمولة الطلب ${caseOrder.reference} إلى محفظتك.`,
+          NotificationType.PAYMENT,
+          { orderId: caseRow.orderId, commissionRefundCaseId: id },
+        );
+      } catch (error) {
+        if (error instanceof Error && error.message === 'INVALID_STATE') {
+          await this.prisma.commissionRefundCase.updateMany({
+            where: { id, status: CommissionRefundStatus.PROCESSING },
+            data: { status: CommissionRefundStatus.CANCELLED },
+          });
+          skipped += 1;
+          continue;
+        }
+        await this.prisma.commissionRefundCase.updateMany({
+          where: { id, status: CommissionRefundStatus.PROCESSING },
+          data: { status: CommissionRefundStatus.FAILED },
+        });
+        skipped += 1;
+      }
+    }
+
+    return { claimed: due.length, processed, skipped };
   }
 
   async quote(input: QuoteOrderDto) {
@@ -796,7 +1018,8 @@ export class OrdersService {
    * Client cancellation rules:
    * - Unassigned PENDING/SEARCHING_CAPTAIN -> CANCELLED, no money movement.
    * - Assigned but not yet picked up (ACCEPTED/ARRIVED_AT_PICKUP) -> CANCELLED
-   *   + reserved commission refunded to the captain.
+   *   + a delayed CommissionRefundCase is created (source CLIENT_CANCEL); the
+   *   wallet refund happens later through the scheduler.
    * - PICKED_UP or later -> too late; only an admin can intervene.
    */
   async cancel(orderId: string, clientId: string) {
@@ -819,7 +1042,10 @@ export class OrdersService {
       }
       if (current.captainId && (current.status === OrderStatus.ACCEPTED || current.status === OrderStatus.ARRIVED_AT_PICKUP)) {
         const cancelled = await tx.order.update({ where: { id: orderId }, data: { status: OrderStatus.CANCELLED } });
-        await this.refundCommission(tx, current.captainId, current, 'Commission refunded on client cancellation');
+        // Create a delayed commission refund case instead of immediate refund.
+        const pricing = await tx.pricingSettings.upsert({ where: { id: 'default' }, update: {}, create: {} });
+        const delayHours = Number(pricing.commissionRefundDelayHours ?? 24);
+        await this.createCommissionRefundCase(tx, current, CommissionRefundSource.CLIENT_CANCEL, delayHours);
         await this.orderEvents.record(tx, {
           orderId,
           fromStatus: current.status,
@@ -839,12 +1065,19 @@ export class OrdersService {
       });
     }
     if (order?.captainId) {
+      // Notify captain with scheduled refund time.
+      const pricing = await this.prisma.pricingSettings.upsert({ where: { id: 'default' }, update: {}, create: {} });
+      const delayHours = Number(pricing.commissionRefundDelayHours ?? 24);
+      const dueAt = new Date(Date.now() + delayHours * 60 * 60 * 1000);
+      const dueText = delayHours > 0
+        ? `سيتم استرداد العمولة في ${dueAt.toLocaleString('ar-EG')}.`
+        : 'تم استرداد العمولة المحجوزة فورًا.';
       await this.notify(
         order.captainId,
-        'Order cancelled',
-        `Order ${order.reference} was cancelled by the client. The reserved commission was refunded.`,
+        'تم جدولة استرداد العمولة',
+        `تم إلغاء الطلب ${order.reference} من العميل. ${dueText}`,
         NotificationType.ORDER,
-        { orderId: order.id },
+        { orderId: order.id, dueAt: dueAt.toISOString() },
       );
       // Close chat room
       await this.chat.closeChatForOrder(order.id, 'CANCELLED');
@@ -867,19 +1100,41 @@ export class OrdersService {
       if (current.status !== OrderStatus.ACCEPTED && current.status !== OrderStatus.ARRIVED_AT_PICKUP) {
         throw new UnprocessableEntityException('This order cannot be released after pickup');
       }
+      const pricing = await tx.pricingSettings.upsert({ where: { id: 'default' }, update: {}, create: {} });
+      const captainReleaseRefundDelayed = pricing.captainReleaseRefundDelayed ?? false;
+
+      // Update order status regardless.
       const released = await tx.order.update({
         where: { id: orderId },
         data: { captainId: null, status: OrderStatus.SEARCHING_CAPTAIN, acceptedAt: null },
       });
-      await this.refundCommission(tx, captainId, current, 'Commission refunded on captain release');
-      await this.orderEvents.record(tx, {
-        orderId,
-        fromStatus: current.status,
-        toStatus: OrderStatus.SEARCHING_CAPTAIN,
-        actorId: captainId,
-        actorRole: EventActor.CAPTAIN,
-        note: 'Released by captain',
-      });
+
+      if (captainReleaseRefundDelayed) {
+        // Delayed refund: create a case instead of immediate commission refund.
+        const delayHours = Number(pricing.commissionRefundDelayHours ?? 24);
+        const dueAt = new Date(Date.now() + delayHours * 60 * 60 * 1000);
+        await this.createCommissionRefundCase(tx, current, CommissionRefundSource.CAPTAIN_RELEASE, delayHours);
+        await this.orderEvents.record(tx, {
+          orderId,
+          fromStatus: current.status,
+          toStatus: OrderStatus.SEARCHING_CAPTAIN,
+          actorId: captainId,
+          actorRole: EventActor.CAPTAIN,
+          note: 'Released by captain with delayed refund case',
+        });
+      } else {
+        // Immediate refund (legacy behaviour).
+        await this.refundCommission(tx, captainId, current, 'Commission refunded on captain release');
+        await this.orderEvents.record(tx, {
+          orderId,
+          fromStatus: current.status,
+          toStatus: OrderStatus.SEARCHING_CAPTAIN,
+          actorId: captainId,
+          actorRole: EventActor.CAPTAIN,
+          note: 'Released by captain',
+        });
+      }
+
       return released;
     });
     if (order) {
