@@ -18,6 +18,7 @@ import { AdminAcknowledgementsQueryDto } from './dto/admin-acknowledgements-quer
 import { AdminService } from './admin.service';
 import { AdminNotificationsService } from '../admin-notifications/admin-notifications.service';
 import { AdminNotificationsQueryDto } from './dto/admin-notifications-query.dto';
+import { TopUpsService } from '../topups/topups.service';
 
 class SuspendDto { @IsBoolean() suspended: boolean; }
 
@@ -30,6 +31,7 @@ export class AdminController {
   constructor(
     private readonly admin: AdminService,
     private readonly adminNotifications: AdminNotificationsService,
+    private readonly topUps: TopUpsService,
   ) {}
 
   @Get('dashboard') dashboard() { return this.admin.dashboard(); }
@@ -82,6 +84,10 @@ export class AdminController {
   @Get('wallets') wallets() { return this.admin.wallets(); }
   @Get('transactions') transactions(@Query() query: AdminTransactionsQueryDto) { return this.admin.transactions(query); }
   @Get('topups') topUps(@Query() query: AdminTopUpsQueryDto) { return this.admin.topUps(query); }
+  @Post('topups/:id/reconcile')
+  reconcileTopUp(@Param('id') id: string, @CurrentUser() user: { id: string }) {
+    return this.topUps.reconcileTopUpByAdmin(id, user.id);
+  }
   @Patch('users/:userId/suspension') suspendUser(@Param('userId') id: string, @Body() body: SuspendDto) { return this.admin.suspendUser(id, body.suspended); }
   @Get('pricing') pricing() { return this.admin.pricing(); }
   @Patch('pricing') savePricing(@Body() body: UpdatePricingDto) { return this.admin.savePricing(body); }

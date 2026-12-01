@@ -19,6 +19,34 @@ export type TopUpRow = {
   user?: { id?: string; name?: string } | null
 }
 
+export type ReconcileTopUpResult =
+  | 'charged'
+  | 'reprocessed'
+  | 'duplicate'
+  | 'not-eligible'
+  | 'pending'
+  | 'failed'
+  | 'mismatch'
+  | 'lookup-failed'
+
+export function reconcileResultLabel(result: string): string {
+  const labels: Record<string, string> = {
+    charged: 'تم شحن المحفظة',
+    reprocessed: 'تمت إعادة المعالجة',
+    duplicate: 'تمت معالجته مسبقًا',
+    'not-eligible': 'غير مؤهل للمصالحة',
+    pending: 'لا يزال معلقًا عند Kashier',
+    failed: 'الدفع فشل عند Kashier',
+    mismatch: 'مبلغ/عملة غير متطابق',
+    'lookup-failed': 'تعذر الاتصال بـ Kashier',
+  }
+  return labels[result] ?? result
+}
+
+export function canReconcileTopUp(status: string): boolean {
+  return ['PENDING', 'EXPIRED', 'FAILED'].includes(status)
+}
+
 export const TOP_UP_FILTERS: { value: TopUpStatusFilter; label: string }[] = [
   { value: '', label: 'All statuses' },
   { value: 'PENDING', label: 'Pending' },

@@ -622,4 +622,54 @@ describe('TopUpsService (Kashier sandbox, all network mocked)', () => {
     expect(new Date(failed.createdAt.gt).getTime()).toBe(now.getTime() - 7 * 24 * 60 * 60_000);
     expect(prisma.topUp.findMany.mock.calls[0][0].take).toBe(20);
   });
+
+  it('admin reconcile charges an eligible pending top-up through claimAndCredit', async () => {
+    prisma.topUp.findUnique
+      .mockResolvedValueOnce(reconRow())
+      .mockResolvedValueOnce({ ...reconRow(), status: 'SUCCEEDED' });
+    kashier.getOrderByMerchantRef.mockResolvedValue({ found: true, payTransactions: [payTxn()] });
+    tx.topUp.updateMany.mockResolvedValue({ count: 1 });
+
+    const result = await service.reconcileTopUpByAdmin('t1', 'admin1');
+
+    expect(result.result).toBe('charged');
+    expect(tx.wallet.update).toHaveBeenCalledTimes(1);
+    expect(tx.walletTransaction.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ topUpId: 't1', type: 'TOP_UP' }),
+    });
+  });
+
+  it('admin reconcile returns duplicate when claim already won', async () => {
+    prisma.topUp.findUnique
+      .mockResolvedValueOnce(reconRow())
+      .mockResolvedValueOnce({ ...reconRow(), status: 'SUCCEEDED' });
+    kashier.getOrderByMerchantRef.mockResolvedValue({ found: true, payTransactions: [payTxn()] });
+    tx.topUp.updateMany.mockResolvedValue({ count: 0 });
+
+    const result = await service.reconcileTopUpByAdmin('t1', 'admin1');
+
+    expect(result.result).toBe('duplicate');
+    expect(tx.wallet.update).not.toHaveBeenCalled();
+  });
+
+  it('admin reconcile returns not-eligible for already succeeded/non-reprocessable rows', async () => {
+    prisma.topUp.findUnique.mockResolvedValueOnce({ ...reconRow(), status: 'SUCCEEDED' });
+
+    const result = await service.reconcileTopUpByAdmin('t1', 'admin1');
+
+    expect(result.result).toBe('not-eligible');
+    expect(kashier.getOrderByMerchantRef).not.toHaveBeenCalled();
+  });
+
+  it('admin reconcile returns pending when Kashier has no successful pay transaction', async () => {
+    prisma.topUp.findUnique
+      .mockResolvedValueOnce(reconRow())
+      .mockResolvedValueOnce(reconRow());
+    kashier.getOrderByMerchantRef.mockResolvedValue({ found: true, payTransactions: [payTxn({ status: 'PENDING' })] });
+
+    const result = await service.reconcileTopUpByAdmin('t1', 'admin1');
+
+    expect(result.result).toBe('pending');
+    expect(tx.wallet.update).not.toHaveBeenCalled();
+  });
 });

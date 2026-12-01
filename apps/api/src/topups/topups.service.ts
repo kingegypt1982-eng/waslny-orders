@@ -427,44 +427,79 @@ export class TopUpsService {
     });
     let charged = 0;
     for (const topUp of candidates) {
-      try {
-        const lookup = await this.kashier.getOrderByMerchantRef(topUp.providerOrderRef);
-        if (!lookup.found) continue;
-        const success = lookup.payTransactions.find((txn) => classifyStoredStatus(txn.status) === 'success');
-        if (success) {
-          const expected = normalizeAmount(topUp.chargeAmount);
-          const got = normalizeAmount(success.amount);
-          if (!expected || !got || got !== expected || success.currency !== topUp.currency) {
-            await this.prisma.topUp.update({
-              where: { id: topUp.id },
-              data: { status: TopUpStatus.FAILED, failureReason: MISMATCH_REASON },
-            });
-            this.logger.warn(`kashier reconcile mismatch ref=${topUp.providerOrderRef} status=${topUp.status}`);
-            continue;
-          }
-          const outcome = await this.prisma.$transaction((tx: Prisma.TransactionClient) => this.claimAndCredit(tx, topUp, success.transactionId));
-          if (outcome !== 'duplicate') {
-            charged += 1;
-            this.logger.log(`kashier reconcile ${outcome} ref=${topUp.providerOrderRef} status=${topUp.status}`);
-          } else {
-            this.logger.log(`kashier reconcile duplicate ref=${topUp.providerOrderRef} status=${topUp.status}`);
-          }
-          continue;
-        }
-        const failed = lookup.payTransactions.find((txn) => classifyStoredStatus(txn.status) === 'failure');
-        if (failed) {
-          await this.prisma.topUp.update({
-            where: { id: topUp.id },
-            data: { status: TopUpStatus.FAILED, failureReason: `Kashier reported ${failed.status}` },
-          });
-          this.logger.warn(`kashier reconcile failed-payment ref=${topUp.providerOrderRef} status=${topUp.status}`);
-        }
-        // Intermediate or no pay transaction yet: leave the row for the next cycle.
-      } catch {
-        // Transient lookup failure (network/HTTP): leave the row untouched.
-        continue;
-      }
+      const result = await this.reconcileTopUpRow(topUp, 'scheduler');
+      if (result === 'charged' || result === 'reprocessed') charged += 1;
     }
     return { checked: candidates.length, charged };
+  }
+
+  async reconcileTopUpByAdmin(topUpId: string, adminId: string) {
+    const topUp = await this.prisma.topUp.findUnique({ where: { id: topUpId } });
+    if (!topUp) throw new NotFoundException('Top-up not found');
+    const result = await this.reconcileTopUpRow(topUp, 'admin', adminId);
+    const current = await this.prisma.topUp.findUnique({
+      where: { id: topUpId },
+      include: { user: { select: { id: true, name: true, email: true } } },
+    });
+    return { result, topUp: current };
+  }
+
+  private async reconcileTopUpRow(
+    topUp: {
+      id: string;
+      userId: string;
+      status: TopUpStatus;
+      creditAmount: Prisma.Decimal;
+      chargeAmount: Prisma.Decimal;
+      currency: string;
+      providerOrderRef: string;
+      failureReason: string | null;
+    },
+    source: 'scheduler' | 'admin',
+    actorId?: string,
+  ): Promise<'charged' | 'reprocessed' | 'duplicate' | 'not-eligible' | 'pending' | 'failed' | 'mismatch' | 'lookup-failed'> {
+    const reprocessable =
+      topUp.status === TopUpStatus.PENDING ||
+      topUp.status === TopUpStatus.EXPIRED ||
+      (topUp.status === TopUpStatus.FAILED &&
+        (topUp.failureReason === MISMATCH_REASON || topUp.failureReason === UNCONFIRMED_REASON));
+    if (!reprocessable) {
+      if (source === 'admin') {
+        this.logger.warn(`kashier admin reconcile not-eligible ref=${topUp.providerOrderRef} admin=${actorId ?? 'unknown'}`);
+      }
+      return 'not-eligible';
+    }
+    try {
+      const lookup = await this.kashier.getOrderByMerchantRef(topUp.providerOrderRef);
+      if (!lookup.found) return 'pending';
+      const success = lookup.payTransactions.find((txn) => classifyStoredStatus(txn.status) === 'success');
+      if (success) {
+        const expected = normalizeAmount(topUp.chargeAmount);
+        const got = normalizeAmount(success.amount);
+        if (!expected || !got || got !== expected || success.currency !== topUp.currency) {
+          await this.prisma.topUp.update({
+            where: { id: topUp.id },
+            data: { status: TopUpStatus.FAILED, failureReason: MISMATCH_REASON },
+          });
+          this.logger.warn(`kashier reconcile mismatch ref=${topUp.providerOrderRef} status=${topUp.status}`);
+          return 'mismatch';
+        }
+        const outcome = await this.prisma.$transaction((tx: Prisma.TransactionClient) => this.claimAndCredit(tx, topUp, success.transactionId));
+        this.logger.log(`kashier ${source} reconcile ${outcome} ref=${topUp.providerOrderRef} status=${topUp.status}${actorId ? ` admin=${actorId}` : ''}`);
+        return outcome;
+      }
+      const failed = lookup.payTransactions.find((txn) => classifyStoredStatus(txn.status) === 'failure');
+      if (failed) {
+        await this.prisma.topUp.update({
+          where: { id: topUp.id },
+          data: { status: TopUpStatus.FAILED, failureReason: `Kashier reported ${failed.status}` },
+        });
+        this.logger.warn(`kashier reconcile failed-payment ref=${topUp.providerOrderRef} status=${topUp.status}`);
+        return 'failed';
+      }
+      return 'pending';
+    } catch {
+      return 'lookup-failed';
+    }
   }
 }

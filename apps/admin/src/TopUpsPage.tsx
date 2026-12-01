@@ -1,12 +1,15 @@
 import { useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
-import { Check, CircleDollarSign, WalletCards } from 'lucide-react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Check, CircleDollarSign, RefreshCw, WalletCards } from 'lucide-react'
 import {
   TOP_UP_FILTERS,
   buildTopUpsPath,
+  canReconcileTopUp,
+  reconcileResultLabel,
   topUpDate,
   topUpStatusLabel,
   topUpSummary,
+  type ReconcileTopUpResult,
   type TopUpRow,
 } from './topups-view'
 import { API_BASE_URL } from './api-config'
@@ -38,12 +41,50 @@ async function fetchTopUps(status: string): Promise<TopUpRow[]> {
   return response.json() as Promise<TopUpRow[]>
 }
 
-/** Admin view of GET /admin/topups — read-only, same design as the rest of the dashboard. */
+async function reconcileTopUp(id: string): Promise<{ result: ReconcileTopUpResult; topUp: TopUpRow }> {
+  const token = localStorage.getItem('wasalny-admin-token')
+  let response: Response
+  try {
+    response = await fetch(`${API_BASE_URL}/admin/topups/${id}/reconcile`, {
+      method: 'POST',
+      headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    })
+  } catch {
+    throw new TopUpsApiError(`Cannot reach the API at ${API_BASE_URL}.`)
+  }
+  if (response.status === 401) {
+    localStorage.removeItem('wasalny-admin-token')
+    if (window.location.pathname !== '/login') window.location.assign('/login')
+    throw new TopUpsApiError('Your session has expired.')
+  }
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}))
+    throw new TopUpsApiError(body.message ?? `Request failed (${response.status})`)
+  }
+  return response.json() as Promise<{ result: ReconcileTopUpResult; topUp: TopUpRow }>
+}
+
+/** Admin view of GET /admin/topups with safe manual reconcile. */
 export default function TopUpsPage() {
+  const cache = useQueryClient()
   const [status, setStatus] = useState('')
+  const [reconcileMessage, setReconcileMessage] = useState('')
+  const [reconcileError, setReconcileError] = useState('')
   const topUps = useQuery<TopUpRow[], TopUpsApiError>({
     queryKey: ['topups', status],
     queryFn: () => fetchTopUps(status),
+  })
+  const reconcile = useMutation({
+    mutationFn: (id: string) => reconcileTopUp(id),
+    onSuccess: (data) => {
+      setReconcileError('')
+      setReconcileMessage(reconcileResultLabel(data.result))
+      cache.invalidateQueries({ queryKey: ['topups'] })
+    },
+    onError: (error: Error) => {
+      setReconcileMessage('')
+      setReconcileError(error.message)
+    },
   })
   const rows = topUps.data ?? []
   const summary = topUpSummary(rows)
@@ -60,6 +101,8 @@ export default function TopUpsPage() {
       <span><strong>Data not loaded:</strong> {topUps.error.message}</span>
       <button className="button button-outline" onClick={() => topUps.refetch()}>Retry</button>
     </div>}
+    {reconcileError && <div className="error-banner" role="alert"><span><strong>Reconcile failed:</strong> {reconcileError}</span></div>}
+    {reconcileMessage && <div className="success-banner" role="status">{reconcileMessage}</div>}
     <section className="metric-grid report-metrics">
       <article className="metric-card">
         <div className="metric-top"><span>Shown in this view</span><span className="metric-icon"><WalletCards size={17} /></span></div>
@@ -97,7 +140,7 @@ export default function TopUpsPage() {
         <table>
           <thead><tr>
             <th>CREATED</th><th>CAPTAIN</th><th>REFERENCE</th><th>CHARGED</th>
-            <th>CREDIT</th><th>FEE</th><th>STATUS</th><th>PAID AT</th><th>DETAIL</th>
+            <th>CREDIT</th><th>FEE</th><th>STATUS</th><th>PAID AT</th><th>DETAIL</th><th>ACTION</th>
           </tr></thead>
           <tbody>
             {rows.map((row) => <tr key={row.id}>
@@ -110,12 +153,24 @@ export default function TopUpsPage() {
               <td><span className={`status status-${row.status.toLowerCase()}`}><i />{topUpStatusLabel(row.status)}</span></td>
               <td>{topUpDate(row.paidAt)}</td>
               <td className="muted">{row.failureReason ?? '—'}</td>
+              <td>
+                {canReconcileTopUp(row.status) ? (
+                  <button
+                    className="text-action"
+                    disabled={reconcile.isPending}
+                    onClick={() => reconcile.mutate(row.id)}
+                    aria-label={`Reconcile top-up ${row.providerOrderRef ?? row.id}`}
+                  >
+                    <RefreshCw size={14} /> {reconcile.isPending && reconcile.variables === row.id ? 'Checking...' : 'Reconcile'}
+                  </button>
+                ) : '—'}
+              </td>
             </tr>)}
           </tbody>
         </table>
       </div>
       {!topUps.error && rows.length === 0 && (
-        <div className="empty-inline">{topUps.isPending ? 'Loading…' : 'No top-ups match this filter.'}</div>
+        <div className="empty-inline">{topUps.isPending ? 'Loading...' : 'No top-ups match this filter.'}</div>
       )}
     </section>
   </>

@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest'
 import {
   TOP_UP_FILTERS,
   buildTopUpsPath,
+  canReconcileTopUp,
   isTopUpStatus,
+  reconcileResultLabel,
   topUpDate,
   topUpStatusLabel,
   topUpSummary,
@@ -65,5 +67,21 @@ describe('topUpDate', () => {
     expect(topUpDate(null)).toBe('—')
     expect(topUpDate('not-a-date')).toBe('—')
     expect(topUpDate('2026-11-20T10:00:00.000Z')).not.toBe('—')
+  })
+})
+
+
+describe('reconcile helpers', () => {
+  it('allows manual reconcile only for non-final/eligible statuses', () => {
+    expect(canReconcileTopUp('PENDING')).toBe(true)
+    expect(canReconcileTopUp('FAILED')).toBe(true)
+    expect(canReconcileTopUp('EXPIRED')).toBe(true)
+    expect(canReconcileTopUp('SUCCEEDED')).toBe(false)
+  })
+
+  it('maps reconcile outcomes to readable labels', () => {
+    expect(reconcileResultLabel('charged')).toBeTruthy()
+    expect(reconcileResultLabel('duplicate')).toBeTruthy()
+    expect(reconcileResultLabel('not-eligible')).toBeTruthy()
   })
 })
