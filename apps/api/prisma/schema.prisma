@@ -143,6 +143,8 @@ model User {
   capturedInvoices       PurchaseInvoice[]       @relation("CapturedInvoices")
   passwordResetTokens    PasswordResetToken[]
   skippedOrders          OrderSkip[]             @relation("CaptainOrderSkips")
+  commissionRefundCases  CommissionRefundCase[]  @relation("CommissionRefundCaptain")
+  cancelledRefundCases   CommissionRefundCase[]  @relation("CommissionRefundCancelledBy")
   advances               CaptainAdvance[]        @relation("CaptainAdvanceCaptain")
   createdAdvances        CaptainAdvance[]        @relation("CaptainAdvanceAdmin")
   closedAdvances         CaptainAdvance[]        @relation("CaptainAdvanceClosedBy")
@@ -255,6 +257,7 @@ model WalletTransaction {
   order     Order?                @relation(fields: [orderId], references: [id], onDelete: SetNull)
   topUp     TopUp?                @relation(fields: [topUpId], references: [id], onDelete: SetNull)
   advance   CaptainAdvance?       @relation(fields: [advanceId], references: [id], onDelete: SetNull)
+  commissionRefundCase CommissionRefundCase?
 
   @@index([userId, createdAt])
   @@index([orderId])
@@ -362,6 +365,7 @@ model Order {
   purchaseInvoice        PurchaseInvoice?
   ratings                OrderRating[]
   estimatedBudget        Decimal?                @db.Decimal(12, 2)
+  commissionRefundCases  CommissionRefundCase[]
 
   @@index([status, createdAt])
   @@index([clientId, createdAt])
@@ -516,4 +520,40 @@ enum MessageType {
   IMAGE
   FILE
   SYSTEM
+}
+
+model CommissionRefundCase {
+  id                 String                 @id @default(cuid())
+  orderId            String
+  captainId          String
+  amount             Decimal                @db.Decimal(12, 2)
+  currency           String                 @default("EGP")
+  source             CommissionRefundSource
+  status             CommissionRefundStatus @default(PENDING)
+  dueAt              DateTime
+  processedAt        DateTime?
+  cancelledByAdminId String?
+  walletTransactionId String? @unique
+  createdAt          DateTime               @default(now())
+  updatedAt          DateTime               @updatedAt
+  order              Order                  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  captain            User                   @relation("CommissionRefundCaptain", fields: [captainId], references: [id], onDelete: Cascade)
+  cancelledByAdmin   User?                  @relation("CommissionRefundCancelledBy", fields: [cancelledByAdminId], references: [id], onDelete: SetNull)
+  walletTransaction  WalletTransaction?     @relation(fields: [walletTransactionId], references: [id], onDelete: SetNull)
+
+  @@index([status, dueAt])
+  @@index([captainId, createdAt])
+}
+
+enum CommissionRefundStatus {
+  PENDING
+  PROCESSING
+  PAID
+  FAILED
+  CANCELLED
+}
+
+enum CommissionRefundSource {
+  CLIENT_CANCEL
+  ADMIN_CANCEL
 }
