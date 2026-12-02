@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Bell, Check } from 'lucide-react'
-import { notificationTarget, relativeTime, type NotificationData } from './notifications-helpers'
+import { notificationDisplay, notificationTarget, relativeTime, type NotificationData } from './notifications-helpers'
 import './notifications.css'
 
 export type AdminNotification = {
@@ -82,7 +82,7 @@ export default function NotificationsBell({ api }: { api: Api }) {
       setItems((current) => current.map((n) => (n.id === item.id ? { ...n, readAt: n.readAt ?? new Date().toISOString() } : n)))
       setUnreadCount((current) => Math.max(0, current - (item.readAt ? 0 : 1)))
       setOpen(false)
-      const target = notificationTarget(item.data)
+      const target = notificationTarget(item.data, item.type)
       navigate(target.to, { state: target.state })
     } catch {
       // Keep the item unchanged when the request fails.
@@ -112,12 +112,15 @@ export default function NotificationsBell({ api }: { api: Api }) {
             <button className="button button-outline button-tiny" onClick={() => void markAll()}><Check size={13} /> Mark all as read</button>
           </div>
           {items.length === 0 && <div className="empty-inline">No new notifications.</div>}
-          {items.slice(0, 20).map((item) => (
-            <button key={item.id} className="notification-item" onClick={() => void markOne(item)}>
-              <span className={`notification-dot ${item.readAt ? '' : 'unread'}`} />
-              <span><strong>{item.title}</strong><small>{item.body}</small><small className="muted">{relativeTime(item.createdAt)}</small></span>
-            </button>
-          ))}
+          {items.slice(0, 20).map((item) => {
+            const display = notificationDisplay(item.type, item.title, item.body, item.data)
+            return (
+              <button key={item.id} className="notification-item" onClick={() => void markOne(item)}>
+                <span className={`notification-dot ${item.readAt ? '' : 'unread'}`} />
+                <span><strong>{display.title}</strong><small>{display.body}</small><small className="muted">{relativeTime(item.createdAt)}</small></span>
+              </button>
+            )
+          })}
         </div>
       )}
     </div>

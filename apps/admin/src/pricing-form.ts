@@ -12,7 +12,7 @@ export const PRICING_FIELDS = [
   { key: 'maxTopUpAmount', label: 'Maximum top-up (أقصى شحن)', min: 1 },
   { key: 'paymentFeePercent', label: 'Payment fee % (نسبة رسوم الدفع)', min: 0, max: 20 },
   { key: 'paymentFeeFixed', label: 'Fixed payment fee (رسوم دفع ثابتة)', min: 0 },
-  { key: 'manualCreditMaxAmount', label: 'Manual credit max per operation (أقصى رصيد يدوي للعملية)', min: 0 },
+  { key: 'manualCreditMaxAmount', label: 'Max per single advance — manual credit limit (حد السلفة الواحدة)', min: 0 },
   { key: 'advanceMaxOpenTotal', label: 'Max open advances per captain (أقصى سلف مفتوحة للمندوب)', min: 0 },
   { key: 'commissionRefundDelayHours', label: 'Commission refund delay hours (مهلة استرداد العمولة بالساعات)', min: 0, max: 168, integer: true },
 ] as const;

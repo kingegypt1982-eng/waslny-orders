@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
 import { Link, NavLink, Navigate, Outlet, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Activity, ArrowRight, ArrowUpRight, Bike, Boxes, Check, ChevronDown, CircleDollarSign, ClipboardList, Download, Eye, LayoutDashboard, LifeBuoy, Menu, MoreHorizontal, Search, Settings2, ShieldCheck, Undo2, Users, WalletCards, X } from 'lucide-react'
+import { Activity, ArrowRight, ArrowUpRight, Bike, Boxes, Check, ChevronDown, CircleDollarSign, ClipboardList, Download, Eye, HandCoins, LayoutDashboard, LifeBuoy, Menu, MoreHorizontal, Search, Settings2, ShieldCheck, Undo2, Users, WalletCards, X } from 'lucide-react'
 import './dashboard.css'
 import { applicationReviewLabel, captainDocFields, isDocUploaded } from './labels'
 import { vehicleBrandLabel, vehicleModelLabel } from './vehicle-catalog'
 import TopUpsPage from './TopUpsPage'
+import AdvanceRequestsPage from './AdvanceRequestsPage'
 import NotificationsBell from './NotificationsBell'
 import { API_BASE_URL } from './api-config'
 import {
@@ -53,6 +54,7 @@ const navigation: { label: string; to: string; icon: typeof Users; stat?: 'openO
   { label: 'Clients', to: '/clients', icon: Users },
   { label: 'Wallets', to: '/wallets', icon: WalletCards },
   { label: 'Top-ups', to: '/topups', icon: CircleDollarSign },
+  { label: 'Advance requests', to: '/advance-requests', icon: HandCoins },
   { label: 'Commission refunds', to: '/commission-refunds', icon: Undo2 },
   { label: 'Reports', to: '/reports', icon: Activity },
 ]
@@ -131,7 +133,7 @@ function Metric({ label, value, change, icon: Icon, tone = 'mint' }: { label: st
   return <article className="metric-card"><div className="metric-top"><span>{label}</span><span className={`metric-icon ${tone}`}><Icon size={17} /></span></div><div className="metric-value">{value}</div>{change && <div className="metric-foot"><span className="trend"><ArrowUpRight size={13} />{change}</span><span>vs last week</span></div>}</article>
 }
 function Status({ value }: { value: string }) {
-  const labels: Record<string, string> = { PENDING: 'Pending', SEARCHING_CAPTAIN: 'Finding captain', ACCEPTED: 'Accepted', ARRIVED_AT_PICKUP: 'At pickup', PICKED_UP: 'Picked up', ON_THE_WAY: 'On the way', DELIVERED: 'Delivered', COMPLETED: 'Completed', CANCELLED: 'Cancelled', ACTIVE: 'Approved', REJECTED: 'Rejected', SUSPENDED: 'Suspended', PROCESSING: 'Processing', PAID: 'Paid', REFUNDED: 'Refunded', FAILED: 'Failed', OPEN: 'Open', RECOVERED: 'Recovered', CLOSED: 'Closed' }
+  const labels: Record<string, string> = { PENDING: 'Pending', SEARCHING_CAPTAIN: 'Finding captain', ACCEPTED: 'Accepted', ARRIVED_AT_PICKUP: 'At pickup', PICKED_UP: 'Picked up', ON_THE_WAY: 'On the way', DELIVERED: 'Delivered', COMPLETED: 'Completed', CANCELLED: 'Cancelled', ACTIVE: 'Approved', APPROVED: 'Approved', REJECTED: 'Rejected', SUSPENDED: 'Suspended', PROCESSING: 'Processing', PAID: 'Paid', REFUNDED: 'Refunded', FAILED: 'Failed', OPEN: 'Open', RECOVERED: 'Recovered', CLOSED: 'Closed' }
   return <span className={`status status-${value.toLowerCase()}`}><i />{labels[value] ?? value}</span>
 }
 function OrdersTable({ rows }: { rows: Order[] }) {
@@ -469,7 +471,7 @@ export function PricingPage() {
           <label>Maximum top-up{input('maxTopUpAmount', CURRENCY)}</label>
           <label>Payment fee % {input('paymentFeePercent', undefined, '%')}</label>
           <label>Fixed payment fee{input('paymentFeeFixed', CURRENCY)}</label>
-          <label>Manual credit max per operation{input('manualCreditMaxAmount', CURRENCY)}</label>
+          <label>Max per single advance{input('manualCreditMaxAmount', CURRENCY)}</label>
           <label>Max open advances per captain{input('advanceMaxOpenTotal', CURRENCY)}</label>
           <label>Commission refund delay (hours){input('commissionRefundDelayHours')}</label>
           <label className="checkbox-field">
@@ -724,5 +726,5 @@ function CommissionRefundsPage() {
 }
 
 export default function Dashboard() {
-  return <Routes><Route path="/login" element={<AuthPage />} /><Route element={<AdminAccessGate />}><Route element={<Frame />}><Route index element={<Overview />} /><Route path="orders" element={<OrdersPage />} /><Route path="captains" element={<CaptainsPage />} /><Route path="captains/:userId" element={<CaptainReviewPage />} /><Route path="clients" element={<ClientsPage />} /><Route path="wallets" element={<WalletsPage />} /><Route path="topups" element={<TopUpsPage />} /><Route path="commission-refunds" element={<CommissionRefundsPage />} /><Route path="reports" element={<ReportsPage />} /><Route path="pricing" element={<PricingPage />} /><Route path="settings" element={<SettingsPage />} /><Route path="*" element={<Navigate to="/login" replace />} /></Route></Route></Routes>
+  return <Routes><Route path="/login" element={<AuthPage />} /><Route element={<AdminAccessGate />}><Route element={<Frame />}><Route index element={<Overview />} /><Route path="orders" element={<OrdersPage />} /><Route path="captains" element={<CaptainsPage />} /><Route path="captains/:userId" element={<CaptainReviewPage />} /><Route path="clients" element={<ClientsPage />} /><Route path="wallets" element={<WalletsPage />} /><Route path="topups" element={<TopUpsPage />} /><Route path="advance-requests" element={<AdvanceRequestsPage />} /><Route path="commission-refunds" element={<CommissionRefundsPage />} /><Route path="reports" element={<ReportsPage />} /><Route path="pricing" element={<PricingPage />} /><Route path="settings" element={<SettingsPage />} /><Route path="*" element={<Navigate to="/login" replace />} /></Route></Route></Routes>
 }

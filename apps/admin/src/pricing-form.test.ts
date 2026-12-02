@@ -3,6 +3,7 @@ import {
   PRICING_FIELDS,
   buildPricingPayload,
   describeApiSaveError,
+  fieldLabel,
   formFromSettings,
   normalizeNumericInput,
   validatePricingForm,
@@ -76,5 +77,14 @@ describe('pricing save error summary', () => {
       'Company commission (نسبة الشركة): الحد الأقصى 100',
     ])
     expect(lines.join(' ')).not.toContain('conforming to the specified constraints')
+  })
+})
+
+describe('advance limit labelling', () => {
+  it('spells out that manualCreditMaxAmount is the single-advance limit', () => {
+    const label = fieldLabel('manualCreditMaxAmount')
+    expect(label).toContain('Max per single advance')
+    expect(label).toContain('حد السلفة الواحدة')
+    expect(label).not.toContain('Manual credit max per operation')
   })
 })

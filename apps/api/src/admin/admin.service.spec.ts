@@ -652,5 +652,35 @@ describe('AdminService', () => {
         expect.objectContaining({ where: { captainId: 'cap1', status: 'PENDING' } }),
       );
     });
+
+    it('returns the captain balance and open advance debt from the list API', async () => {
+      prisma.advanceRequest.findMany.mockResolvedValue([
+        {
+          id: 'req1', captainId: 'cap1', amount: 150, status: 'PENDING',
+          captain: {
+            id: 'cap1', name: 'Captain One', email: 'cap@example.com', phone: null,
+            wallet: { balance: 250 },
+            advances: [{ remainingAmount: 100 }, { remainingAmount: 50 }],
+          },
+        },
+      ]);
+
+      const rows = await service.advanceRequests({});
+
+      expect(prisma.advanceRequest.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          include: {
+            captain: {
+              select: {
+                id: true, name: true, email: true, phone: true,
+                wallet: { select: { balance: true } },
+                advances: { where: { status: 'OPEN' }, select: { remainingAmount: true } },
+              },
+            },
+          },
+        }),
+      );
+      expect(rows[0].captain).toMatchObject({ walletBalance: 250, openAdvanceTotal: 150 });
+    });
   });
 });

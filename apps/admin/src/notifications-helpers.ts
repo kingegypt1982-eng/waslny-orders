@@ -1,4 +1,11 @@
-export type NotificationData = { role?: string; userId?: string } | null | undefined
+export type NotificationData = {
+  role?: string
+  userId?: string
+  /** Advance-request notifications carry these. */
+  requestId?: string
+  captainId?: string
+  amount?: string
+} | null | undefined
 
 export function relativeTime(iso: string, now = Date.now()): string {
   const diff = Math.max(0, now - new Date(iso).getTime())
@@ -10,9 +17,32 @@ export function relativeTime(iso: string, now = Date.now()): string {
   return `${Math.floor(hours / 24)}d ago`
 }
 
-export function notificationTarget(data: NotificationData): { to: string; state?: { highlight?: string } } {
+export function notificationTarget(data: NotificationData, type?: string): { to: string; state?: { highlight?: string } } {
+  if (type === 'ADVANCE_REQUESTED') return { to: '/advance-requests' }
   const userId = data?.userId
   if (data?.role === 'CAPTAIN' && userId) return { to: `/captains/${userId}` }
   if (userId) return { to: '/clients', state: { highlight: userId } }
   return { to: '/clients' }
+}
+
+/**
+ * ADVANCE_REQUESTED always renders as friendly Arabic copy — neither the raw
+ * enum value nor the server's English draft ever reaches the panel.
+ */
+export function notificationDisplay(
+  type: string,
+  title: string,
+  body: string,
+  data?: NotificationData,
+): { title: string; body: string } {
+  if (type === 'ADVANCE_REQUESTED') {
+    const amount = data?.amount
+    return {
+      title: 'طلب سلفة جديد',
+      body: amount
+        ? `طلب سلفة بمبلغ ${amount} EGP بانتظار مراجعة الإدارة.`
+        : 'طلب سلفة بانتظار مراجعة الإدارة.',
+    }
+  }
+  return { title, body }
 }

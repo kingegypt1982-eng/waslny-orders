@@ -103,4 +103,15 @@ describe('PricingPage save flow', () => {
     expect(screen.getAllByRole('alert').some((node) => node.textContent?.includes('القيمة مطلوبة.'))).toBe(true)
     expect(fetchMock.mock.calls.some((call) => (call[1] as RequestInit | undefined)?.method === 'PATCH')).toBe(false)
   })
+
+  it('describes manualCreditMaxAmount as the single-advance limit', async () => {
+    renderPage()
+    await waitFor(() => {
+      expect((screen.getByLabelText('Base price (السعر الأساسي)') as HTMLInputElement).value).toBe('30.00')
+    })
+
+    expect(screen.getByText('Max per single advance')).toBeTruthy()
+    expect(screen.getByLabelText('Max per single advance — manual credit limit (حد السلفة الواحدة)')).toBeTruthy()
+    expect(screen.queryByText('Manual credit max per operation')).toBeNull()
+  })
 })

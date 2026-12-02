@@ -48,4 +48,36 @@ describe('NotificationsBell', () => {
     await waitFor(() => expect(screen.queryByTestId('notification-count')).toBeNull())
     expect(api).toHaveBeenCalledWith('/admin/notifications/read-all', { method: 'POST' })
   })
+
+  it('renders ADVANCE_REQUESTED in Arabic without the raw enum and opens the requests page', async () => {
+    const advanceApi = vi.fn(async (path: string, init?: RequestInit) => {
+      if (path.startsWith('/admin/notifications?')) {
+        return {
+          items: [{
+            id: 'n9', type: 'ADVANCE_REQUESTED',
+            title: 'ADVANCE_REQUESTED', body: 'Captain One requested an advance of 150.00 EGP.',
+            data: { requestId: 'req1', captainId: 'cap1', amount: '150.00' },
+            readAt: null, createdAt: new Date().toISOString(),
+          }],
+          unreadCount: 1, nextCursor: null,
+        }
+      }
+      if (path.endsWith('/read')) return { marked: 1 }
+      throw new Error(`unexpected ${path} ${init?.method ?? 'GET'}`)
+    }) as any
+
+    render(<MemoryRouter><NotificationsBell api={advanceApi} /><LocationProbe /></MemoryRouter>)
+    await waitFor(() => expect(screen.getByTestId('notification-count')).toBeTruthy())
+    fireEvent.click(screen.getByLabelText('Notifications'))
+
+    await waitFor(() => expect(screen.getByText('طلب سلفة جديد')).toBeTruthy())
+    expect(screen.getByText(/طلب سلفة بمبلغ 150\.00 EGP/)).toBeTruthy()
+    // Neither the raw enum nor the server's English draft may be shown.
+    expect(screen.queryByText(/ADVANCE_REQUESTED/)).toBeNull()
+    expect(screen.queryByText(/requested an advance/)).toBeNull()
+
+    fireEvent.click(screen.getByText('طلب سلفة جديد'))
+    await waitFor(() => expect(screen.getByTestId('location').textContent).toBe('/advance-requests'))
+    expect(advanceApi).toHaveBeenCalledWith('/admin/notifications/n9/read', { method: 'PATCH' })
+  })
 })

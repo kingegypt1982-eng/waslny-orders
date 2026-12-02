@@ -697,16 +697,41 @@ export class AdminService {
     });
   }
 
-  advanceRequests(query: AdminAdvanceRequestsQueryDto) {
+  async advanceRequests(query: AdminAdvanceRequestsQueryDto) {
     const where: Prisma.AdvanceRequestWhereInput = {};
     if (query.captainId) where.captainId = query.captainId;
     if (query.status) where.status = query.status as AdvanceRequestStatus;
-    return this.prisma.advanceRequest.findMany({
+    const rows = await this.prisma.advanceRequest.findMany({
       where,
       take: query.take ?? 50,
       skip: query.skip ?? 0,
       orderBy: { createdAt: 'desc' },
-      include: { captain: { select: { id: true, name: true, email: true, phone: true } } },
+      include: {
+        captain: {
+          select: {
+            id: true,
+            name: true,
+            email: true,
+            phone: true,
+            wallet: { select: { balance: true } },
+            advances: { where: { status: CaptainAdvanceStatus.OPEN }, select: { remainingAmount: true } },
+          },
+        },
+      },
+    });
+    // The admin list is self-contained: current balance + open advance debt
+    // come from here, so the panel never needs a second request per captain.
+    return rows.map((row) => {
+      if (!row.captain) return { ...row, captain: null };
+      const { wallet, advances, ...captain } = row.captain;
+      return {
+        ...row,
+        captain: {
+          ...captain,
+          walletBalance: wallet?.balance ?? 0,
+          openAdvanceTotal: advances.reduce((sum, advance) => sum + Number(advance.remainingAmount), 0),
+        },
+      };
     });
   }
 
