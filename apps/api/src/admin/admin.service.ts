@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
-import { CaptainAdvanceKind, CaptainAdvanceStatus, CaptainStatus, EventActor, NotificationType, OrderStatus, PolicyAcknowledgementType, Prisma, TopUpStatus, UserRole, WalletTransactionType, CommissionRefundStatus, CommissionRefundSource } from '@prisma/client';
+import { CaptainAdvanceKind, CaptainAdvanceStatus, AdvanceRequestStatus, CaptainStatus, EventActor, NotificationType, OrderStatus, PolicyAcknowledgementType, Prisma, TopUpStatus, UserRole, WalletTransactionType, CommissionRefundStatus, CommissionRefundSource } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { OrderEventsService } from '../order-events/order-events.service';
@@ -16,16 +16,13 @@ import { AdminAcknowledgementsQueryDto } from './dto/admin-acknowledgements-quer
 import { resolveUploadPath, toPosixPath } from '../orders/proof-upload';
 import { NationalIdCryptoService } from '../captains/national-id-crypto.service';
 import { AdminAdvancesQueryDto } from './dto/admin-advances-query.dto';
+import { AdminAdvanceRequestsQueryDto } from './dto/admin-advance-requests-query.dto';
+import { ApproveAdvanceRequestDto } from './dto/approve-advance-request.dto';
+import { RejectAdvanceRequestDto } from './dto/reject-advance-request.dto';
 import { CloseCaptainAdvanceDto } from './dto/close-captain-advance.dto';
 import { CreateCaptainAdvanceDto } from './dto/create-captain-advance.dto';
 import { AdminCommissionRefundsQueryDto } from './dto/admin-commission-refunds-query.dto';
-
-/**
- * Locked MVP limit: an admin may grant at most 500 EGP per single advance.
- * Outstanding debt is capped by PricingSettings.advanceMaxOpenTotal, but that
- * cap is never applied below this ceiling (so one 500 EGP advance is valid).
- */
-const MAX_ADVANCE_AMOUNT = new Prisma.Decimal(500);
+import { maxOpenTotal, perAdvanceMax } from '../common/advance-limits';
 
 @Injectable()
 export class AdminService {
@@ -577,7 +574,24 @@ export class AdminService {
     });
   }
 
-  async createAdvance(captainId: string, input: CreateCaptainAdvanceDto, adminId: string) {
+  /**
+   * Grants an advance (or settles one against the wallet).
+   *
+   * Limits come from PricingSettings via common/advance-limits — there is no
+   * hardcoded amount anymore (the admin panel's manualCreditMaxAmount /
+   * advanceMaxOpenTotal are the source of truth, with a far-away absolute
+   * ceiling as a safety net only).
+   *
+   * Pass `externalTx` to run the whole body inside a caller's transaction
+   * (used by advance-request approval, which must be atomic); without it the
+   * body runs in its own transaction as before.
+   */
+  async createAdvance(
+    captainId: string,
+    input: CreateCaptainAdvanceDto,
+    adminId: string,
+    externalTx?: Prisma.TransactionClient,
+  ) {
     const captain = await this.prisma.user.findUnique({ where: { id: captainId }, select: { id: true, role: true } });
     if (!captain || captain.role !== UserRole.CAPTAIN) throw new NotFoundException('Captain not found');
 
@@ -585,19 +599,16 @@ export class AdminService {
     const amount = new Prisma.Decimal(input.amount);
     const kind = input.kind;
     const isSettlement = kind === CaptainAdvanceKind.SETTLEMENT;
-    // Locked MVP rule: a single captain advance may not exceed 500 EGP.
-    // Settlements keep the existing manual-credit safety cap.
-    const perOpMax = isSettlement ? new Prisma.Decimal(pricing.manualCreditMaxAmount) : MAX_ADVANCE_AMOUNT;
+    const perOpMax = perAdvanceMax(pricing);
     if (amount.lte(0)) throw new BadRequestException('Amount must be positive');
     if (amount.gt(perOpMax)) {
-      throw new UnprocessableEntityException(
-        isSettlement
-          ? `Amount exceeds manualCreditMaxAmount (${perOpMax.toFixed(2)})`
-          : `Amount exceeds max advance (${MAX_ADVANCE_AMOUNT.toFixed(2)})`,
-      );
+      throw new UnprocessableEntityException(`Amount exceeds manualCreditMaxAmount (${perOpMax.toFixed(2)})`);
     }
 
-    return this.prisma.$transaction(async (tx) => {
+    const run = <T>(fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> =>
+      externalTx ? fn(externalTx) : this.prisma.$transaction(fn);
+
+    return run(async (tx) => {
       const existing = await tx.captainAdvance.findUnique({ where: { idempotencyKey: input.idempotencyKey } });
       if (existing) {
         if (existing.captainId !== captainId || existing.kind !== input.kind || !new Prisma.Decimal(existing.amount).eq(amount)) {
@@ -612,10 +623,7 @@ export class AdminService {
           _sum: { remainingAmount: true },
         });
         const nextOpen = new Prisma.Decimal(openTotal._sum.remainingAmount ?? 0).plus(amount);
-        const configuredMaxOpen = new Prisma.Decimal(pricing.advanceMaxOpenTotal);
-        // Never cap outstanding debt below the per-advance ceiling, otherwise
-        // the default settings would reject a valid 500 EGP advance.
-        const maxOpen = configuredMaxOpen.gt(MAX_ADVANCE_AMOUNT) ? configuredMaxOpen : MAX_ADVANCE_AMOUNT;
+        const maxOpen = maxOpenTotal(pricing);
         if (nextOpen.gt(maxOpen)) {
           throw new UnprocessableEntityException(`Open advances total would exceed advanceMaxOpenTotal (${maxOpen.toFixed(2)})`);
         }
@@ -687,6 +695,98 @@ export class AdminService {
         data: { status: CaptainAdvanceStatus.CLOSED, closeNote: input.note.trim(), closedAt: new Date(), closedByAdminId: adminId },
       });
     });
+  }
+
+  advanceRequests(query: AdminAdvanceRequestsQueryDto) {
+    const where: Prisma.AdvanceRequestWhereInput = {};
+    if (query.captainId) where.captainId = query.captainId;
+    if (query.status) where.status = query.status as AdvanceRequestStatus;
+    return this.prisma.advanceRequest.findMany({
+      where,
+      take: query.take ?? 50,
+      skip: query.skip ?? 0,
+      orderBy: { createdAt: 'desc' },
+      include: { captain: { select: { id: true, name: true, email: true, phone: true } } },
+    });
+  }
+
+  /**
+   * Approves a pending advance request atomically: reserve the request
+   * (optimistic lock on status=PENDING) → re-check the limits → grant the
+   * advance → link it back. Any failure rolls the whole transaction back, so
+   * the request stays PENDING and can be retried or rejected later. A second,
+   * concurrent approval loses the reserve step and never double-grants.
+   */
+  async approveAdvanceRequest(requestId: string, adminId: string, input: ApproveAdvanceRequestDto) {
+    return this.prisma.$transaction(async (tx) => {
+      const reserved = await tx.advanceRequest.updateMany({
+        where: { id: requestId, status: AdvanceRequestStatus.PENDING },
+        data: {
+          status: AdvanceRequestStatus.APPROVED,
+          reviewedByAdminId: adminId,
+          adminNote: input.note?.trim() || null,
+          reviewedAt: new Date(),
+        },
+      });
+      if (!reserved.count) {
+        const current = await tx.advanceRequest.findUnique({ where: { id: requestId } });
+        if (!current) throw new NotFoundException('Advance request not found');
+        throw new ConflictException(`Advance request is already ${current.status.toLowerCase()}`);
+      }
+
+      const request = await tx.advanceRequest.findUnique({ where: { id: requestId } });
+      if (!request) throw new NotFoundException('Advance request not found');
+
+      // createAdvance re-checks manualCreditMaxAmount / advanceMaxOpenTotal
+      // against the current settings inside this same transaction.
+      const advance = await this.createAdvance(
+        request.captainId,
+        {
+          kind: CaptainAdvanceKind.ADVANCE,
+          amount: new Prisma.Decimal(request.amount).toNumber(),
+          reason: request.reason,
+          idempotencyKey: `advreq_${request.id}`,
+        },
+        adminId,
+        tx,
+      );
+
+      return tx.advanceRequest.update({
+        where: { id: requestId },
+        data: { advanceId: advance.id },
+      });
+    });
+  }
+
+  async rejectAdvanceRequest(requestId: string, adminId: string, input: RejectAdvanceRequestDto) {
+    const request = await this.prisma.advanceRequest.findUnique({ where: { id: requestId } });
+    if (!request) throw new NotFoundException('Advance request not found');
+    if (request.status !== AdvanceRequestStatus.PENDING) {
+      throw new ConflictException(`Advance request is already ${request.status.toLowerCase()}`);
+    }
+
+    const rejected = await this.prisma.advanceRequest.updateMany({
+      where: { id: requestId, status: AdvanceRequestStatus.PENDING },
+      data: {
+        status: AdvanceRequestStatus.REJECTED,
+        reviewedByAdminId: adminId,
+        adminNote: input.reason.trim(),
+        reviewedAt: new Date(),
+      },
+    });
+    if (!rejected.count) throw new ConflictException('Advance request is no longer pending');
+
+    try {
+      await this.notifications.create(
+        request.captainId,
+        'تم رفض طلب السلفة',
+        `تم رفض طلب سلفة بمبلغ ${new Prisma.Decimal(request.amount).toFixed(2)} ${request.currency}. السبب: ${input.reason.trim()}`,
+        NotificationType.PAYMENT,
+        { requestId, amount: new Prisma.Decimal(request.amount).toFixed(2) },
+      );
+    } catch {}
+
+    return this.prisma.advanceRequest.findUnique({ where: { id: requestId } });
   }
 
   async commissionRefunds(query: AdminCommissionRefundsQueryDto) {

@@ -21,6 +21,9 @@ import { AdminNotificationsService } from '../admin-notifications/admin-notifica
 import { AdminNotificationsQueryDto } from './dto/admin-notifications-query.dto';
 import { TopUpsService } from '../topups/topups.service';
 import { AdminAdvancesQueryDto } from './dto/admin-advances-query.dto';
+import { AdminAdvanceRequestsQueryDto } from './dto/admin-advance-requests-query.dto';
+import { ApproveAdvanceRequestDto } from './dto/approve-advance-request.dto';
+import { RejectAdvanceRequestDto } from './dto/reject-advance-request.dto';
 import { CreateCaptainAdvanceDto } from './dto/create-captain-advance.dto';
 import { CloseCaptainAdvanceDto } from './dto/close-captain-advance.dto';
 
@@ -88,6 +91,15 @@ export class AdminController {
   @Get('wallets') wallets() { return this.admin.wallets(); }
   @Get('transactions') transactions(@Query() query: AdminTransactionsQueryDto) { return this.admin.transactions(query); }
   @Get('advances') advances(@Query() query: AdminAdvancesQueryDto) { return this.admin.advances(query); }
+  @Get('advance-requests') advanceRequests(@Query() query: AdminAdvanceRequestsQueryDto) { return this.admin.advanceRequests(query); }
+  @Post('advance-requests/:id/approve')
+  approveAdvanceRequest(@Param('id') id: string, @Body() body: ApproveAdvanceRequestDto, @CurrentUser() user: { id: string }) {
+    return this.admin.approveAdvanceRequest(id, user.id, body);
+  }
+  @Post('advance-requests/:id/reject')
+  rejectAdvanceRequest(@Param('id') id: string, @Body() body: RejectAdvanceRequestDto, @CurrentUser() user: { id: string }) {
+    return this.admin.rejectAdvanceRequest(id, user.id, body);
+  }
   @Post('captains/:userId/advances')
   createAdvance(@Param('userId') userId: string, @Body() body: CreateCaptainAdvanceDto, @CurrentUser() user: { id: string }) {
     return this.admin.createAdvance(userId, body, user.id);

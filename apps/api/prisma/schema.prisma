@@ -99,6 +99,7 @@ enum NotificationType {
 enum AdminNotificationType {
   CAPTAIN_REGISTERED
   CLIENT_REGISTERED
+  ADVANCE_REQUESTED
 }
 
 enum EventActor {
@@ -118,6 +119,13 @@ enum TopUpStatus {
   SUCCEEDED
   FAILED
   EXPIRED
+}
+
+enum AdvanceRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
 }
 
 model User {
@@ -148,6 +156,7 @@ model User {
   advances               CaptainAdvance[]        @relation("CaptainAdvanceCaptain")
   createdAdvances        CaptainAdvance[]        @relation("CaptainAdvanceAdmin")
   closedAdvances         CaptainAdvance[]        @relation("CaptainAdvanceClosedBy")
+  advanceRequests        AdvanceRequest[]        @relation("AdvanceRequestCaptain")
   sentMessages           ChatMessage[]           @relation("Sender")
   receivedMessages       ChatMessage[]           @relation("Receiver")
 }
@@ -315,6 +324,36 @@ model CaptainAdvance {
   recoveries       AdvanceRecovery[]
 
   @@index([captainId, status, createdAt])
+}
+
+/// A captain-initiated request for an advance. Only an admin approving it
+/// turns it into a CaptainAdvance; admin-granted advances (without a request)
+/// keep working through POST /admin/captains/:userId/advances.
+model AdvanceRequest {
+  id                String               @id @default(cuid())
+  captainId         String
+  amount            Decimal              @db.Decimal(12, 2)
+  currency          String               @default("EGP")
+  reason            String
+  status            AdvanceRequestStatus @default(PENDING)
+  adminNote         String?
+  // Kept as a plain id (no FK): the audit trail must survive deletes.
+  advanceId         String?
+  reviewedByAdminId String?
+  createdAt         DateTime             @default(now())
+  updatedAt         DateTime             @updatedAt
+  reviewedAt        DateTime?
+
+  captain User @relation("AdvanceRequestCaptain", fields: [captainId], references: [id], onDelete: Cascade)
+
+  // KNOWN DRIFT (intentional): the database also has a partial unique index
+  //   UNIQUE ("captainId") WHERE "status" = 'PENDING'
+  // (one pending request per captain). Prisma cannot express WHERE clauses, so
+  // the index is deliberately NOT declared here — declaring a full
+  // @@unique([captainId, status]) would wrongly allow only one APPROVED
+  // request ever. `prisma migrate diff` will therefore propose DROPping the
+  // partial index; do NOT delete it to silence that check.
+  @@index([captainId, createdAt])
 }
 
 model AdvanceRecovery {

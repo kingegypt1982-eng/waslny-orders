@@ -16,6 +16,7 @@ describe('AdminService', () => {
     captainAdvance: { findUnique: jest.fn(), create: jest.fn(), update: jest.fn(), aggregate: jest.fn() },
     commissionRefundCase: { create: jest.fn(), findUnique: jest.fn(), findMany: jest.fn(), update: jest.fn(), updateMany: jest.fn() },
     pricingSettings: { upsert: jest.fn() },
+    advanceRequest: { updateMany: jest.fn(), findUnique: jest.fn(), update: jest.fn() },
   };
   const prisma = {
     user: { count: jest.fn(), findMany: jest.fn(), update: jest.fn(), findUnique: jest.fn() },
@@ -29,6 +30,7 @@ describe('AdminService', () => {
     walletTransaction: { findMany: jest.fn() },
     pricingSettings: { upsert: jest.fn() },
     commissionRefundCase: { create: jest.fn(), findUnique: jest.fn(), findMany: jest.fn(), update: jest.fn(), updateMany: jest.fn() },
+    advanceRequest: { findUnique: jest.fn(), updateMany: jest.fn(), findMany: jest.fn() },
     $transaction: jest.fn(async (callback: any) => callback(tx)),
   };
   const notifications = { create: jest.fn().mockResolvedValue({ id: 'n1' }) };
@@ -466,9 +468,12 @@ describe('AdminService', () => {
   });
 
   describe('captain advances', () => {
+    // Limits now come from PricingSettings (mocked below as the defaults
+    // 200 per operation / 400 open total) — the old hardcoded 500 EGP cap is
+    // gone, so test amounts must fit the configured settings.
     const advanceInput = {
       kind: 'ADVANCE' as const,
-      amount: 500,
+      amount: 150,
       reason: 'Emergency fuel advance',
       idempotencyKey: 'adv-key-1',
     };
@@ -484,7 +489,7 @@ describe('AdminService', () => {
       tx.walletTransaction.create.mockResolvedValue({ id: 'wt1' });
     });
 
-    it('grants a 500 EGP advance: credits the wallet and records the debt', async () => {
+    it('grants an advance within manualCreditMaxAmount: credits the wallet and records the debt', async () => {
       const advance = await service.createAdvance('cap1', advanceInput, 'admin1');
 
       expect(advance).toMatchObject({ id: 'adv1', kind: 'ADVANCE', status: 'OPEN', captainId: 'cap1' });
@@ -492,33 +497,42 @@ describe('AdminService', () => {
         where: { userId: 'cap1' },
         data: { balance: { increment: expect.anything() } },
       });
-      expect(tx.wallet.update.mock.calls[0][0].data.balance.increment.toFixed(2)).toBe('500.00');
+      expect(tx.wallet.update.mock.calls[0][0].data.balance.increment.toFixed(2)).toBe('150.00');
       expect(tx.captainAdvance.create.mock.calls[0][0].data.status).toBe('OPEN');
-      expect(tx.captainAdvance.create.mock.calls[0][0].data.remainingAmount.toFixed(2)).toBe('500.00');
+      expect(tx.captainAdvance.create.mock.calls[0][0].data.remainingAmount.toFixed(2)).toBe('150.00');
       expect(tx.walletTransaction.create).toHaveBeenCalledWith({
         data: expect.objectContaining({ userId: 'cap1', advanceId: 'adv1', type: 'ADVANCE' }),
       });
-      expect(tx.walletTransaction.create.mock.calls[0][0].data.amount.toFixed(2)).toBe('500.00');
+      expect(tx.walletTransaction.create.mock.calls[0][0].data.amount.toFixed(2)).toBe('150.00');
     });
 
-    it('rejects a single advance above 500 EGP', async () => {
-      await expect(service.createAdvance('cap1', { ...advanceInput, amount: 500.01 }, 'admin1'))
+    it('rejects an advance above the configured manualCreditMaxAmount', async () => {
+      await expect(service.createAdvance('cap1', { ...advanceInput, amount: 200.01 }, 'admin1'))
         .rejects.toBeInstanceOf(UnprocessableEntityException);
       expect(prisma.$transaction).not.toHaveBeenCalled();
       expect(tx.wallet.update).not.toHaveBeenCalled();
     });
 
-    it('rejects when outstanding debt would exceed the effective cap', async () => {
+    it('caps a runaway manualCreditMaxAmount at the absolute safety ceiling', async () => {
+      prisma.pricingSettings.upsert.mockResolvedValue({ manualCreditMaxAmount: 9000, advanceMaxOpenTotal: 9000 });
+
+      await expect(service.createAdvance('cap1', { ...advanceInput, amount: 5000.01 }, 'admin1'))
+        .rejects.toBeInstanceOf(UnprocessableEntityException);
+      expect(tx.captainAdvance.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects when outstanding debt would exceed advanceMaxOpenTotal', async () => {
       tx.captainAdvance.aggregate.mockResolvedValue({ _sum: { remainingAmount: 300 } });
 
-      await expect(service.createAdvance('cap1', { ...advanceInput, amount: 300 }, 'admin1'))
+      // 300 open + 150 requested = 450 > the configured 400 open total.
+      await expect(service.createAdvance('cap1', { ...advanceInput, amount: 150 }, 'admin1'))
         .rejects.toBeInstanceOf(UnprocessableEntityException);
       expect(tx.wallet.update).not.toHaveBeenCalled();
     });
 
     it('returns the existing advance for a matching idempotency replay', async () => {
       tx.captainAdvance.findUnique.mockResolvedValue({
-        id: 'adv-existing', captainId: 'cap1', kind: 'ADVANCE', amount: 500,
+        id: 'adv-existing', captainId: 'cap1', kind: 'ADVANCE', amount: 150,
       });
 
       const replay = await service.createAdvance('cap1', advanceInput, 'admin1');
@@ -526,6 +540,117 @@ describe('AdminService', () => {
       expect(replay).toMatchObject({ id: 'adv-existing' });
       expect(tx.wallet.update).not.toHaveBeenCalled();
       expect(tx.captainAdvance.create).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('advance request approval', () => {
+    const pendingRequest = {
+      id: 'req1',
+      captainId: 'cap1',
+      amount: 150,
+      reason: 'Emergency fuel advance',
+      status: 'PENDING',
+      currency: 'EGP',
+    };
+
+    beforeEach(() => {
+      prisma.user.findUnique.mockResolvedValue({ id: 'cap1', role: 'CAPTAIN' });
+      prisma.pricingSettings.upsert.mockResolvedValue({ manualCreditMaxAmount: 200, advanceMaxOpenTotal: 400 });
+      tx.captainAdvance.findUnique.mockResolvedValue(null);
+      tx.captainAdvance.aggregate.mockResolvedValue({ _sum: { remainingAmount: null } });
+      tx.captainAdvance.create.mockImplementation(async ({ data }: any) => ({ id: 'adv1', ...data }));
+      tx.wallet.upsert.mockResolvedValue({});
+      tx.wallet.update.mockResolvedValue({});
+      tx.walletTransaction.create.mockResolvedValue({ id: 'wt1' });
+      tx.advanceRequest.updateMany.mockResolvedValue({ count: 1 });
+      tx.advanceRequest.findUnique.mockResolvedValue(pendingRequest);
+      tx.advanceRequest.update.mockImplementation(async ({ data }: any) => ({ ...pendingRequest, status: 'APPROVED', ...data }));
+      prisma.advanceRequest.findUnique.mockResolvedValue(pendingRequest);
+      prisma.advanceRequest.updateMany.mockResolvedValue({ count: 1 });
+      prisma.advanceRequest.findMany.mockResolvedValue([]);
+    });
+
+    it('approves a pending request: reserves it, grants the advance and links it back', async () => {
+      const approved = await service.approveAdvanceRequest('req1', 'admin1', { note: 'ok' });
+
+      expect(tx.advanceRequest.updateMany).toHaveBeenCalledWith({
+        where: { id: 'req1', status: 'PENDING' },
+        data: expect.objectContaining({ status: 'APPROVED', reviewedByAdminId: 'admin1', adminNote: 'ok' }),
+      });
+      expect(tx.captainAdvance.create.mock.calls[0][0].data.idempotencyKey).toBe('advreq_req1');
+      expect(tx.advanceRequest.update).toHaveBeenCalledWith({
+        where: { id: 'req1' },
+        data: { advanceId: 'adv1' },
+      });
+      expect(approved).toMatchObject({ id: 'req1', advanceId: 'adv1' });
+    });
+
+    it('grants the advance inside the approval transaction, never a nested one', async () => {
+      await service.approveAdvanceRequest('req1', 'admin1', {});
+
+      // Only the approval opens a transaction; createAdvance reuses it via
+      // its external-tx parameter.
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    });
+
+    it('refuses a concurrent second approval once the request is no longer pending', async () => {
+      tx.advanceRequest.updateMany.mockResolvedValue({ count: 0 });
+      tx.advanceRequest.findUnique.mockResolvedValue({ ...pendingRequest, status: 'APPROVED' });
+
+      await expect(service.approveAdvanceRequest('req1', 'admin1', {})).rejects.toBeInstanceOf(ConflictException);
+      expect(tx.captainAdvance.create).not.toHaveBeenCalled();
+      expect(tx.advanceRequest.update).not.toHaveBeenCalled();
+    });
+
+    it('404s when the request does not exist', async () => {
+      tx.advanceRequest.updateMany.mockResolvedValue({ count: 0 });
+      tx.advanceRequest.findUnique.mockResolvedValue(null);
+
+      await expect(service.approveAdvanceRequest('missing', 'admin1', {})).rejects.toBeInstanceOf(NotFoundException);
+      expect(tx.captainAdvance.create).not.toHaveBeenCalled();
+    });
+
+    it('fails the whole approval when limits are exceeded at approval time', async () => {
+      prisma.pricingSettings.upsert.mockResolvedValue({ manualCreditMaxAmount: 100, advanceMaxOpenTotal: 400 });
+
+      await expect(service.approveAdvanceRequest('req1', 'admin1', {})).rejects.toBeInstanceOf(UnprocessableEntityException);
+      // The reserve step ran, but nothing may link an advance to the request;
+      // in the real database the failed transaction rolls the reserve back
+      // and the request stays PENDING.
+      expect(tx.captainAdvance.create).not.toHaveBeenCalled();
+      expect(tx.advanceRequest.update).not.toHaveBeenCalled();
+    });
+
+    it('rejects a pending request with a reason and notifies the captain', async () => {
+      const rejected = await service.rejectAdvanceRequest('req1', 'admin1', { reason: 'Too much debt' });
+
+      expect(prisma.advanceRequest.updateMany).toHaveBeenCalledWith({
+        where: { id: 'req1', status: 'PENDING' },
+        data: expect.objectContaining({ status: 'REJECTED', reviewedByAdminId: 'admin1', adminNote: 'Too much debt' }),
+      });
+      expect(notifications.create).toHaveBeenCalledWith(
+        'cap1',
+        expect.any(String),
+        expect.stringContaining('Too much debt'),
+        'PAYMENT',
+        expect.objectContaining({ requestId: 'req1' }),
+      );
+      expect(rejected).toMatchObject({ id: 'req1' });
+    });
+
+    it('refuses to reject a request that is no longer pending', async () => {
+      prisma.advanceRequest.findUnique.mockResolvedValue({ ...pendingRequest, status: 'REJECTED' });
+
+      await expect(service.rejectAdvanceRequest('req1', 'admin1', { reason: 'x' })).rejects.toBeInstanceOf(ConflictException);
+      expect(prisma.advanceRequest.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('lists advance requests with filters', async () => {
+      await service.advanceRequests({ status: 'PENDING', captainId: 'cap1' });
+
+      expect(prisma.advanceRequest.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { captainId: 'cap1', status: 'PENDING' } }),
+      );
     });
   });
 });
