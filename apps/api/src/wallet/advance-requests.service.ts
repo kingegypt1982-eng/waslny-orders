@@ -87,13 +87,40 @@ export class AdvanceRequestsService {
     });
   }
 
-  advances(userId: string) {
-    return this.prisma.captainAdvance.findMany({
-      where: { captainId: userId },
-      orderBy: { createdAt: 'desc' },
-      take: 50,
-      include: { createdByAdmin: { select: { id: true, name: true } } },
-    });
+  /**
+   * The captain's granted advances plus the pricing limits, so one call is
+   * enough for the wallet screen: it renders the list, what is still open,
+   * and how much can be requested right now.
+   *   availableNow = min(perAdvanceMax, maxOpenTotal − openAdvanceTotal)
+   */
+  async advances(userId: string) {
+    const [items, pricing, open] = await Promise.all([
+      this.prisma.captainAdvance.findMany({
+        where: { captainId: userId },
+        orderBy: { createdAt: 'desc' },
+        take: 50,
+        include: { createdByAdmin: { select: { id: true, name: true } } },
+      }),
+      this.prisma.pricingSettings.upsert({ where: { id: 'default' }, update: {}, create: {} }),
+      this.prisma.captainAdvance.aggregate({
+        where: { captainId: userId, status: CaptainAdvanceStatus.OPEN },
+        _sum: { remainingAmount: true },
+      }),
+    ]);
+
+    const perOpMax = perAdvanceMax(pricing);
+    const maxOpen = maxOpenTotal(pricing);
+    const openTotal = new Prisma.Decimal(open._sum.remainingAmount ?? 0);
+    const headroom = maxOpen.minus(openTotal);
+    const available = perOpMax.lt(headroom) ? perOpMax : headroom;
+
+    return {
+      items,
+      perAdvanceMax: perOpMax.toNumber(),
+      maxOpenTotal: maxOpen.toNumber(),
+      openAdvanceTotal: openTotal.toNumber(),
+      availableNow: (available.isNegative() ? new Prisma.Decimal(0) : available).toNumber(),
+    };
   }
 
   async cancel(userId: string, requestId: string) {

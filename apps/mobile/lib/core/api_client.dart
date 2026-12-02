@@ -252,4 +252,35 @@ class ApiClient {
     }
     return 'Something went wrong. Please try again.';
   }
+
+  /// Arabic-only errors for the advance-request endpoints.
+  ///
+  /// The server answers those in English ("You already have a pending advance
+  /// request"), which must never reach the captain, so every branch here is a
+  /// fixed translated string keyed on the HTTP status alone.
+  static String advanceErrorMessage(Object error) {
+    if (error is DioException) {
+      final status = error.response?.statusCode;
+      if (status == 403) {
+        return 'حسابك غير نشط حاليًا؛ لا يمكن طلب السلفة. تواصل مع الإدارة.';
+      }
+      if (status == 409) {
+        return 'لديك بالفعل طلب سلفة قيد المراجعة.';
+      }
+      if (status == 422) {
+        return 'المبلغ يتجاوز الحد المتاح للسلفة. راجع الحد المتاح وحاول مجددًا.';
+      }
+      if (status == 404) {
+        return 'لم يعد طلب السلفة قيد المراجعة.';
+      }
+      if (status == null ||
+          error.type == DioExceptionType.connectionError ||
+          error.type == DioExceptionType.connectionTimeout ||
+          error.type == DioExceptionType.sendTimeout ||
+          error.type == DioExceptionType.receiveTimeout) {
+        return 'تعذّر الاتصال بالخادم. تحقق من اتصالك بالإنترنت وحاول مجددًا.';
+      }
+    }
+    return 'تعذر إرسال طلب السلفة. حاول مجددًا.';
+  }
 }

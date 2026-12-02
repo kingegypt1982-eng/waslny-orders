@@ -3163,11 +3163,20 @@ class _WalletScreenState extends ConsumerState<WalletScreen>
   /// created, so a double tap cannot open two payment pages.
   bool _creatingTopUp = false;
 
+  /// Advance data for the request button and the advance card:
+  /// `GET /wallet/advances` (limits + granted advances) and
+  /// `GET /wallet/advance-requests` (the captain's own requests). Both loads
+  /// are best-effort — a failure only hides the advance card.
+  bool _advanceLoading = true;
+  Map<String, dynamic>? _limits;
+  List<dynamic> _requests = const [];
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _wallet = _loadWallet();
+    _loadAdvanceData();
   }
 
   /// A payment can settle in the background (webhook) while the app is away,
@@ -3180,11 +3189,97 @@ class _WalletScreenState extends ConsumerState<WalletScreen>
   Future<Map<String, dynamic>> _loadWallet() =>
       ref.read(apiClientProvider).getMap('/captains/wallet');
 
+  /// Loads the advance limits and the request history. Fields are written
+  /// directly (this also runs from `initState`, where `setState` is not allowed)
+  /// and published with a single `setState` once both calls settle.
+  Future<void> _loadAdvanceData() async {
+    final api = ref.read(apiClientProvider);
+    _advanceLoading = true;
+    _limits = null;
+    _requests = const [];
+    Map<String, dynamic>? limits;
+    List<dynamic> history = const [];
+    try {
+      limits = await api.getMap('/wallet/advances');
+    } catch (_) {
+      limits = null;
+    }
+    try {
+      history = await api.getList('/wallet/advance-requests');
+    } catch (_) {
+      history = const [];
+    }
+    if (!mounted) return;
+    setState(() {
+      _limits = limits;
+      _requests = history;
+      _advanceLoading = false;
+    });
+  }
+
   void _reload() {
     if (!mounted) return;
     setState(() {
       _wallet = _loadWallet();
     });
+    _loadAdvanceData();
+  }
+
+  /// The request that can still be cancelled, if any (history is newest first).
+  Map<String, dynamic>? get _pendingRequest {
+    for (final item in _requests) {
+      final request = Map<String, dynamic>.from(item as Map);
+      if (request['status'] == 'PENDING') return request;
+    }
+    return null;
+  }
+
+  /// How much can be requested right now:
+  /// min(manualCreditMaxAmount, advanceMaxOpenTotal − openAdvanceTotal).
+  double get _availableNow =>
+      _limits == null ? 0 : asDouble(_limits!['availableNow']);
+
+  /// Why the "Request advance" button is disabled — null when it is tappable.
+  /// The most actionable reason comes first so the captain is never told
+  /// about a zero limit while a request is already waiting for review.
+  String? _advanceBlockReason({required Object? profileError, required String? accountStatus}) {
+    if (_pendingRequest != null) {
+      return tr(
+        ar: 'لديك طلب سلفة قيد المراجعة؛ لا يمكنك طلب سلفة أخرى حتى يُعالج.',
+        en: 'You already have an advance request under review.',
+      );
+    }
+    if (_advanceLoading) {
+      return tr(ar: 'جارٍ تحميل حد السلفة المتاح…', en: 'Loading your advance limit…');
+    }
+    if (_limits == null) {
+      return tr(
+        ar: 'تعذّر تحميل حد السلفة المتاح. تحقق من اتصالك وحاول مجددًا.',
+        en: 'Could not load your advance limit. Check your connection and try again.',
+      );
+    }
+    if (_availableNow <= 0) {
+      return tr(
+        ar: 'الحد المتاح للسلفة حاليًا هو صفر.',
+        en: 'Your available advance limit is zero right now.',
+      );
+    }
+    if (profileError != null) {
+      return tr(
+        ar: 'تعذّر التحقق من حالة الحساب. حاول مجددًا.',
+        en: 'Could not verify your account status. Try again.',
+      );
+    }
+    if (accountStatus == null) {
+      return tr(ar: 'جارٍ التحقق من حالة الحساب…', en: 'Checking your account status…');
+    }
+    if (accountStatus != 'ACTIVE') {
+      return tr(
+        ar: 'حسابك غير نشط حاليًا؛ لا يمكن طلب السلفة.',
+        en: 'Your account is not active; you cannot request an advance.',
+      );
+    }
+    return null;
   }
 
   @override
@@ -3244,6 +3339,278 @@ class _WalletScreenState extends ConsumerState<WalletScreen>
     } finally {
       if (mounted) setState(() => _creatingTopUp = false);
     }
+  }
+
+  /// Asks for an advance: the amount is capped at the limit shown on screen,
+  /// the reason comes from the preset chips (or free text for "Other"), and
+  /// every server answer is turned into Arabic by [ApiClient.advanceErrorMessage].
+  Future<void> _requestAdvance() async {
+    final available = _availableNow;
+    // Captured through `onChanged` (the same pattern as [_addFunds]) instead
+    // of a TextEditingController, so nothing has to outlive the dialog route.
+    var amountText = '';
+    var otherText = '';
+    var choice = '';
+    var errorText = '';
+    var busy = false;
+    final reasons = [
+      (
+        value: 'لا توجد نقطة شحن قريبة',
+        label: tr(ar: 'لا توجد نقطة شحن قريبة', en: 'No charging station nearby'),
+      ),
+      (
+        value: 'لا يوجد رصيد في محفظتي الإلكترونية',
+        label: tr(
+          ar: 'لا يوجد رصيد في محفظتي الإلكترونية',
+          en: 'No balance in my e-wallet',
+        ),
+      ),
+      (value: 'other', label: tr(ar: 'أخرى', en: 'Other')),
+    ];
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setState) {
+          void setError(String message) => setState(() => errorText = message);
+
+          Future<void> submit() async {
+            if (busy) return;
+            final amount = double.tryParse(amountText.trim());
+            if (amount == null || amount <= 0) {
+              setError(
+                tr(
+                  ar: 'أدخل مبلغًا صحيحًا أكبر من صفر.',
+                  en: 'Enter an amount greater than zero.',
+                ),
+              );
+              return;
+            }
+            if (amount > available) {
+              setError(
+                tr(
+                  ar: 'المبلغ يتجاوز الحد المتاح للسلفة (${moneyLabel(available)}).',
+                  en:
+                      'The amount exceeds your available limit '
+                      '(${moneyLabel(available)}).',
+                ),
+              );
+              return;
+            }
+            if (choice.isEmpty) {
+              setError(tr(ar: 'اختر سببًا للسلفة.', en: 'Choose a reason.'));
+              return;
+            }
+            final reason = choice == 'other' ? otherText.trim() : choice;
+            if (reason.isEmpty) {
+              setError(
+                tr(ar: 'اكتب سبب الطلب.', en: 'Write the reason for the request.'),
+              );
+              return;
+            }
+            setState(() {
+              busy = true;
+              errorText = '';
+            });
+            try {
+              await ref.read(apiClientProvider).post(
+                '/wallet/advance-requests',
+                data: {'amount': amount, 'reason': reason},
+              );
+            } catch (requestError) {
+              if (dialogContext.mounted) {
+                setState(() {
+                  busy = false;
+                  errorText = ApiClient.advanceErrorMessage(requestError);
+                });
+              }
+              return;
+            }
+            if (!dialogContext.mounted) return;
+            Navigator.pop(dialogContext);
+            if (!mounted) return;
+            _showMessage(
+              context,
+              tr(ar: 'تم إرسال طلب السلفة بنجاح.', en: 'Advance request sent.'),
+            );
+            _loadAdvanceData();
+          }
+
+          return AlertDialog(
+            title: Text(tr(ar: 'طلب سلفة', en: 'Request advance')),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    tr(
+                      ar: 'الحد المتاح للسلفة الآن: ${moneyLabel(available)}',
+                      en: 'Available advance limit now: ${moneyLabel(available)}',
+                    ),
+                    style: const TextStyle(
+                      color: _green,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    onChanged: (value) => amountText = value,
+                    onSubmitted: (value) => amountText = value,
+                    decoration: InputDecoration(
+                      labelText: tr(ar: 'المبلغ', en: 'Amount'),
+                      helperText: tr(
+                        ar: 'بحد أقصى ${moneyLabel(available)}',
+                        en: 'Up to ${moneyLabel(available)}',
+                      ),
+                      border: const OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Text(
+                    tr(ar: 'سبب الطلب', en: 'Reason'),
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: _ink,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final option in reasons)
+                        InkWell(
+                          borderRadius: BorderRadius.circular(8),
+                          onTap: () => setState(() {
+                            choice = option.value;
+                            errorText = '';
+                          }),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 8,
+                            ),
+                            decoration: BoxDecoration(
+                              color: choice == option.value
+                                  ? const Color(0xFFEAF4EC)
+                                  : Colors.white,
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(
+                                color: choice == option.value
+                                    ? _green
+                                    : const Color(0xFFD8DED9),
+                              ),
+                            ),
+                            child: Text(
+                              option.label,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: choice == option.value ? _green : _ink,
+                                fontWeight: choice == option.value
+                                    ? FontWeight.w700
+                                    : FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  if (choice == 'other') ...[
+                    const SizedBox(height: 10),
+                    TextField(
+                      maxLength: 500,
+                      onChanged: (value) => otherText = value,
+                      onSubmitted: (value) => otherText = value,
+                      decoration: InputDecoration(
+                        labelText: tr(ar: 'اكتب السبب', en: 'Write the reason'),
+                        border: const OutlineInputBorder(),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFEAF4EC),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Icon(
+                          Icons.info_outline,
+                          size: 16,
+                          color: _green,
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            tr(
+                              ar: 'تُخصم السلفة تلقائيًا من أول شحن ناجح.',
+                              en:
+                                  'The advance is automatically deducted from '
+                                  'your first successful top-up.',
+                            ),
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: _ink,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (errorText.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    Text(
+                      errorText,
+                      style: const TextStyle(
+                        color: Color(0xFF9D584C),
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: busy ? null : () => Navigator.pop(context),
+                child: Text(tr(ar: 'إلغاء', en: 'Cancel')),
+              ),
+              FilledButton(
+                onPressed: busy ? null : submit,
+                child: Text(tr(ar: 'إرسال الطلب', en: 'Send request')),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  /// Withdraws a PENDING request; the server only ever cancels the caller own.
+  Future<void> _cancelAdvanceRequest(String requestId) async {
+    try {
+      await ref
+          .read(apiClientProvider)
+          .post('/wallet/advance-requests/$requestId/cancel');
+    } catch (error) {
+      if (mounted) _showMessage(context, ApiClient.advanceErrorMessage(error));
+      return;
+    }
+    if (!mounted) return;
+    _showMessage(
+      context,
+      tr(ar: 'تم إلغاء طلب السلفة.', en: 'Advance request cancelled.'),
+    );
+    _loadAdvanceData();
   }
 
   Future<void> _createTopUp(double amount) async {
@@ -3406,7 +3773,13 @@ class _WalletScreenState extends ConsumerState<WalletScreen>
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) {
+    final profile = ref.watch(captainProfileProvider);
+    final blockReason = _advanceBlockReason(
+      profileError: profile.hasError ? profile.error : null,
+      accountStatus: profile.valueOrNull?['status'] as String?,
+    );
+    return Scaffold(
     appBar: AppBar(
       title: Text(tr(ar: 'محفظة المندوب', en: 'Captain wallet')),
     ),
@@ -3513,18 +3886,52 @@ class _WalletScreenState extends ConsumerState<WalletScreen>
                     ),
                   ],
                   const SizedBox(height: 13),
-                  OutlinedButton.icon(
-                    onPressed: _creatingTopUp ? null : _addFunds,
-                    icon: const Icon(Icons.add, size: 17),
-                    label: Text(tr(ar: 'شحن الرصيد', en: 'Add funds')),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: Colors.white,
-                      side: const BorderSide(color: Colors.white54),
-                    ),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: _creatingTopUp ? null : _addFunds,
+                          icon: const Icon(Icons.add, size: 17),
+                          label: Text(tr(ar: 'شحن الرصيد', en: 'Add funds')),
+                          style: _walletActionStyle,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: blockReason == null
+                              ? _requestAdvance
+                              : null,
+                          icon: const Icon(Icons.payments_outlined, size: 17),
+                          label: Text(
+                            tr(ar: 'طلب سلفة', en: 'Request advance'),
+                          ),
+                          style: _walletActionStyle,
+                        ),
+                      ),
+                    ],
                   ),
+                  if (blockReason != null) ...[
+                    const SizedBox(height: 7),
+                    Text(
+                      blockReason,
+                      style: const TextStyle(
+                        color: Colors.white70,
+                        fontSize: 11,
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
+            if (_limits != null) ...[
+              const SizedBox(height: 18),
+              _AdvanceSection(
+                limits: _limits!,
+                requests: _requests,
+                onCancelRequest: _cancelAdvanceRequest,
+              ),
+            ],
             const SizedBox(height: 22),
             _SectionTitle(
               title: tr(ar: 'المعاملات', en: 'Transactions'),
@@ -3545,7 +3952,247 @@ class _WalletScreenState extends ConsumerState<WalletScreen>
         );
       },
     ),
-  );
+    );
+  }
+}
+
+/// Shared outline style for the two wallet actions (top-up / advance request)
+/// so they read as a pair inside the green balance card.
+final _walletActionStyle = OutlinedButton.styleFrom(
+  foregroundColor: Colors.white,
+  side: const BorderSide(color: Colors.white54),
+  padding: const EdgeInsets.symmetric(horizontal: 10),
+  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+);
+
+/// Advance limits, open advances and the last request (pending with cancel,
+/// approved, or rejected with the admin reason) for the captain wallet.
+class _AdvanceSection extends StatelessWidget {
+  const _AdvanceSection({
+    required this.limits,
+    required this.requests,
+    required this.onCancelRequest,
+  });
+
+  /// Payload of `GET /wallet/advances`: items plus perAdvanceMax,
+  /// maxOpenTotal, openAdvanceTotal and availableNow.
+  final Map<String, dynamic> limits;
+
+  /// `GET /wallet/advance-requests`, newest first.
+  final List<dynamic> requests;
+
+  final ValueChanged<String> onCancelRequest;
+
+  @override
+  Widget build(BuildContext context) {
+    final items = (limits['items'] as List?) ?? const [];
+    final availableNow = asDouble(limits['availableNow']);
+    final openTotal = asDouble(limits['openAdvanceTotal']);
+    final maxOpen = asDouble(limits['maxOpenTotal']);
+    final openAdvances = items
+        .map((item) => Map<String, dynamic>.from(item as Map))
+        .where((item) => item['status'] == 'OPEN')
+        .toList();
+    Map<String, dynamic>? last;
+    if (requests.isNotEmpty) {
+      last = Map<String, dynamic>.from(requests.first as Map);
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _SectionTitle(title: tr(ar: 'السلفة', en: 'Advances')),
+        const SizedBox(height: 9),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(15),
+          decoration: _cardDecoration,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                tr(
+                  ar: 'الحد المتاح للسلفة الآن: ${moneyLabel(availableNow)}',
+                  en: 'Available advance limit now: ${moneyLabel(availableNow)}',
+                ),
+                style: const TextStyle(
+                  color: _green,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 5),
+              Text(
+                tr(
+                  ar:
+                      'السلفات المفتوحة: ${moneyLabel(openTotal)} من ${moneyLabel(maxOpen)}',
+                  en:
+                      'Open advances: ${moneyLabel(openTotal)} of '
+                      '${moneyLabel(maxOpen)}',
+                ),
+                style: const TextStyle(fontSize: 12, color: _muted),
+              ),
+              if (openAdvances.isNotEmpty) ...[
+                const SizedBox(height: 9),
+                for (final advance in openAdvances)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 5),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.timelapse, size: 14, color: _green),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            tr(
+                              ar:
+                                  'سلفة مفتوحة — المتبقي: ${moneyLabel(asDouble(advance['remainingAmount']))}',
+                              en:
+                                  'Open advance — remaining: '
+                                  '${moneyLabel(asDouble(advance['remainingAmount']))}',
+                            ),
+                            style: const TextStyle(fontSize: 12, color: _ink),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+              const SizedBox(height: 10),
+              if (last == null)
+                Text(
+                  tr(ar: 'لا توجد طلبات سلفة بعد', en: 'No advance requests yet'),
+                  style: const TextStyle(fontSize: 12, color: _muted),
+                )
+              else
+                _LastRequestCard(
+                  request: last,
+                  onCancelRequest: onCancelRequest,
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// The captain's newest advance request and what it means right now.
+class _LastRequestCard extends StatelessWidget {
+  const _LastRequestCard({required this.request, required this.onCancelRequest});
+
+  final Map<String, dynamic> request;
+  final ValueChanged<String> onCancelRequest;
+
+  (String, Color) get _status {
+    switch (request['status']) {
+      case 'PENDING':
+        return (
+          tr(ar: 'قيد المراجعة', en: 'Pending review'),
+          const Color(0xFFB4771F),
+        );
+      case 'APPROVED':
+        return (tr(ar: 'تمت الموافقة', en: 'Approved'), _green);
+      case 'REJECTED':
+        return (tr(ar: 'مرفوض', en: 'Rejected'), const Color(0xFFB36B58));
+      default:
+        return (tr(ar: 'ملغي', en: 'Cancelled'), _muted);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final (label, color) = _status;
+    final amount = asDouble(request['amount']);
+    final reason = asString(request['reason']);
+    final note = asString(request['adminNote']);
+    final createdAt = '${request['createdAt'] ?? ''}'.split('T').first;
+    final pending = request['status'] == 'PENDING';
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF7F9F7),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: const Color(0xFFE8ECE7)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: color,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                moneyLabel(amount),
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w800,
+                  color: _ink,
+                ),
+              ),
+              const Spacer(),
+              if (createdAt.isNotEmpty)
+                Text(
+                  createdAt,
+                  style: const TextStyle(fontSize: 10, color: _muted),
+                ),
+            ],
+          ),
+          if (reason.isNotEmpty) ...[
+            const SizedBox(height: 7),
+            Text(
+              tr(ar: 'السبب: $reason', en: 'Reason: $reason'),
+              style: const TextStyle(fontSize: 12, color: _ink),
+            ),
+          ],
+          if (request['status'] == 'REJECTED' && note.isNotEmpty) ...[
+            const SizedBox(height: 5),
+            Text(
+              tr(ar: 'سبب الرفض: $note', en: 'Rejection reason: $note'),
+              style: const TextStyle(fontSize: 12, color: Color(0xFFB36B58)),
+            ),
+          ],
+          if (pending) ...[
+            const SizedBox(height: 6),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: TextButton(
+                onPressed: () => onCancelRequest('${request['id']}'),
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                child: Text(
+                  tr(ar: 'إلغاء الطلب', en: 'Cancel request'),
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFFB36B58),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
 }
 
 /// Top-up fee breakdown shown before the hosted payment page is opened.

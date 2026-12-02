@@ -137,13 +137,47 @@ describe('AdvanceRequestsService', () => {
     });
   });
 
-  it('lists the caller granted advances', async () => {
-    prisma.captainAdvance.findMany.mockResolvedValue([]);
+  it('lists the caller granted advances with the pricing limits', async () => {
+    prisma.captainAdvance.findMany.mockResolvedValue([{ id: 'adv1', remainingAmount: 300 }]);
+    prisma.captainAdvance.aggregate.mockResolvedValue({ _sum: { remainingAmount: 300 } });
 
-    await service.advances('cap1');
+    const result = await service.advances('cap1');
 
     expect(prisma.captainAdvance.findMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: { captainId: 'cap1' } }),
     );
+    // 300 open of a 400 total → 100 left for another advance, and the
+    // per-operation cap (200) is not the binding one here.
+    expect(result).toEqual({
+      items: [{ id: 'adv1', remainingAmount: 300 }],
+      perAdvanceMax: 200,
+      maxOpenTotal: 400,
+      openAdvanceTotal: 300,
+      availableNow: 100,
+    });
+  });
+
+  it('caps availableNow at the per-advance limit when there is plenty of headroom', async () => {
+    prisma.captainAdvance.findMany.mockResolvedValue([]);
+    prisma.captainAdvance.aggregate.mockResolvedValue({ _sum: { remainingAmount: null } });
+
+    const result = await service.advances('cap1');
+
+    expect(result).toEqual({
+      items: [],
+      perAdvanceMax: 200,
+      maxOpenTotal: 400,
+      openAdvanceTotal: 0,
+      availableNow: 200,
+    });
+  });
+
+  it('never reports a negative availableNow once open debt is over the cap', async () => {
+    prisma.captainAdvance.findMany.mockResolvedValue([]);
+    prisma.captainAdvance.aggregate.mockResolvedValue({ _sum: { remainingAmount: 500 } });
+
+    const result = await service.advances('cap1');
+
+    expect(result.availableNow).toBe(0);
   });
 });
