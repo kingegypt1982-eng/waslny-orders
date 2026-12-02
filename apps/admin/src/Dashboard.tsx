@@ -54,7 +54,6 @@ const navigation: { label: string; to: string; icon: typeof Users; stat?: 'openO
   { label: 'Wallets', to: '/wallets', icon: WalletCards },
   { label: 'Top-ups', to: '/topups', icon: CircleDollarSign },
   { label: 'Commission refunds', to: '/commission-refunds', icon: Undo2 },
-  { label: 'Commission refunds', to: '/commission-refunds', icon: Undo2 },
   { label: 'Reports', to: '/reports', icon: Activity },
 ]
 
