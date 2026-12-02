@@ -27,7 +27,7 @@ void main() {
 
     expect(homeTabLabels(captain: true), [
       'الرئيسية',
-      'الرحلات',
+      'إنجازاتي',
       'المحفظة',
       'الملف',
     ]);
@@ -37,7 +37,7 @@ void main() {
 
     expect(homeTabLabels(captain: true), [
       'Home',
-      'Trips',
+      'Achievements',
       'Wallet',
       'Profile',
     ]);

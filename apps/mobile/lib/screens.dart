@@ -18,6 +18,7 @@ import 'core/location_service.dart';
 import 'core/routing_service.dart';
 import 'core/texts.dart';
 import 'core/url_opener.dart';
+import 'screens/achievements_screen.dart';
 import 'screens/captain_availability_screen.dart';
 import 'screens/forgot_password.dart';
 import 'screens/history_screen.dart';
@@ -625,7 +626,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     final views = captain
         ? [
             CaptainHome(user: widget.user),
-            const HistoryScreen(),
+            const AchievementsScreen(),
             const WalletScreen(),
             const ProfileScreen(),
           ]
@@ -642,7 +643,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     final icons = captain
         ? const [
             Icons.route_outlined,
-            Icons.receipt_long_outlined,
+            Icons.emoji_events_outlined,
             Icons.account_balance_wallet_outlined,
             Icons.person_outline,
           ]

@@ -18,6 +18,7 @@ import 'screens/captain_availability_screen.dart';
 import 'screens/captain_start_screen.dart';
 import 'screens/captain_trip_screen.dart';
 import 'screens/chat_screen.dart';
+import 'screens/history_screen.dart';
 import 'screens/notifications_screen.dart';
 import 'screens/tracking_screen.dart';
 import 'screens/order_review_screen.dart';
@@ -113,6 +114,7 @@ const _protectedRoutePrefixes = <String>[
   '/track',
   '/wallet',
   '/achievements',
+  '/history',
   '/notifications',
   '/map-picker',
 ];
@@ -243,6 +245,10 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/achievements',
         builder: (context, state) => const AchievementsScreen(),
+      ),
+      GoRoute(
+        path: '/history',
+        builder: (context, state) => const HistoryScreen(),
       ),
       GoRoute(
         path: '/payment-redirect',

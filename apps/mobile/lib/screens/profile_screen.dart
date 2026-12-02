@@ -236,10 +236,10 @@ class ProfileScreen extends ConsumerWidget {
               if (user['role']?.toString() == 'CAPTAIN') ...[
                 const SizedBox(height: 10),
                 _PTile(
-                  icon: Icons.emoji_events_outlined,
-                  title: 'إنجازاتي',
-                  subtitle: 'المستوى والأرباح والعروض القادمة',
-                  onTap: () => context.push('/achievements'),
+                  icon: Icons.history_outlined,
+                  title: 'سجل الرحلات',
+                  subtitle: 'كل رحلاتك السابقة',
+                  onTap: () => context.push('/history'),
                 ),
               ],
               const SizedBox(height: 10),

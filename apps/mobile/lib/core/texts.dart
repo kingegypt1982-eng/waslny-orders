@@ -44,8 +44,8 @@ List<String> homeTabLabels({required bool captain}) {
   final arabic = deviceIsArabic();
   if (captain) {
     return arabic
-        ? const ['الرئيسية', 'الرحلات', 'المحفظة', 'الملف']
-        : const ['Home', 'Trips', 'Wallet', 'Profile'];
+        ? const ['الرئيسية', 'إنجازاتي', 'المحفظة', 'الملف']
+        : const ['Home', 'Achievements', 'Wallet', 'Profile'];
   }
   return arabic
       ? const ['الرئيسية', 'طلباتي', 'الملف']
