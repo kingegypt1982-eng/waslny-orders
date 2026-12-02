@@ -308,6 +308,49 @@ describe('TopUpsService (Kashier sandbox, all network mocked)', () => {
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 
+  it('repays at most the top-up credit from open advances', async () => {
+    validSetup();
+    tx.captainAdvance.findMany.mockResolvedValue([
+      { id: 'adv1', remainingAmount: new Prisma.Decimal(300) },
+    ]);
+    tx.advanceRecovery.createMany.mockResolvedValue({ count: 1 });
+    tx.wallet.findUnique.mockResolvedValue({ balance: new Prisma.Decimal(500) });
+
+    await service.handleWebhook('sig', { data: webhookData() });
+
+    expect(tx.advanceRecovery.createMany.mock.calls[0][0].data[0].amount.toFixed(2)).toBe('200.00');
+    expect(tx.wallet.updateMany).toHaveBeenCalledWith({
+      where: { userId: 'cap1', balance: { gte: expect.anything() } },
+      data: { balance: { decrement: expect.anything() } },
+    });
+    expect(tx.wallet.updateMany.mock.calls[0][0].data.balance.decrement.toFixed(2)).toBe('200.00');
+    const recoveryLedger = tx.walletTransaction.create.mock.calls
+      .map((call) => call[0].data)
+      .find((row) => row.type === 'ADVANCE_RECOVERY');
+    expect(recoveryLedger).toMatchObject({ userId: 'cap1', topUpId: 't1', advanceId: 'adv1' });
+    expect(recoveryLedger!.amount.toFixed(2)).toBe('-200.00');
+    const update = tx.captainAdvance.update.mock.calls[0][0];
+    expect(update.data.remainingAmount.toFixed(2)).toBe('100.00');
+    expect(update.data.status).toBe('OPEN');
+  });
+
+  it('marks an advance RECOVERED when the top-up covers the full debt', async () => {
+    validSetup();
+    tx.captainAdvance.findMany.mockResolvedValue([
+      { id: 'adv1', remainingAmount: new Prisma.Decimal(150) },
+    ]);
+    tx.advanceRecovery.createMany.mockResolvedValue({ count: 1 });
+    tx.wallet.findUnique.mockResolvedValue({ balance: new Prisma.Decimal(150) });
+
+    await service.handleWebhook('sig', { data: webhookData() });
+
+    expect(tx.advanceRecovery.createMany.mock.calls[0][0].data[0].amount.toFixed(2)).toBe('150.00');
+    const update = tx.captainAdvance.update.mock.calls[0][0];
+    expect(update.data.remainingAmount.toFixed(2)).toBe('0.00');
+    expect(update.data.status).toBe('RECOVERED');
+    expect(update.data.recoveredAt).toBeInstanceOf(Date);
+  });
+
   it('credits creditAmount (not chargeAmount) on a grossed-up webhook', async () => {
     const grossed = {
       ...pendingTopUp, amount: 100, creditAmount: 100, chargeAmount: 102.56, feeAmount: 2.56,

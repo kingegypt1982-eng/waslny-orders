@@ -20,6 +20,13 @@ import { CloseCaptainAdvanceDto } from './dto/close-captain-advance.dto';
 import { CreateCaptainAdvanceDto } from './dto/create-captain-advance.dto';
 import { AdminCommissionRefundsQueryDto } from './dto/admin-commission-refunds-query.dto';
 
+/**
+ * Locked MVP limit: an admin may grant at most 500 EGP per single advance.
+ * Outstanding debt is capped by PricingSettings.advanceMaxOpenTotal, but that
+ * cap is never applied below this ceiling (so one 500 EGP advance is valid).
+ */
+const MAX_ADVANCE_AMOUNT = new Prisma.Decimal(500);
+
 @Injectable()
 export class AdminService {
   constructor(
@@ -576,10 +583,18 @@ export class AdminService {
 
     const pricing = await this.prisma.pricingSettings.upsert({ where: { id: 'default' }, update: {}, create: {} });
     const amount = new Prisma.Decimal(input.amount);
-    const perOpMax = new Prisma.Decimal(pricing.manualCreditMaxAmount);
+    const kind = input.kind;
+    const isSettlement = kind === CaptainAdvanceKind.SETTLEMENT;
+    // Locked MVP rule: a single captain advance may not exceed 500 EGP.
+    // Settlements keep the existing manual-credit safety cap.
+    const perOpMax = isSettlement ? new Prisma.Decimal(pricing.manualCreditMaxAmount) : MAX_ADVANCE_AMOUNT;
     if (amount.lte(0)) throw new BadRequestException('Amount must be positive');
     if (amount.gt(perOpMax)) {
-      throw new UnprocessableEntityException(`Amount exceeds manualCreditMaxAmount (${perOpMax.toFixed(2)})`);
+      throw new UnprocessableEntityException(
+        isSettlement
+          ? `Amount exceeds manualCreditMaxAmount (${perOpMax.toFixed(2)})`
+          : `Amount exceeds max advance (${MAX_ADVANCE_AMOUNT.toFixed(2)})`,
+      );
     }
 
     return this.prisma.$transaction(async (tx) => {
@@ -591,16 +606,16 @@ export class AdminService {
         return existing;
       }
 
-      const kind = input.kind;
-      const isSettlement = kind === CaptainAdvanceKind.SETTLEMENT;
-
       if (!isSettlement) {
         const openTotal = await tx.captainAdvance.aggregate({
           where: { captainId, status: CaptainAdvanceStatus.OPEN },
           _sum: { remainingAmount: true },
         });
         const nextOpen = new Prisma.Decimal(openTotal._sum.remainingAmount ?? 0).plus(amount);
-        const maxOpen = new Prisma.Decimal(pricing.advanceMaxOpenTotal);
+        const configuredMaxOpen = new Prisma.Decimal(pricing.advanceMaxOpenTotal);
+        // Never cap outstanding debt below the per-advance ceiling, otherwise
+        // the default settings would reject a valid 500 EGP advance.
+        const maxOpen = configuredMaxOpen.gt(MAX_ADVANCE_AMOUNT) ? configuredMaxOpen : MAX_ADVANCE_AMOUNT;
         if (nextOpen.gt(maxOpen)) {
           throw new UnprocessableEntityException(`Open advances total would exceed advanceMaxOpenTotal (${maxOpen.toFixed(2)})`);
         }

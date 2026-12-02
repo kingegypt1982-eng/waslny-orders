@@ -9,7 +9,7 @@ import { existsSync, createReadStream } from 'fs';
 import { mkdir, writeFile } from 'fs/promises';
 import { basename, dirname, join, resolve } from 'path';
 import { memoryStorage } from 'multer';
-import { CaptainStatus } from '@prisma/client';
+import { CaptainAdvanceStatus, CaptainStatus, OrderStatus } from '@prisma/client';
 import { PrismaClientKnownRequestError } from '@prisma/client/runtime/library';
 import { CurrentUser, Roles } from '../auth/auth.decorators';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -19,6 +19,7 @@ import { RedisService } from '../redis/redis.module';
 import { NationalIdCryptoService } from './national-id-crypto.service';
 import { validateEgyptianNationalId } from './national-id.util';
 import { CaptainProfileUpdateDto } from './captain-profile.dto';
+import { netEarnings, periodStarts, tierProgress } from './captain-achievements';
 import { normalizeVehicleMake, normalizeVehicleModel } from './vehicle-catalog';
 import { DEFAULT_MAX_RADIUS_KM, DEFAULT_MIN_RADIUS_KM } from '../orders/orders.constants';
 import { toPosixPath } from '../orders/proof-upload';
@@ -89,6 +90,55 @@ export class CaptainsController {
       radiusBand: {
         min: Number(settings?.minRadiusKm ?? DEFAULT_MIN_RADIUS_KM),
         max: Number(settings?.maxRadiusKm ?? DEFAULT_MAX_RADIUS_KM),
+      },
+    };
+  }
+
+  /**
+   * Captain-only achievements summary: rating, lifetime trips, tier progress,
+   * and day/week/month completed-trip counts with net earnings.
+   */
+  @Get('me/achievements')
+  async achievements(@CurrentUser() user: { id: string }) {
+    const profile = await this.prisma.captainProfile.findUnique({
+      where: { userId: user.id },
+      select: { rating: true, totalTrips: true },
+    });
+    if (!profile) throw new NotFoundException('Captain profile not found');
+
+    const starts = periodStarts(new Date());
+    const aggregate = (from: Date) =>
+      this.prisma.order.aggregate({
+        where: { captainId: user.id, status: OrderStatus.COMPLETED, completedAt: { gte: from } },
+        _count: { id: true },
+        _sum: { price: true, commission: true },
+      });
+
+    const [day, week, month] = await Promise.all([
+      aggregate(starts.day),
+      aggregate(starts.week),
+      aggregate(starts.month),
+    ]);
+
+    const period = (row: typeof day, from: Date) => ({
+      from: from.toISOString(),
+      earnings: netEarnings(row._sum.price, row._sum.commission),
+      completedTrips: row._count.id,
+    });
+    const tier = tierProgress(profile.totalTrips);
+
+    return {
+      rating: Math.round(Number(profile.rating) * 100) / 100,
+      totalTrips: profile.totalTrips,
+      currency: 'EGP',
+      tier: tier.tier,
+      nextTier: tier.nextTier,
+      tripsToNextTier: tier.tripsToNextTier,
+      progressPercent: tier.progressPercent,
+      periods: {
+        day: period(day, starts.day),
+        week: period(week, starts.week),
+        month: period(month, starts.month),
       },
     };
   }
@@ -322,14 +372,22 @@ export class CaptainsController {
   }
 
   @Get('wallet') async wallet(@CurrentUser() user: { id: string }) {
-    const [wallet, pricing] = await Promise.all([
+    const [wallet, pricing, openAdvances] = await Promise.all([
       this.prisma.wallet.findUnique({
         where: { userId: user.id },
         include: { user: { select: { walletTransactions: { orderBy: { createdAt: 'desc' }, take: 50 } } } },
       }),
       this.prisma.pricingSettings.findUnique({ where: { id: 'default' } }),
+      this.prisma.captainAdvance.aggregate({
+        where: { captainId: user.id, status: CaptainAdvanceStatus.OPEN, remainingAmount: { gt: 0 } },
+        _sum: { remainingAmount: true },
+      }),
     ]);
-    return { ...wallet, minimumWalletBalance: pricing?.minimumWalletBalance ?? 0 };
+    return {
+      ...wallet,
+      minimumWalletBalance: pricing?.minimumWalletBalance ?? 0,
+      advanceDebt: Number(openAdvances._sum.remainingAmount ?? 0),
+    };
   }
 }
 

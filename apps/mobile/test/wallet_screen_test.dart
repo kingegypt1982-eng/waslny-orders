@@ -30,6 +30,21 @@ void main() {
     );
     expect(find.text('TOP UP'), findsOneWidget);
     expect(find.text('EGP 10.00'), findsOneWidget);
+    expect(find.textContaining('Outstanding advance'), findsNothing);
+  });
+
+  testWidgets('shows the outstanding advance debt when it is positive', (
+    tester,
+  ) async {
+    final api = _WalletApi(await _preferences())..advanceDebt = '75.00';
+    await tester.pumpWidget(_app(api));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(
+      find.text('Outstanding advance: EGP 75.00 (auto-repaid from top-ups)'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('top-up quotes the fee, opens checkout and polls until paid', (
@@ -189,12 +204,16 @@ void main() {
   ) async {
     appLanguage.value = 'ar';
     addTearDown(() => appLanguage.value = 'en');
-    final api = _WalletApi(await _preferences());
+    final api = _WalletApi(await _preferences())..advanceDebt = '75.00';
     await tester.pumpWidget(_app(api));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
 
     expect(find.text('محفظة المندوب'), findsOneWidget);
+    expect(
+      find.text('السلفة المستحقة: ج.م 75.00 (تُخصم تلقائيًا من الشحن)'),
+      findsOneWidget,
+    );
     expect(find.text('الرصيد المتاح'), findsOneWidget);
     expect(find.text('ج.م 39.44'), findsOneWidget);
     expect(
@@ -332,6 +351,7 @@ class _WalletApi extends ApiClient {
   bool postError = false;
   String status = 'PENDING';
   String balance = '39.44';
+  String advanceDebt = '0.00';
 
   @override
   Future<Map<String, dynamic>> getMap(
@@ -342,6 +362,7 @@ class _WalletApi extends ApiClient {
       return {
         'balance': balance,
         'minimumWalletBalance': '50.00',
+        'advanceDebt': advanceDebt,
         'user': {
           'id': 'captain-1',
           'walletTransactions': [

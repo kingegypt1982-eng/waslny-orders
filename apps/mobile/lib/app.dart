@@ -13,6 +13,7 @@ import 'core/firebase_bootstrap.dart';
 import 'core/route_payload.dart';
 import 'core/texts.dart';
 import 'screens.dart';
+import 'screens/achievements_screen.dart';
 import 'screens/captain_availability_screen.dart';
 import 'screens/captain_start_screen.dart';
 import 'screens/captain_trip_screen.dart';
@@ -111,6 +112,7 @@ const _protectedRoutePrefixes = <String>[
   '/chat',
   '/track',
   '/wallet',
+  '/achievements',
   '/notifications',
   '/map-picker',
 ];
@@ -237,6 +239,10 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/wallet',
         builder: (context, state) => const WalletScreen(),
+      ),
+      GoRoute(
+        path: '/achievements',
+        builder: (context, state) => const AchievementsScreen(),
       ),
       GoRoute(
         path: '/payment-redirect',

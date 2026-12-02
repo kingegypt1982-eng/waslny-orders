@@ -3423,6 +3423,7 @@ class _WalletScreenState extends ConsumerState<WalletScreen>
         final wallet = snapshot.data ?? {};
         final balance = asDouble(wallet['balance']);
         final minimumWalletBalance = asDouble(wallet['minimumWalletBalance']);
+        final advanceDebt = asDouble(wallet['advanceDebt']);
         final user = wallet['user'] as Map?;
         final transactions = (user?['walletTransactions'] as List?) ?? [];
         return ListView(
@@ -3479,6 +3480,35 @@ class _WalletScreenState extends ConsumerState<WalletScreen>
                         en: 'Your balance is below the minimum; new orders are paused.',
                       ),
                       style: const TextStyle(color: Colors.white, fontSize: 12),
+                    ),
+                  ],
+                  if (advanceDebt > 0) ...[
+                    const SizedBox(height: 7),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Icon(
+                          Icons.account_balance_outlined,
+                          color: Colors.white70,
+                          size: 16,
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            tr(
+                              ar:
+                                  'السلفة المستحقة: ${moneyLabel(advanceDebt)} (تُخصم تلقائيًا من الشحن)',
+                              en:
+                                  'Outstanding advance: ${moneyLabel(advanceDebt)} '
+                                  '(auto-repaid from top-ups)',
+                            ),
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                   const SizedBox(height: 13),

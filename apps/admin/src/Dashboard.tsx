@@ -594,9 +594,10 @@ function WalletsPage() {
       <div className="field-grid">
         <label>Captain<select className="table-select" value={advanceCaptainId} onChange={(e) => setAdvanceCaptainId(e.target.value)}>{data.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.email})</option>)}</select></label>
         <label>Kind<select className="table-select" value={advanceKind} onChange={(e) => setAdvanceKind(e.target.value as 'ADVANCE'|'SETTLEMENT')}><option value="ADVANCE">ADVANCE (recoverable)</option><option value="SETTLEMENT">SETTLEMENT (ADJUSTMENT)</option></select></label>
-        <label>Amount<input type="number" min="0" step="0.01" value={advanceAmount} onChange={(e) => setAdvanceAmount(e.target.value)} /></label>
+        <label>Amount<input type="number" min="0" max={advanceKind === 'ADVANCE' ? '500' : undefined} step="0.01" value={advanceAmount} onChange={(e) => setAdvanceAmount(e.target.value)} /></label>
         <label>Idempotency key<input value={advanceKey} onChange={(e) => setAdvanceKey(e.target.value)} placeholder="unique key for retry safety" /></label>
       </div>
+      {advanceKind === 'ADVANCE' && <p className="settings-copy">MVP max advance: 500 EGP. Repays automatically from successful top-ups.</p>}
       <label>Reason<textarea className="reason-input" rows={3} value={advanceReason} onChange={(e) => setAdvanceReason(e.target.value)} /></label>
       <div className="modal-actions">
         <button className="button button-outline" onClick={() => setShowAdvance(false)}>Cancel</button>

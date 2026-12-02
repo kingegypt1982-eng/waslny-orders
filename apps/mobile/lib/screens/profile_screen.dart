@@ -233,6 +233,15 @@ class ProfileScreen extends ConsumerWidget {
                 ),
                 onTap: () => showSetPasswordDialog(context),
               ),
+              if (user['role']?.toString() == 'CAPTAIN') ...[
+                const SizedBox(height: 10),
+                _PTile(
+                  icon: Icons.emoji_events_outlined,
+                  title: 'إنجازاتي',
+                  subtitle: 'المستوى والأرباح والعروض القادمة',
+                  onTap: () => context.push('/achievements'),
+                ),
+              ],
               const SizedBox(height: 10),
               _PTile(
                 icon: Icons.notifications_none_rounded,

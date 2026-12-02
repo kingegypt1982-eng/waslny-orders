@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { CaptainsController } from './captains.controller';
 import { NationalIdCryptoService } from './national-id-crypto.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -19,6 +19,8 @@ describe('CaptainsController profile', () => {
     captainProfile: { findUnique: jest.fn(), findFirst: jest.fn(), update: jest.fn() },
     pricingSettings: { findUnique: jest.fn(), upsert: jest.fn() },
     wallet: { findUnique: jest.fn() },
+    order: { aggregate: jest.fn() },
+    captainAdvance: { aggregate: jest.fn() },
   };
   const redis = { updateCaptainLocation: jest.fn() };
   const fcm = {
@@ -56,6 +58,7 @@ describe('CaptainsController profile', () => {
       minimumWalletBalance: 75,
     });
     prisma.pricingSettings.upsert.mockResolvedValue({ minRadiusKm: 2, maxRadiusKm: 15 });
+    prisma.captainAdvance.aggregate.mockResolvedValue({ _sum: { remainingAmount: null } });
   });
 
   it('rejects an invalid national ID', async () => {
@@ -64,15 +67,21 @@ describe('CaptainsController profile', () => {
     ).rejects.toBeInstanceOf(BadRequestException);
   });
 
-  it('includes the configured minimum wallet balance in the wallet response', async () => {
+  it('includes the configured minimum wallet balance and outstanding advance debt', async () => {
     prisma.wallet.findUnique.mockResolvedValue({ balance: 40, user: { walletTransactions: [] } });
+    prisma.captainAdvance.aggregate.mockResolvedValue({ _sum: { remainingAmount: 125.5 } });
 
     await expect(controller.wallet({ id: 'u1' })).resolves.toMatchObject({
       balance: 40,
       minimumWalletBalance: 75,
+      advanceDebt: 125.5,
     });
     expect(prisma.pricingSettings.findUnique).toHaveBeenCalledWith({ where: { id: 'default' } });
     expect(prisma.pricingSettings.upsert).not.toHaveBeenCalled();
+    expect(prisma.captainAdvance.aggregate).toHaveBeenCalledWith({
+      where: { captainId: 'u1', status: 'OPEN', remainingAmount: { gt: 0 } },
+      _sum: { remainingAmount: true },
+    });
   });
 
   it('rejects a duplicate national ID with 409 and does not reveal the other account', async () => {
@@ -377,5 +386,47 @@ describe('CaptainsController profile', () => {
     }));
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('Redis captain location update failed'));
     warn.mockRestore();
+  });
+
+  it('GET /me/achievements returns tier progress and day/week/month net earnings', async () => {
+    prisma.captainProfile.findUnique.mockResolvedValue({ rating: 4.75, totalTrips: 60 });
+    prisma.order.aggregate
+      .mockResolvedValueOnce({ _count: { id: 2 }, _sum: { price: 200, commission: 20 } })
+      .mockResolvedValueOnce({ _count: { id: 5 }, _sum: { price: 500, commission: 50 } })
+      .mockResolvedValueOnce({ _count: { id: 12 }, _sum: { price: 1200, commission: 120 } });
+
+    const result = await controller.achievements({ id: 'u1' });
+
+    expect(result).toMatchObject({
+      rating: 4.75,
+      totalTrips: 60,
+      currency: 'EGP',
+      tier: { key: 'SILVER', nameAr: 'فضي', minTrips: 50 },
+      nextTier: { key: 'GOLD', nameAr: 'ذهبي', minTrips: 150 },
+      tripsToNextTier: 90,
+      progressPercent: 10,
+      periods: {
+        day: { earnings: 180, completedTrips: 2 },
+        week: { earnings: 450, completedTrips: 5 },
+        month: { earnings: 1080, completedTrips: 12 },
+      },
+    });
+    expect(result.periods.day.from).toEqual(expect.any(String));
+    expect(prisma.order.aggregate).toHaveBeenCalledWith({
+      where: { captainId: 'u1', status: 'COMPLETED', completedAt: { gte: expect.any(Date) } },
+      _count: { id: true },
+      _sum: { price: true, commission: true },
+    });
+    expect(prisma.captainProfile.findUnique).toHaveBeenCalledWith({
+      where: { userId: 'u1' },
+      select: { rating: true, totalTrips: true },
+    });
+  });
+
+  it('GET /me/achievements returns 404 without a captain profile', async () => {
+    prisma.captainProfile.findUnique.mockResolvedValue(null);
+
+    await expect(controller.achievements({ id: 'u1' })).rejects.toBeInstanceOf(NotFoundException);
+    expect(prisma.order.aggregate).not.toHaveBeenCalled();
   });
 });

@@ -525,7 +525,11 @@ export class TopUpsService {
     if (advances.length === 0) return;
 
     const wallet = await tx.wallet.findUnique({ where: { userId: topUp.userId }, select: { balance: true } });
-    let available = new Prisma.Decimal(wallet?.balance ?? 0);
+    // Locked MVP rule: repay at most min(top-up credit, outstanding debt).
+    // Never touch the captain's pre-existing wallet balance during recovery.
+    const credit = new Prisma.Decimal(topUp.creditAmount);
+    const balance = new Prisma.Decimal(wallet?.balance ?? 0);
+    let available = credit.lt(balance) ? credit : balance;
     if (available.lte(0)) return;
 
     for (const advance of advances) {
