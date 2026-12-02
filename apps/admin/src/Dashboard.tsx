@@ -533,10 +533,14 @@ type CommissionRefundCaseRow = {
   walletTransaction?: { id: string; amount: number | string; createdAt: string } | null
 }
 
-function WalletsPage() {
+export function WalletsPage() {
   const cache = useQueryClient()
   const wallets = useData<WalletRecord[]>('wallets', '/admin/wallets')
   const advances = useData<Advance[]>('advances', '/admin/advances?status=OPEN&take=100')
+  // Single-advance limit lives in pricing settings (manualCreditMaxAmount),
+  // not in a hard-coded MVP constant.
+  const pricing = useData<PricingRecord>('pricing', '/admin/pricing')
+  const maxPerAdvance = Number(pricing.data?.manualCreditMaxAmount ?? 0)
   const [showAdvance, setShowAdvance] = useState(false)
   const [advanceCaptainId, setAdvanceCaptainId] = useState('')
   const [advanceKind, setAdvanceKind] = useState<'ADVANCE'|'SETTLEMENT'>('ADVANCE')
@@ -556,7 +560,14 @@ function WalletsPage() {
       setAdvanceAmount(''); setAdvanceReason(''); setAdvanceKey('');
       cache.invalidateQueries({ queryKey: ['advances'] }); cache.invalidateQueries({ queryKey: ['wallets'] });
     },
-    onError: (e: ApiError) => { setActionMessage(''); setActionError(e.message) },
+    onError: (e: ApiError) => {
+      setActionMessage('')
+      // 422 = the pricing limits rejected the amount (they may have changed
+      // since the modal opened). Never surface the English server text.
+      setActionError(e.status === 422
+        ? 'تجاوز المبلغ الحد المسموح للعملية الواحدة (حد السلفة الواحدة في صفحة التسعير). راجع الإعدادات وحاول مجددًا.'
+        : e.message)
+    },
   })
   const data = wallets.data ?? []
   const totalBalance = data.reduce((sum, row) => sum + Number(row.wallet?.balance ?? 0), 0)
@@ -595,10 +606,10 @@ function WalletsPage() {
       <div className="field-grid">
         <label>Captain<select className="table-select" value={advanceCaptainId} onChange={(e) => setAdvanceCaptainId(e.target.value)}>{data.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.email})</option>)}</select></label>
         <label>Kind<select className="table-select" value={advanceKind} onChange={(e) => setAdvanceKind(e.target.value as 'ADVANCE'|'SETTLEMENT')}><option value="ADVANCE">ADVANCE (recoverable)</option><option value="SETTLEMENT">SETTLEMENT (ADJUSTMENT)</option></select></label>
-        <label>Amount<input type="number" min="0" max={advanceKind === 'ADVANCE' ? '500' : undefined} step="0.01" value={advanceAmount} onChange={(e) => setAdvanceAmount(e.target.value)} /></label>
+        <label>Amount<input type="number" min="0" max={advanceKind === 'ADVANCE' && maxPerAdvance > 0 ? String(maxPerAdvance) : undefined} step="0.01" value={advanceAmount} onChange={(e) => setAdvanceAmount(e.target.value)} /></label>
         <label>Idempotency key<input value={advanceKey} onChange={(e) => setAdvanceKey(e.target.value)} placeholder="unique key for retry safety" /></label>
       </div>
-      {advanceKind === 'ADVANCE' && <p className="settings-copy">MVP max advance: 500 EGP. Repays automatically from successful top-ups.</p>}
+      {advanceKind === 'ADVANCE' && maxPerAdvance > 0 && <p className="settings-copy">Max per single advance: {money(maxPerAdvance)}. Repays automatically from successful top-ups.</p>}
       <label>Reason<textarea className="reason-input" rows={3} value={advanceReason} onChange={(e) => setAdvanceReason(e.target.value)} /></label>
       <div className="modal-actions">
         <button className="button button-outline" onClick={() => setShowAdvance(false)}>Cancel</button>
