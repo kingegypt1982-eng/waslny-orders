@@ -11,6 +11,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wasalny_orders/core/api_client.dart';
 import 'package:wasalny_orders/core/location_service.dart';
+import 'package:wasalny_orders/core/routing_service.dart';
 import 'package:wasalny_orders/core/url_opener.dart';
 import 'package:wasalny_orders/screens/captain_trip_screen.dart';
 
@@ -33,27 +34,31 @@ void main() {
     expect(find.byKey(const ValueKey('trip-release-button')), findsNothing);
   });
 
-  testWidgets('pickup proof uploads the photo and starts delivery automatically', (
-    tester,
-  ) async {
-    final api = _FakeTripApi(await _preferences(), _order('ARRIVED_AT_PICKUP'));
-    await _pumpTrip(tester, api, proof: _fakeProof());
+  testWidgets(
+    'pickup proof uploads the photo and starts delivery automatically',
+    (tester) async {
+      final api = _FakeTripApi(
+        await _preferences(),
+        _order('ARRIVED_AT_PICKUP'),
+      );
+      await _pumpTrip(tester, api, proof: _fakeProof());
 
-    await tester.tap(find.text('استلمت الأوردر'));
-    await tester.pump();
-    expect(find.text('استلام الأوردر'), findsOneWidget);
+      await tester.tap(find.text('استلمت الأوردر'));
+      await tester.pump();
+      expect(find.text('استلام الأوردر'), findsOneWidget);
 
-    await tester.tap(find.text('تصوير ورفع صورة الاستلام'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 50));
+      await tester.tap(find.text('تصوير ورفع صورة الاستلام'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
 
-    expect(api.uploadPaths, ['/orders/o1/proof/pickup']);
-    expect(
-      api.patchCalls.where((call) => call['status'] == 'ON_THE_WAY'),
-      hasLength(1),
-    );
-    expect(find.text('التوجه لموقع التسليم'), findsOneWidget);
-  });
+      expect(api.uploadPaths, ['/orders/o1/proof/pickup']);
+      expect(
+        api.patchCalls.where((call) => call['status'] == 'ON_THE_WAY'),
+        hasLength(1),
+      );
+      expect(find.text('التوجه لموقع التسليم'), findsOneWidget);
+    },
+  );
 
   testWidgets('failed automatic start leaves a retryable picked-up stage', (
     tester,
@@ -69,7 +74,10 @@ void main() {
     await tester.pump(const Duration(milliseconds: 50));
 
     expect(api.uploadPaths, ['/orders/o1/proof/pickup']);
-    expect(api.patchCalls.where((call) => call['status'] == 'ON_THE_WAY'), hasLength(1));
+    expect(
+      api.patchCalls.where((call) => call['status'] == 'ON_THE_WAY'),
+      hasLength(1),
+    );
     expect(find.text('تم استلام الأوردر'), findsOneWidget);
     expect(find.text('ابدأ التوصيل'), findsOneWidget);
 
@@ -77,7 +85,10 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
 
-    expect(api.patchCalls.where((call) => call['status'] == 'ON_THE_WAY'), hasLength(2));
+    expect(
+      api.patchCalls.where((call) => call['status'] == 'ON_THE_WAY'),
+      hasLength(2),
+    );
     expect(find.text('التوجه لموقع التسليم'), findsOneWidget);
   });
 
@@ -152,44 +163,45 @@ void main() {
     expect(find.text('قيّم رحلتك'), findsOneWidget);
   });
 
-  testWidgets('captain rating button is disabled while the request is in flight', (
-    tester,
-  ) async {
-    final api = _FakeTripApi(await _preferences(), _order('DELIVERED'))
-      ..ratingCompleter = Completer<Map<String, dynamic>>();
-    await _pumpTrip(tester, api);
+  testWidgets(
+    'captain rating button is disabled while the request is in flight',
+    (tester) async {
+      final api = _FakeTripApi(await _preferences(), _order('DELIVERED'))
+        ..ratingCompleter = Completer<Map<String, dynamic>>();
+      await _pumpTrip(tester, api);
 
-    await tester.tap(find.byKey(const ValueKey('rating-star-4')));
-    await tester.enterText(
-      find.byKey(const ValueKey('rating-comment-field')),
-      'جيد',
-    );
-    await tester.tap(find.byKey(const ValueKey('submit-rating-button')));
-    await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('rating-star-4')));
+      await tester.enterText(
+        find.byKey(const ValueKey('rating-comment-field')),
+        'جيد',
+      );
+      await tester.tap(find.byKey(const ValueKey('submit-rating-button')));
+      await tester.pump();
 
-    expect(api.ratingPosts, hasLength(1));
-    expect(api.ratingPosts.single, {'stars': 4, 'comment': 'جيد'});
-    expect(
-      tester
-          .widget<ElevatedButton>(
-            find.byKey(const ValueKey('submit-rating-button')),
-          )
-          .onPressed,
-      isNull,
-    );
-    await tester.tap(
-      find.byKey(const ValueKey('submit-rating-button')),
-      warnIfMissed: false,
-    );
-    await tester.pump();
-    expect(api.ratingPosts, hasLength(1));
+      expect(api.ratingPosts, hasLength(1));
+      expect(api.ratingPosts.single, {'stars': 4, 'comment': 'جيد'});
+      expect(
+        tester
+            .widget<ElevatedButton>(
+              find.byKey(const ValueKey('submit-rating-button')),
+            )
+            .onPressed,
+        isNull,
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('submit-rating-button')),
+        warnIfMissed: false,
+      );
+      await tester.pump();
+      expect(api.ratingPosts, hasLength(1));
 
-    api.ratingCompleter!.complete({});
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 50));
-    expect(find.text('تقييمك لهذه الرحلة'), findsOneWidget);
-    expect(find.text('4 من 5'), findsOneWidget);
-  });
+      api.ratingCompleter!.complete({});
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.text('تقييمك لهذه الرحلة'), findsOneWidget);
+      expect(find.text('4 من 5'), findsOneWidget);
+    },
+  );
 
   testWidgets('captain 409 hides the rating card without an error', (
     tester,
@@ -295,7 +307,9 @@ void main() {
     expect(opened.last.path, '01000000000');
   });
 
-  testWidgets('polling detects cancellation and leaves the trip', (tester) async {
+  testWidgets('polling detects cancellation and leaves the trip', (
+    tester,
+  ) async {
     final api = _FakeTripApi(await _preferences(), _order('ACCEPTED'));
     final router = GoRouter(
       initialLocation: '/captain/trip/o1',
@@ -332,10 +346,8 @@ Future<SharedPreferences> _preferences() async {
   return SharedPreferences.getInstance();
 }
 
-TripProofPhoto _fakeProof() => TripProofPhoto(
-      Uint8List.fromList(const [1, 2, 3]),
-      'proof.jpg',
-    );
+TripProofPhoto _fakeProof() =>
+    TripProofPhoto(Uint8List.fromList(const [1, 2, 3]), 'proof.jpg');
 
 Map<String, dynamic> _order(String status) => {
   'id': 'o1',
@@ -371,6 +383,9 @@ Future<void> _pumpTrip(
   final overrides = <Override>[
     preferencesProvider.overrideWithValue(api.preferences),
     apiClientProvider.overrideWithValue(api),
+    // ETA is a read-only routing dependency; stub it so the behavioural
+    // assertions below never hit the network or pollute the API call log.
+    routingClientProvider.overrideWithValue(_FakeRoutingClient()),
   ];
   if (locationService != null) {
     overrides.add(locationServiceProvider.overrideWithValue(locationService));
@@ -379,9 +394,7 @@ Future<void> _pumpTrip(
     overrides.add(urlOpenerProvider.overrideWithValue(urlOpener));
   }
   if (proof != null) {
-    overrides.add(
-      tripProofPickerProvider.overrideWithValue(() async => proof),
-    );
+    overrides.add(tripProofPickerProvider.overrideWithValue(() async => proof));
   }
   await tester.pumpWidget(
     ProviderScope(
@@ -401,6 +414,26 @@ class _FixedLocationService implements LocationService {
 
   @override
   Future<LocationResult> current() async => LocationResult.ok(point);
+}
+
+class _FakeRoutingClient implements RoutingClient {
+  @override
+  Future<RoutePreview> preview(LatLng pickup, LatLng dropoff) async =>
+      RoutePreview(
+        points: [pickup, dropoff],
+        distanceMeters: 2400,
+        durationSeconds: 300,
+        approximate: true,
+      );
+
+  @override
+  Future<String?> reverse(LatLng point) async => null;
+
+  @override
+  Future<List<Map<String, dynamic>>> search(
+    String query, {
+    LatLng? near,
+  }) async => const [];
 }
 
 class _FakeTripApi extends ApiClient {
@@ -453,7 +486,9 @@ class _FakeTripApi extends ApiClient {
   @override
   Future<Map<String, dynamic>> post(String path, {Object? data}) async {
     postPaths.add(path);
-    final body = data is Map ? Map<String, dynamic>.from(data) : <String, dynamic>{};
+    final body = data is Map
+        ? Map<String, dynamic>.from(data)
+        : <String, dynamic>{};
     postData.add(body);
     if (path.endsWith('/rating')) {
       ratingPosts.add(body);
