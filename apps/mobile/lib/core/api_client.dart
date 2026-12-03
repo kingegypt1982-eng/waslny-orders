@@ -258,10 +258,21 @@ class ApiClient {
   /// The server answers those in English ("You already have a pending advance
   /// request"), which must never reach the captain, so every branch here is a
   /// fixed translated string keyed on the HTTP status alone.
+  ///
+  /// The eligibility gate is the one exception: it answers 403 with a ready
+  /// Arabic explanation (missing trips / required top-up), so that text is
+  /// kept as-is instead of replacing it with the generic "inactive account"
+  /// message.
   static String advanceErrorMessage(Object error) {
     if (error is DioException) {
       final status = error.response?.statusCode;
       if (status == 403) {
+        final body = error.response?.data;
+        final raw = body is Map ? body['message'] : null;
+        final text = raw is String ? raw.trim() : '';
+        if (text.isNotEmpty && RegExp(r'[\u0600-\u06FF]').hasMatch(text)) {
+          return text;
+        }
         return 'حسابك غير نشط حاليًا؛ لا يمكن طلب السلفة. تواصل مع الإدارة.';
       }
       if (status == 409) {

@@ -589,6 +589,127 @@ void main() {
     );
   });
 
+  testWidgets('disables the request button until the required trips are done', (
+    tester,
+  ) async {
+    final api = _WalletApi(await _preferences())
+      ..profile = {'status': 'ACTIVE'}
+      ..advances = _limits(
+        availableNow: 200,
+        openTotal: 0,
+        eligible: false,
+        completedTrips: 3,
+        requiredTrips: 35,
+        requiresTopUp: false,
+        hasSuccessfulTopUp: false,
+        ineligibleReason:
+            'أكملت 3 من 35 رحلة. تحتاج إلى إكمال 32 رحلة أخرى قبل طلب السلفة.',
+      );
+    await _pumpWallet(tester, api);
+
+    expect(_requestButton(tester).onPressed, isNull);
+    expect(find.text('Completed 3 of 35 trips'), findsOneWidget);
+  });
+
+  testWidgets('requires one successful top-up before requesting an advance', (
+    tester,
+  ) async {
+    final api = _WalletApi(await _preferences())
+      ..profile = {'status': 'ACTIVE'}
+      ..advances = _limits(
+        availableNow: 200,
+        openTotal: 0,
+        eligible: false,
+        completedTrips: 35,
+        requiredTrips: 35,
+        requiresTopUp: true,
+        hasSuccessfulTopUp: false,
+      );
+    await _pumpWallet(tester, api);
+
+    expect(_requestButton(tester).onPressed, isNull);
+    expect(find.text('Top up your wallet once first'), findsOneWidget);
+  });
+
+  testWidgets('enables the request button when the captain is eligible', (
+    tester,
+  ) async {
+    final api = _WalletApi(await _preferences())
+      ..profile = {'status': 'ACTIVE'}
+      ..advances = _limits(
+        availableNow: 200,
+        openTotal: 0,
+        eligible: true,
+        completedTrips: 40,
+        requiredTrips: 35,
+        requiresTopUp: false,
+        hasSuccessfulTopUp: false,
+      );
+    await _pumpWallet(tester, api);
+
+    expect(_requestButton(tester).onPressed, isNotNull);
+    expect(find.text('Completed 40 of 35 trips'), findsNothing);
+    expect(find.text('Top up your wallet once first'), findsNothing);
+  });
+
+  testWidgets('shows the Arabic eligibility reason from a 403', (tester) async {
+    appLanguage.value = 'ar';
+    addTearDown(() => appLanguage.value = 'en');
+    final api = _WalletApi(await _preferences())
+      ..profile = {'status': 'ACTIVE'}
+      ..advances = _limits(availableNow: 200, openTotal: 0);
+    await _pumpWallet(tester, api);
+
+    await tester.tap(find.text('طلب سلفة'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, '100');
+    await tester.tap(find.text('لا توجد نقطة شحن قريبة'));
+    await tester.pump();
+
+    const serverReason =
+        'أكملت 3 من 35 رحلة. تحتاج إلى إكمال 32 رحلة أخرى قبل طلب السلفة.';
+    api.advanceRequestError = _serverError(403, serverReason);
+    await tester.tap(find.text('إرسال الطلب'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(find.text(serverReason), findsOneWidget);
+    expect(
+      find.text('حسابك غير نشط حاليًا؛ لا يمكن طلب السلفة. تواصل مع الإدارة.'),
+      findsNothing,
+    );
+    expect(api.advanceRequestCount, 0);
+  });
+
+  testWidgets('renders the trip progress in Arabic beside the button', (
+    tester,
+  ) async {
+    appLanguage.value = 'ar';
+    addTearDown(() => appLanguage.value = 'en');
+    final api = _WalletApi(await _preferences())
+      ..profile = {'status': 'ACTIVE'}
+      ..advances = _limits(
+        availableNow: 200,
+        openTotal: 0,
+        eligible: false,
+        completedTrips: 3,
+        requiredTrips: 35,
+        requiresTopUp: false,
+        hasSuccessfulTopUp: false,
+      );
+    await _pumpWallet(tester, api);
+
+    expect(find.text('أتمّ 3 من 35 رحلة'), findsOneWidget);
+    expect(
+      tester
+          .widget<OutlinedButton>(
+            find.widgetWithText(OutlinedButton, 'طلب سلفة'),
+          )
+          .onPressed,
+      isNull,
+    );
+  });
+
   testWidgets('renders the whole advance flow in Arabic', (tester) async {
     appLanguage.value = 'ar';
     addTearDown(() => appLanguage.value = 'en');
@@ -696,12 +817,24 @@ Map<String, dynamic> _limits({
   Object openTotal = 0,
   Object maxOpen = 400,
   List<dynamic> items = const [],
+  bool? eligible,
+  int? completedTrips,
+  int? requiredTrips,
+  bool? requiresTopUp,
+  bool? hasSuccessfulTopUp,
+  String? ineligibleReason,
 }) => {
   'items': items,
   'perAdvanceMax': 200,
   'maxOpenTotal': maxOpen,
   'openAdvanceTotal': openTotal,
   'availableNow': availableNow,
+  'eligible': eligible,
+  'completedTrips': completedTrips,
+  'requiredTrips': requiredTrips,
+  'requiresTopUp': requiresTopUp,
+  'hasSuccessfulTopUp': hasSuccessfulTopUp,
+  'ineligibleReason': ineligibleReason,
 };
 
 /// A server answer whose message is English on purpose: the UI must never

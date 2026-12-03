@@ -3258,6 +3258,33 @@ class _WalletScreenState extends ConsumerState<WalletScreen>
         en: 'Could not load your advance limit. Check your connection and try again.',
       );
     }
+    // Server-side eligibility gate: a new captain must finish the configured
+    // number of trips (and, optionally, one successful top-up) before the
+    // request button works. A payload without the field (older server) is
+    // treated as eligible so the button keeps its previous behaviour.
+    if (_limits!['eligible'] == false) {
+      final completedTrips = asInt(_limits!['completedTrips']);
+      final requiredTrips = asInt(_limits!['requiredTrips']);
+      if (requiredTrips > 0 && completedTrips < requiredTrips) {
+        return tr(
+          ar: 'أتمّ $completedTrips من $requiredTrips رحلة',
+          en: 'Completed $completedTrips of $requiredTrips trips',
+        );
+      }
+      if (asBool(_limits!['requiresTopUp']) &&
+          !asBool(_limits!['hasSuccessfulTopUp'])) {
+        return tr(
+          ar: 'يلزم شحن الرصيد مرة واحدة أولًا',
+          en: 'Top up your wallet once first',
+        );
+      }
+      final reason = _limits!['ineligibleReason'];
+      if (reason is String && reason.trim().isNotEmpty) return reason.trim();
+      return tr(
+        ar: 'لم تستوفِ شروط طلب السلفة بعد.',
+        en: 'You are not eligible to request an advance yet.',
+      );
+    }
     if (_availableNow <= 0) {
       return tr(
         ar: 'الحد المتاح للسلفة حاليًا هو صفر.',
