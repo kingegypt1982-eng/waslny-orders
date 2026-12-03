@@ -6,9 +6,9 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:permission_handler/permission_handler.dart';
 
 import '../core/api_client.dart';
+import '../core/app_settings_service.dart';
 import '../core/fcm_service.dart';
 import '../core/texts.dart';
 import 'set_password.dart';
@@ -447,7 +447,7 @@ class _NotificationDiagnosticsState
           if (_canOpenSettings) ...[
             const SizedBox(height: 4),
             TextButton.icon(
-              onPressed: () => openAppSettings(),
+              onPressed: AppSettingsService.openAppSettings,
               icon: const Icon(Icons.settings_rounded, size: 18),
               label: Text(
                 tr(ar: 'فتح إعدادات التطبيق', en: 'Open app settings'),

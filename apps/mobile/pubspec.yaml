@@ -56,7 +56,6 @@ dependencies:
   firebase_database: ^11.3.10
   riverpod_annotation: ^2.6.1
   package_info_plus: ^9.0.1
-  permission_handler: ^13.0.2
 
 dev_dependencies:
   flutter_test:

@@ -5,10 +5,10 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'core/api_client.dart';
 import 'core/app_update.dart';
+import 'core/app_settings_service.dart';
 import 'core/chat_config.dart';
 import 'core/fcm_service.dart';
 import 'core/firebase_bootstrap.dart';
@@ -331,7 +331,7 @@ Future<void> _showNotificationDeniedDialog(BuildContext context) async {
     ),
   );
   if (openSettings == true) {
-    await openAppSettings();
+    await AppSettingsService.openAppSettings();
   }
 }
 

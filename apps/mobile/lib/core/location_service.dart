@@ -5,6 +5,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
 
+import 'app_settings_service.dart';
+
 /// Reasons a position could not be resolved, so the UI can explain the problem
 /// instead of quietly falling back to a fixed city centre.
 enum LocationFailure {
@@ -44,7 +46,7 @@ abstract class LocationService {
   Future<LocationResult> current();
 
   /// Opens the OS settings so a permanently denied permission can be restored.
-  static Future<bool> openSettings() => Geolocator.openAppSettings();
+  static Future<bool> openSettings() => AppSettingsService.openAppSettings();
 
   /// Arabic, user-facing explanation for [failure].
   static String message(LocationFailure failure) => switch (failure) {
@@ -82,16 +84,16 @@ class GeolocatorLocationService implements LocationService {
         return const LocationResult.failed(LocationFailure.permissionDenied);
       }
       if (permission == LocationPermission.deniedForever) {
-        return const LocationResult.failed(LocationFailure.permissionDeniedForever);
+        return const LocationResult.failed(
+          LocationFailure.permissionDeniedForever,
+        );
       }
 
       try {
         final position = await Geolocator.getCurrentPosition(
           locationSettings: _settings,
         );
-        return LocationResult.ok(
-          LatLng(position.latitude, position.longitude),
-        );
+        return LocationResult.ok(LatLng(position.latitude, position.longitude));
       } on TimeoutException {
         // A stale fix is still the device's own position, never a constant.
         final last = await Geolocator.getLastKnownPosition();
