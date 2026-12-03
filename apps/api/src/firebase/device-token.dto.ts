@@ -28,3 +28,14 @@ export class ClearDeviceTokenDto {
   @IsString()
   token?: string;
 }
+
+/**
+ * Diagnostic lookup used by the profile screen: reports whether the token
+ * currently held by this device is registered for the signed-in account.
+ */
+export class DeviceTokenStatusDto {
+  @Transform(trim)
+  @IsString()
+  @IsNotEmpty()
+  token: string;
+}

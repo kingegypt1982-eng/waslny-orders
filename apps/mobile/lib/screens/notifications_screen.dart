@@ -69,7 +69,9 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
   /// current role. `extra.route` is respected when a future producer sends it.
   String? _routeFor(Map<String, dynamic> item) {
     final metadata = item['metadata'];
-    final meta = metadata is Map ? Map<String, dynamic>.from(metadata) : <String, dynamic>{};
+    final meta = metadata is Map
+        ? Map<String, dynamic>.from(metadata)
+        : <String, dynamic>{};
     final role = ref.read(sessionProvider)?['role']?.toString().toUpperCase();
     final isCaptain = role == 'CAPTAIN';
     final screen = meta['screen']?.toString().toUpperCase();
@@ -112,9 +114,18 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
         : <String, dynamic>{};
     if (meta['screen']?.toString().toUpperCase() == 'APP_UPDATE') {
       if (mounted) {
-        await ref
-            .read(appUpdateServiceProvider)
-            .checkAndPrompt(context, ignoreDismissed: true);
+        final downloadUrl = meta['downloadUrl']?.toString();
+        final version = meta['version']?.toString();
+        final service = ref.read(appUpdateServiceProvider);
+        if (downloadUrl != null && downloadUrl.trim().isNotEmpty) {
+          await service.showFromNotification(
+            context,
+            version: version,
+            downloadUrl: downloadUrl,
+          );
+        } else {
+          await service.checkAndPrompt(context, ignoreDismissed: true);
+        }
       }
       return;
     }
@@ -262,7 +273,8 @@ class _NotificationTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final unread = item['readAt'] == null;
     final metadata = item['metadata'];
-    final hasLink = metadata is Map &&
+    final hasLink =
+        metadata is Map &&
         (metadata['orderId']?.toString().isNotEmpty == true ||
             metadata['screen']?.toString().isNotEmpty == true ||
             metadata['route']?.toString().isNotEmpty == true);

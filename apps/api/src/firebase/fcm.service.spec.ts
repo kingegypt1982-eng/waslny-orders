@@ -16,15 +16,65 @@ const order = {
 };
 
 const captains = [
-  { userId: 'inactive', fcmToken: 'TOKEN-INACTIVE', status: 'SUSPENDED', isOnline: true, serviceRadiusKm: '10', lastLat: 0, lastLng: 0 },
-  { userId: 'no-token', fcmToken: null, status: 'ACTIVE', isOnline: true, serviceRadiusKm: '10', lastLat: 0, lastLng: 0 },
-  { userId: 'offline', fcmToken: 'TOKEN-OFFLINE', status: 'ACTIVE', isOnline: false, serviceRadiusKm: '10', lastLat: 0, lastLng: 0 },
-  { userId: 'no-wallet', fcmToken: 'TOKEN-NO-WALLET', status: 'ACTIVE', isOnline: true, serviceRadiusKm: '10', lastLat: 0, lastLng: 0 },
-  { userId: 'far', fcmToken: 'TOKEN-FAR', status: 'ACTIVE', isOnline: true, serviceRadiusKm: '1', lastLat: 10, lastLng: 10 },
-  { userId: 'ready', fcmToken: 'TOKEN-READY', status: 'ACTIVE', isOnline: true, serviceRadiusKm: '10', lastLat: 0.001, lastLng: 0.001 },
+  {
+    userId: 'inactive',
+    fcmToken: 'TOKEN-INACTIVE',
+    status: 'SUSPENDED',
+    isOnline: true,
+    serviceRadiusKm: '10',
+    lastLat: 0,
+    lastLng: 0,
+  },
+  {
+    userId: 'no-token',
+    fcmToken: null,
+    status: 'ACTIVE',
+    isOnline: true,
+    serviceRadiusKm: '10',
+    lastLat: 0,
+    lastLng: 0,
+  },
+  {
+    userId: 'offline',
+    fcmToken: 'TOKEN-OFFLINE',
+    status: 'ACTIVE',
+    isOnline: false,
+    serviceRadiusKm: '10',
+    lastLat: 0,
+    lastLng: 0,
+  },
+  {
+    userId: 'no-wallet',
+    fcmToken: 'TOKEN-NO-WALLET',
+    status: 'ACTIVE',
+    isOnline: true,
+    serviceRadiusKm: '10',
+    lastLat: 0,
+    lastLng: 0,
+  },
+  {
+    userId: 'far',
+    fcmToken: 'TOKEN-FAR',
+    status: 'ACTIVE',
+    isOnline: true,
+    serviceRadiusKm: '1',
+    lastLat: 10,
+    lastLng: 10,
+  },
+  {
+    userId: 'ready',
+    fcmToken: 'TOKEN-READY',
+    status: 'ACTIVE',
+    isOnline: true,
+    serviceRadiusKm: '10',
+    lastLat: 0.001,
+    lastLng: 0.001,
+  },
 ];
 
-const allTokens = captains.map((captain) => captain.fcmToken).filter(Boolean) as string[];
+const allTokens = captains
+  .map((captain) => captain.fcmToken)
+  .filter(Boolean) as string[];
 
 describe('FcmService.notifyEligibleCaptains', () => {
   let service: FcmService;
@@ -35,11 +85,15 @@ describe('FcmService.notifyEligibleCaptains', () => {
   beforeEach(() => {
     prismaMock = {
       order: { findUnique: jest.fn().mockResolvedValue(order) },
-      pricingSettings: { findUnique: jest.fn().mockResolvedValue({ minimumWalletBalance: '0' }) },
+      pricingSettings: {
+        findUnique: jest.fn().mockResolvedValue({ minimumWalletBalance: '0' }),
+      },
       captainProfile: {
         findMany: jest.fn().mockResolvedValue(captains),
         findUnique: jest.fn().mockImplementation(async ({ where }: any) => {
-          const found = captains.find((captain) => captain.userId === where.userId);
+          const found = captains.find(
+            (captain) => captain.userId === where.userId,
+          );
           return found
             ? {
                 fcmToken: found.fcmToken,
@@ -52,18 +106,31 @@ describe('FcmService.notifyEligibleCaptains', () => {
         update: jest.fn().mockResolvedValue({}),
       },
       wallet: {
-        findUnique: jest.fn().mockImplementation(async ({ where }: any) =>
-          where.userId === 'no-wallet' ? null : { balance: '100' },
-        ),
+        findUnique: jest
+          .fn()
+          .mockImplementation(async ({ where }: any) =>
+            where.userId === 'no-wallet' ? null : { balance: '100' },
+          ),
       },
     };
     firebaseMock = { sendNotification: jest.fn().mockResolvedValue(undefined) };
-    service = new FcmService(prismaMock as PrismaService, firebaseMock as FirebaseService);
+    service = new FcmService(
+      prismaMock as PrismaService,
+      firebaseMock as FirebaseService,
+    );
 
-    logSpy = jest.spyOn((service as any).logger, 'log').mockImplementation(() => undefined);
-    jest.spyOn((service as any).logger, 'debug').mockImplementation(() => undefined);
-    jest.spyOn((service as any).logger, 'error').mockImplementation(() => undefined);
-    jest.spyOn((service as any).logger, 'warn').mockImplementation(() => undefined);
+    logSpy = jest
+      .spyOn((service as any).logger, 'log')
+      .mockImplementation(() => undefined);
+    jest
+      .spyOn((service as any).logger, 'debug')
+      .mockImplementation(() => undefined);
+    jest
+      .spyOn((service as any).logger, 'error')
+      .mockImplementation(() => undefined);
+    jest
+      .spyOn((service as any).logger, 'warn')
+      .mockImplementation(() => undefined);
   });
 
   afterEach(() => jest.restoreAllMocks());
@@ -89,7 +156,9 @@ describe('FcmService.notifyEligibleCaptains', () => {
   });
 
   it('does not fail the whole dispatch when one FCM send rejects', async () => {
-    firebaseMock.sendNotification.mockRejectedValueOnce(new Error('fcm unavailable'));
+    firebaseMock.sendNotification.mockRejectedValueOnce(
+      new Error('fcm unavailable'),
+    );
 
     await expect(service.notifyEligibleCaptains('o1')).resolves.toBe(0);
 
@@ -116,18 +185,23 @@ describe('FcmService device tokens', () => {
       deviceToken: {
         findUnique: jest.fn().mockResolvedValue(null),
         deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+        count: jest.fn().mockResolvedValue(1),
       },
       captainProfile: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
-      $transaction: jest.fn(async (callback: (client: any) => Promise<unknown>) =>
-        callback(tx),
+      $transaction: jest.fn(
+        async (callback: (client: any) => Promise<unknown>) => callback(tx),
       ),
     };
     service = new FcmService(
       prismaMock as PrismaService,
       {} as FirebaseService,
     );
-    jest.spyOn((service as any).logger, 'log').mockImplementation(() => undefined);
-    jest.spyOn((service as any).logger, 'warn').mockImplementation(() => undefined);
+    jest
+      .spyOn((service as any).logger, 'log')
+      .mockImplementation(() => undefined);
+    jest
+      .spyOn((service as any).logger, 'warn')
+      .mockImplementation(() => undefined);
   });
 
   afterEach(() => jest.restoreAllMocks());
@@ -170,6 +244,24 @@ describe('FcmService device tokens', () => {
       where: { userId: 'captain-1', fcmToken: 'device-token' },
       data: { fcmToken: null },
     });
+  });
+
+  it('reports a token as registered only for the owning user', async () => {
+    await expect(
+      service.isDeviceTokenRegistered('captain-1', ' device-token '),
+    ).resolves.toBe(true);
+    expect(prismaMock.deviceToken.count).toHaveBeenCalledWith({
+      where: { userId: 'captain-1', token: 'device-token' },
+    });
+
+    prismaMock.deviceToken.count.mockResolvedValue(0);
+    await expect(
+      service.isDeviceTokenRegistered('captain-1', 'device-token'),
+    ).resolves.toBe(false);
+
+    await expect(
+      service.isDeviceTokenRegistered('captain-1', '   '),
+    ).resolves.toBe(false);
   });
 
   it('clears every device for a legacy logout without a token', async () => {

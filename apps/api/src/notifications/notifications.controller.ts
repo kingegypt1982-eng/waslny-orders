@@ -13,6 +13,7 @@ import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import {
   ClearDeviceTokenDto,
   DeviceTokenDto,
+  DeviceTokenStatusDto,
 } from '../firebase/device-token.dto';
 import { FcmService } from '../firebase/fcm.service';
 import { NotificationsService } from './notifications.service';
@@ -50,6 +51,20 @@ export class NotificationsController {
     return { registered: true };
   }
 
+  /**
+   * Profile diagnostics: is the token currently on this device registered for
+   * this account? The raw token is only compared, never returned.
+   */
+  @Post('device-token/status')
+  async deviceTokenStatus(
+    @CurrentUser() user: { id: string },
+    @Body() body: DeviceTokenStatusDto,
+  ) {
+    return {
+      registered: await this.fcm.isDeviceTokenRegistered(user.id, body.token),
+    };
+  }
+
   @Post('device-token/clear')
   async clearDeviceToken(
     @CurrentUser() user: { id: string },
@@ -63,7 +78,10 @@ export class NotificationsController {
     return this.notifications.markAllRead(user.id);
   }
 
-  @Patch(':id/read') read(@CurrentUser() user: { id: string }, @Param('id') id: string) {
+  @Patch(':id/read') read(
+    @CurrentUser() user: { id: string },
+    @Param('id') id: string,
+  ) {
     return this.notifications.markRead(user.id, id);
   }
 }

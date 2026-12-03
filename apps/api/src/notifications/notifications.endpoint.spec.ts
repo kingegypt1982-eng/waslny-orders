@@ -21,16 +21,32 @@ describe('Device token endpoints', () => {
   const fcm = {
     registerFcmToken: jest.fn().mockResolvedValue(undefined),
     clearFcmToken: jest.fn().mockResolvedValue(undefined),
+    isDeviceTokenRegistered: jest.fn().mockResolvedValue(true),
   };
 
   beforeAll(async () => {
     process.env.JWT_SECRET = 'unit-test-secret';
     const users: Record<string, any> = {
-      client: { id: 'client', role: 'CLIENT', email: 'u@x.com', name: 'Client', suspendedAt: null },
-      captain: { id: 'captain', role: 'CAPTAIN', email: 'c@x.com', name: 'Captain', suspendedAt: null },
+      client: {
+        id: 'client',
+        role: 'CLIENT',
+        email: 'u@x.com',
+        name: 'Client',
+        suspendedAt: null,
+      },
+      captain: {
+        id: 'captain',
+        role: 'CAPTAIN',
+        email: 'c@x.com',
+        name: 'Captain',
+        suspendedAt: null,
+      },
     };
     const module = await Test.createTestingModule({
-      imports: [PassportModule, JwtModule.register({ secret: 'unit-test-secret' })],
+      imports: [
+        PassportModule,
+        JwtModule.register({ secret: 'unit-test-secret' }),
+      ],
       controllers: [NotificationsController],
       providers: [
         JwtStrategy,
@@ -49,7 +65,11 @@ describe('Device token endpoints', () => {
     app = module.createNestApplication();
     app.setGlobalPrefix('api/v1');
     app.useGlobalPipes(
-      new ValidationPipe({ whitelist: true, transform: true, forbidNonWhitelisted: true }),
+      new ValidationPipe({
+        whitelist: true,
+        transform: true,
+        forbidNonWhitelisted: true,
+      }),
     );
     await app.init();
     jwt = module.get(JwtService);
@@ -71,7 +91,11 @@ describe('Device token endpoints', () => {
       .set('Authorization', `Bearer ${token}`)
       .send({ token: ' device-1 ', platform: 'android' })
       .expect(201);
-    expect(fcm.registerFcmToken).toHaveBeenCalledWith('client', 'device-1', 'android');
+    expect(fcm.registerFcmToken).toHaveBeenCalledWith(
+      'client',
+      'device-1',
+      'android',
+    );
 
     await request(app.getHttpServer())
       .post('/api/v1/notifications/device-token/clear')
@@ -96,7 +120,32 @@ describe('Device token endpoints', () => {
       .set('Authorization', `Bearer ${token}`)
       .send({ token: 'device-2' })
       .expect(201);
-    expect(fcm.registerFcmToken).toHaveBeenCalledWith('captain', 'device-2', undefined);
+    expect(fcm.registerFcmToken).toHaveBeenCalledWith(
+      'captain',
+      'device-2',
+      undefined,
+    );
+  });
+
+  it('reports whether the current device token is registered', async () => {
+    const token = await jwt.signAsync({ sub: 'client', role: 'CLIENT' });
+
+    await request(app.getHttpServer())
+      .post('/api/v1/notifications/device-token/status')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ token: ' device-1 ' })
+      .expect(201)
+      .expect({ registered: true });
+    expect(fcm.isDeviceTokenRegistered).toHaveBeenCalledWith(
+      'client',
+      'device-1',
+    );
+
+    await request(app.getHttpServer())
+      .post('/api/v1/notifications/device-token/status')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ token: '   ' })
+      .expect(400);
   });
 
   it('requires authentication', async () => {

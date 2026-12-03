@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'core/api_client.dart';
 import 'core/app_update.dart';
@@ -39,45 +40,40 @@ bool _fcmPromptShown = false;
 void bootstrap() {
   // A simple Arabic error screen instead of a white page on startup crashes.
   // Binding initialization must happen in the same zone that calls runApp.
-  runZonedGuarded(
-    () async {
-      WidgetsFlutterBinding.ensureInitialized();
-      FlutterError.onError = (details) {
-        FlutterError.presentError(details);
-        _showFatalScreen();
-      };
-      final preferences = await SharedPreferences.getInstance();
-      appLanguage.value = preferences.getString('app_language') == 'en'
-          ? 'en'
-          : 'ar';
+  runZonedGuarded(() async {
+    WidgetsFlutterBinding.ensureInitialized();
+    FlutterError.onError = (details) {
+      FlutterError.presentError(details);
+      _showFatalScreen();
+    };
+    final preferences = await SharedPreferences.getInstance();
+    appLanguage.value = preferences.getString('app_language') == 'en'
+        ? 'en'
+        : 'ar';
 
-      // The UI is drawn first; Firebase (when enabled) is initialized later,
-      // off the startup path, with its own timeout.
-      runApp(
-        ProviderScope(
-          overrides: [
-            preferencesProvider.overrideWithValue(preferences),
-          ],
-          child: const WasalnyApp(),
-        ),
-      );
+    // The UI is drawn first; Firebase (when enabled) is initialized later,
+    // off the startup path, with its own timeout.
+    runApp(
+      ProviderScope(
+        overrides: [preferencesProvider.overrideWithValue(preferences)],
+        child: const WasalnyApp(),
+      ),
+    );
 
-      if (kChatEnabled) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          unawaited(initializeChatFirebase());
-        });
-      }
+    if (kChatEnabled) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        unawaited(initializeChatFirebase());
+      });
+    }
 
-      // Capture a notification tap that launched a terminated app before
-      // any captain login, so the route survives until sign-in.
-      if (kFcmEnabled && !kIsWeb) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          unawaited(readInitialTripMessageOnStartup());
-        });
-      }
-    },
-    (_, _) => _showFatalScreen(),
-  );
+    // Capture a notification tap that launched a terminated app before
+    // any captain login, so the route survives until sign-in.
+    if (kFcmEnabled && !kIsWeb) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        unawaited(readInitialTripMessageOnStartup());
+      });
+    }
+  }, (_, _) => _showFatalScreen());
 }
 
 bool _fatalShown = false;
@@ -177,7 +173,8 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/new-order',
         builder: (context, state) {
           final extra = state.extra;
-          final category = state.uri.queryParameters['category'] ??
+          final category =
+              state.uri.queryParameters['category'] ??
               (extra is Map ? extra['category'] : null);
           return CreateOrderScreen(
             initialCategory: category is String ? category : null,
@@ -188,9 +185,8 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/order-review',
         builder: (context, state) {
           final extra = state.extra;
-          final payload = decodeRoutePayload(
-                state.uri.queryParameters['payload'],
-              ) ??
+          final payload =
+              decodeRoutePayload(state.uri.queryParameters['payload']) ??
               (extra is Map ? Map<String, dynamic>.from(extra) : null);
           final orderData = payload?['orderData'];
           final quote = payload?['quote'];
@@ -277,7 +273,6 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (context, state) =>
             SupportConversationScreen(ticketId: state.pathParameters['id']!),
       ),
-
     ],
   );
   return router;
@@ -285,8 +280,10 @@ final routerProvider = Provider<GoRouter>((ref) {
 
 /// Explains why the user needs notifications before asking the OS permission.
 /// Declining only disables chat/push; NestJS login, orders and wallet still work.
-Future<void> prepareFcmForUser(WidgetRef ref) async {
-  if (!kFcmEnabled || _fcmPromptShown) return;
+/// When the OS denies the request, a second Arabic dialog points to the app
+/// settings so the permission can be re-enabled without reinstalling.
+Future<void> prepareFcmForUser(WidgetRef ref, BuildContext? context) async {
+  if (!kFcmEnabled || kIsWeb || _fcmPromptShown) return;
   _fcmPromptShown = true;
   final completer = Completer<bool>();
   fcmPermissionRequest.value = completer;
@@ -294,8 +291,48 @@ Future<void> prepareFcmForUser(WidgetRef ref) async {
   fcmPermissionRequest.value = null;
   if (!accepted) return;
   final fcm = ref.read(fcmServiceProvider);
-  await fcm.initialize();
+  final granted = await fcm.initialize();
+  if (!granted) {
+    if (context != null && context.mounted) {
+      await _showNotificationDeniedDialog(context);
+    }
+    return;
+  }
   await fcm.registerTokenOnLogin();
+}
+
+Future<void> _showNotificationDeniedDialog(BuildContext context) async {
+  final openSettings = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) => Directionality(
+      textDirection: TextDirection.rtl,
+      child: AlertDialog(
+        title: Text(
+          tr(ar: 'الإشعارات غير مفعّلة', en: 'Notifications are off'),
+          style: const TextStyle(fontWeight: FontWeight.w800),
+        ),
+        content: Text(
+          tr(
+            ar: 'لن تصلك إشعارات الطلبات وردود الدعم حتى تفعّل الإشعارات من إعدادات التطبيق.',
+            en: 'Order alerts and support replies will not arrive until you enable notifications in the app settings.',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: Text(tr(ar: 'لاحقاً', en: 'Later')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: Text(tr(ar: 'فتح إعدادات التطبيق', en: 'Open app settings')),
+          ),
+        ],
+      ),
+    ),
+  );
+  if (openSettings == true) {
+    await openAppSettings();
+  }
 }
 
 /// Routes a tapped trip notification using its `orderId`. If no captain is
@@ -392,9 +429,7 @@ class _WasalnyAppState extends ConsumerState<WasalnyApp>
     _startupUpdateChecked = true;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
-      await ref
-          .read(appUpdateServiceProvider)
-          .checkAndPrompt(_dialogContext);
+      await ref.read(appUpdateServiceProvider).checkAndPrompt(_dialogContext);
       if (!mounted) return;
       await ref.read(fcmServiceProvider).registerTokenOnAppOpen();
       if (!mounted) return;
@@ -403,18 +438,84 @@ class _WasalnyAppState extends ConsumerState<WasalnyApp>
   }
 
   /// Consumes update prompts triggered by a notification tap or a foreground
-  /// message. Explicit taps ignore the "later" preference for that version.
+  /// message. An explicit tap ignores the "later" preference for that version
+  /// and prefers the download URL carried by the notification payload.
   void _consumeAppUpdatePrompt() {
     if (!mounted) return;
     final fromTap = initialAppUpdateTap.value;
     if (!fromTap) return;
     initialAppUpdateTap.value = false;
+    final payload = ref.read(fcmServiceProvider).consumePendingAppUpdate();
+    final downloadUrl = payload?['downloadUrl'];
+    if (downloadUrl != null && downloadUrl.isNotEmpty) {
+      unawaited(
+        ref
+            .read(appUpdateServiceProvider)
+            .showFromNotification(
+              _dialogContext,
+              version: payload?['version'],
+              downloadUrl: downloadUrl,
+            ),
+      );
+      return;
+    }
     unawaited(
       ref
           .read(appUpdateServiceProvider)
           .checkAndPrompt(_dialogContext, ignoreDismissed: true),
     );
   }
+
+  /// firebase_messaging does not display a system notification while the app
+  /// is foregrounded. Show a tappable Arabic banner instead; tapping it uses
+  /// the same routing as a background notification tap.
+  void _showForegroundBanner(RemoteMessage message) {
+    final type = message.data['type']?.toString() ?? '';
+    if (type == 'app_update') return; // handled by the update dialog
+    final title =
+        message.notification?.title ??
+        message.data['title']?.toString() ??
+        _foregroundTitle(type);
+    final body =
+        message.notification?.body ?? message.data['body']?.toString() ?? '';
+    final messenger = _fcmMessengerKey.currentState;
+    if (messenger == null) return;
+
+    SnackBarAction? action;
+    if (type == 'trip_alert' || type == 'trip_cancel') {
+      final orderId = message.data['orderId']?.toString();
+      if (orderId != null && orderId.isNotEmpty) {
+        action = SnackBarAction(
+          label: tr(ar: 'عرض الرحلة', en: 'View trip'),
+          onPressed: () => initialTripOrderId.value = orderId,
+        );
+      }
+    } else if (type == 'support_reply') {
+      final ticketId = message.data['ticketId']?.toString();
+      if (ticketId != null && ticketId.isNotEmpty) {
+        action = SnackBarAction(
+          label: tr(ar: 'فتح المحادثة', en: 'Open chat'),
+          onPressed: () => initialSupportTicketId.value = ticketId,
+        );
+      }
+    }
+
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text('$title\n$body'),
+        duration: const Duration(seconds: 6),
+        action: action,
+      ),
+    );
+  }
+
+  String _foregroundTitle(String type) => switch (type) {
+    'trip_alert' => tr(ar: 'طلب جديد متاح', en: 'New trip available'),
+    'trip_cancel' => tr(ar: 'تم إلغاء الطلب', en: 'Trip cancelled'),
+    'support_reply' => tr(ar: 'رد جديد من الدعم', en: 'New support reply'),
+    _ => tr(ar: 'إشعار جديد', en: 'New notification'),
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -428,7 +529,7 @@ class _WasalnyAppState extends ConsumerState<WasalnyApp>
         if (role == 'CAPTAIN' || role == 'CLIENT') {
           // NestJS login just completed: explain, then register the device
           // token so support replies can reach this device.
-          unawaited(prepareFcmForUser(ref));
+          unawaited(prepareFcmForUser(ref, _dialogContext));
         }
       } else if (previous != null && next == null) {
         // A future login should be able to ask/register again.
@@ -477,79 +578,70 @@ class _WasalnyAppState extends ConsumerState<WasalnyApp>
           return child!;
         },
         child: ValueListenableBuilder<Completer<bool>?>(
-        valueListenable: fcmPermissionRequest,
-        builder: (context, request, child) {
-        if (request == null) return child!;
-        return _FcmPermissionPrompt(request: request, child: child!);
-      },
-      child: ValueListenableBuilder<RemoteMessage?>(
-      valueListenable: ref.read(fcmServiceProvider).foregroundMessage,
-      builder: (context, message, child) {
-        if (kFcmEnabled && message != null && message.data['type'] == 'trip_alert') {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            final dataTitle = message.data['title']?.toString();
-            final dataBody = message.data['body']?.toString();
-            final title = message.notification?.title ?? dataTitle ?? 'طلب جديد متاح';
-            final body = message.notification?.body ?? dataBody ?? '';
-            _fcmMessengerKey.currentState?.showSnackBar(
-              SnackBar(
-                content: Text('$title\n$body'),
-                duration: const Duration(seconds: 6),
-              ),
-            );
-            // Clear so a later rebuild cannot reshow the same alert.
-            ref.read(fcmServiceProvider).foregroundMessage.value = null;
-          });
-        }
-        return child!;
-      },
-      child: ValueListenableBuilder<String>(
-        valueListenable: appLanguage,
-        builder: (context, language, _) => MaterialApp.router(
-          title: 'Wasalny Orders',
-          debugShowCheckedModeBanner: false,
-          scaffoldMessengerKey: _fcmMessengerKey,
-          builder: (context, child) => Directionality(
-            textDirection: language == 'ar'
-                ? TextDirection.rtl
-                : TextDirection.ltr,
-            child: child ?? const SizedBox.shrink(),
-          ),
-          theme: ThemeData(
-            useMaterial3: true,
-            colorScheme: ColorScheme.fromSeed(
-              seedColor: const Color(0xFF19785F),
-              surface: const Color(0xFFF7F8F5),
-            ),
-            scaffoldBackgroundColor: const Color(0xFFF7F8F5),
-            appBarTheme: const AppBarTheme(
-              backgroundColor: Color(0xFFF7F8F5),
-              foregroundColor: Color(0xFF22342B),
-              elevation: 0,
-            ),
-            inputDecorationTheme: InputDecorationTheme(
-              filled: true,
-              fillColor: Colors.white,
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(9),
-                borderSide: const BorderSide(color: Color(0xFFE6EBE6)),
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(9),
-                borderSide: const BorderSide(color: Color(0xFFE6EBE6)),
-              ),
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: 14,
-                vertical: 13,
+          valueListenable: fcmPermissionRequest,
+          builder: (context, request, child) {
+            if (request == null) return child!;
+            return _FcmPermissionPrompt(request: request, child: child!);
+          },
+          child: ValueListenableBuilder<RemoteMessage?>(
+            valueListenable: ref.read(fcmServiceProvider).foregroundMessage,
+            builder: (context, message, child) {
+              if (kFcmEnabled && message != null) {
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  _showForegroundBanner(message);
+                  // Clear so a later rebuild cannot reshow the same alert.
+                  ref.read(fcmServiceProvider).foregroundMessage.value = null;
+                });
+              }
+              return child!;
+            },
+            child: ValueListenableBuilder<String>(
+              valueListenable: appLanguage,
+              builder: (context, language, _) => MaterialApp.router(
+                title: 'Wasalny Orders',
+                debugShowCheckedModeBanner: false,
+                scaffoldMessengerKey: _fcmMessengerKey,
+                builder: (context, child) => Directionality(
+                  textDirection: language == 'ar'
+                      ? TextDirection.rtl
+                      : TextDirection.ltr,
+                  child: child ?? const SizedBox.shrink(),
+                ),
+                theme: ThemeData(
+                  useMaterial3: true,
+                  colorScheme: ColorScheme.fromSeed(
+                    seedColor: const Color(0xFF19785F),
+                    surface: const Color(0xFFF7F8F5),
+                  ),
+                  scaffoldBackgroundColor: const Color(0xFFF7F8F5),
+                  appBarTheme: const AppBarTheme(
+                    backgroundColor: Color(0xFFF7F8F5),
+                    foregroundColor: Color(0xFF22342B),
+                    elevation: 0,
+                  ),
+                  inputDecorationTheme: InputDecorationTheme(
+                    filled: true,
+                    fillColor: Colors.white,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(9),
+                      borderSide: const BorderSide(color: Color(0xFFE6EBE6)),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(9),
+                      borderSide: const BorderSide(color: Color(0xFFE6EBE6)),
+                    ),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 13,
+                    ),
+                  ),
+                ),
+                routerConfig: router,
               ),
             ),
           ),
-          routerConfig: router,
         ),
       ),
-    ),
-    ),
-    ),
     );
   }
 }
@@ -592,7 +684,9 @@ class _FcmPermissionPromptState extends State<_FcmPermissionPrompt> {
           ),
         ),
       );
-      if (!widget.request.isCompleted) widget.request.complete(accepted == true);
+      if (!widget.request.isCompleted) {
+        widget.request.complete(accepted == true);
+      }
     });
   }
 

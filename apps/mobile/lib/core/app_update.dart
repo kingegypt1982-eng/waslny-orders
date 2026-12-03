@@ -1,6 +1,6 @@
-import 'package:flutter/foundation.dart'
-    show defaultTargetPlatform, kIsWeb;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
@@ -161,6 +161,32 @@ class AppUpdateService {
     }
   }
 
+  /// Shows the update dialog from an APP_UPDATE push. The notification carries
+  /// the admin's download URL, so prefer it over a fresh settings fetch; if the
+  /// payload has no safe URL, fall back to the normal server check.
+  Future<void> showFromNotification(
+    BuildContext? context, {
+    String? version,
+    String? downloadUrl,
+  }) async {
+    if (context == null || !context.mounted) return;
+    final url = downloadUrl?.trim() ?? '';
+    if (!isSafeDownloadUrl(url)) {
+      await checkAndPrompt(context, ignoreDismissed: true);
+      return;
+    }
+    final info = AppVersionInfo(
+      latestVersion: version?.trim() ?? '',
+      minimumVersion: '',
+      downloadUrl: url,
+      releaseNotes: null,
+      updateAvailable: true,
+      updateRequired: false,
+      forceUpdateDisabled: true,
+    );
+    await _show(context, info, AppUpdatePrompt.optional);
+  }
+
   Future<String> currentVersion() async {
     try {
       final info = await PackageInfo.fromPlatform().timeout(
@@ -176,10 +202,13 @@ class AppUpdateService {
   Future<AppVersionInfo?> _fetch(String current) async {
     try {
       final platform = kIsWeb ? 'web' : defaultTargetPlatform.name;
-      final data = await _ref.read(apiClientProvider).getMap(
+      final data = await _ref
+          .read(apiClientProvider)
+          .getMap(
             '/app/version',
             query: {'version': current, 'platform': platform},
-          ).timeout(const Duration(seconds: 8));
+          )
+          .timeout(const Duration(seconds: 8));
       return AppVersionInfo.fromJson(data);
     } catch (_) {
       return null;
@@ -192,7 +221,8 @@ class AppUpdateService {
     AppUpdatePrompt prompt,
   ) async {
     final forced = prompt == AppUpdatePrompt.forced;
-    final downloadUrl = Uri.tryParse(info.downloadUrl ?? '');
+    final rawDownloadUrl = info.downloadUrl?.trim() ?? '';
+    final downloadUrl = Uri.tryParse(rawDownloadUrl);
     if (downloadUrl == null) return;
 
     await showDialog<void>(
@@ -200,11 +230,13 @@ class AppUpdateService {
       barrierDismissible: !forced,
       builder: (dialogContext) {
         var opening = false;
+        var openFailed = false;
         return PopScope(
           canPop: !forced,
           child: StatefulBuilder(
             builder: (context, setState) {
               final notes = info.releaseNotes?.trim() ?? '';
+              final version = info.latestVersion.trim();
               return AlertDialog(
                 title: Text(
                   forced
@@ -218,10 +250,15 @@ class AppUpdateService {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        tr(
-                          ar: 'الإصدار ${info.latestVersion} متاح الآن.',
-                          en: 'Version ${info.latestVersion} is available now.',
-                        ),
+                        version.isEmpty
+                            ? tr(
+                                ar: 'يتوفر إصدار جديد من التطبيق الآن.',
+                                en: 'A new version of the app is available now.',
+                              )
+                            : tr(
+                                ar: 'الإصدار $version متاح الآن.',
+                                en: 'Version $version is available now.',
+                              ),
                       ),
                       if (notes.isNotEmpty) ...[
                         const SizedBox(height: 10),
@@ -239,10 +276,53 @@ class AppUpdateService {
                                 en: 'Updating gives you the latest improvements and fixes.',
                               ),
                       ),
+                      const SizedBox(height: 12),
+                      Text(
+                        tr(
+                          ar: 'إذا لم يفتح المتصفح: انسخ الرابط وافتحه يدويًا، ثم اسمح بالتثبيت من هذا المصدر عند ظهور الطلب.',
+                          en: 'If the browser does not open: copy the link, open it manually, then allow installing from this source when prompted.',
+                        ),
+                        style: const TextStyle(fontSize: 12, height: 1.5),
+                      ),
+                      if (openFailed) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          tr(
+                            ar: 'تعذر فتح رابط التحميل تلقائيًا. انسخ الرابط وافتحه في المتصفح.',
+                            en: 'The download link could not be opened automatically. Copy it and open it in the browser.',
+                          ),
+                          style: TextStyle(
+                            fontSize: 12,
+                            height: 1.5,
+                            color: Theme.of(context).colorScheme.error,
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),
                 actions: [
+                  if (openFailed)
+                    TextButton.icon(
+                      onPressed: () async {
+                        await Clipboard.setData(
+                          ClipboardData(text: rawDownloadUrl),
+                        );
+                        if (!dialogContext.mounted) return;
+                        ScaffoldMessenger.maybeOf(dialogContext)?.showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              tr(
+                                ar: 'تم نسخ رابط التحميل.',
+                                en: 'Download link copied.',
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.copy_rounded, size: 18),
+                      label: Text(tr(ar: 'نسخ الرابط', en: 'Copy link')),
+                    ),
                   if (!forced)
                     TextButton(
                       onPressed: () async {
@@ -259,19 +339,25 @@ class AppUpdateService {
                     onPressed: opening
                         ? null
                         : () async {
-                            setState(() => opening = true);
+                            setState(() {
+                              opening = true;
+                              openFailed = false;
+                            });
                             final opened = await _ref.read(urlOpenerProvider)(
                               downloadUrl,
                             );
                             if (!context.mounted) return;
-                            setState(() => opening = false);
+                            setState(() {
+                              opening = false;
+                              openFailed = !opened;
+                            });
                             if (!opened) {
                               ScaffoldMessenger.maybeOf(context)?.showSnackBar(
                                 SnackBar(
                                   content: Text(
                                     tr(
-                                      ar: 'تعذر فتح رابط التحميل. حاول مرة أخرى.',
-                                      en: 'Could not open the download link. Please try again.',
+                                      ar: 'تعذر فتح رابط التحميل. يمكنك نسخ الرابط وفتحه يدويًا.',
+                                      en: 'Could not open the download link. You can copy it and open it manually.',
                                     ),
                                   ),
                                 ),

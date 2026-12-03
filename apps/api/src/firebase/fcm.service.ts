@@ -16,21 +16,30 @@ export class FcmService {
    * Sends a trip alert FCM notification to a specific captain.
    * This is called when a new order is created and we want to notify eligible captains.
    */
-  async sendTripAlert(captainId: string, orderId: string, orderData: {
-    reference: string;
-    pickupLabel: string;
-    deliveryLabel: string;
-    category: ShipmentCategory;
-    price: number;
-    distanceKm: number;
-    pickupLatitude: number;
-    pickupLongitude: number;
-  }): Promise<boolean> {
+  async sendTripAlert(
+    captainId: string,
+    orderId: string,
+    orderData: {
+      reference: string;
+      pickupLabel: string;
+      deliveryLabel: string;
+      category: ShipmentCategory;
+      price: number;
+      distanceKm: number;
+      pickupLatitude: number;
+      pickupLongitude: number;
+    },
+  ): Promise<boolean> {
     let fcmToken: string | null = null;
     try {
       const captain = await this.prisma.captainProfile.findUnique({
         where: { userId: captainId },
-        select: { fcmToken: true, isOnline: true, status: true, serviceRadiusKm: true },
+        select: {
+          fcmToken: true,
+          isOnline: true,
+          status: true,
+          serviceRadiusKm: true,
+        },
       });
 
       if (!captain || !captain.fcmToken) {
@@ -61,16 +70,22 @@ export class FcmService {
       };
 
       await this.firebase.sendNotification(captain.fcmToken, title, body, data);
-      this.logger.log(`Trip alert sent to captain ${captainId} for order ${orderId}`);
+      this.logger.log(
+        `Trip alert sent to captain ${captainId} for order ${orderId}`,
+      );
       return true;
     } catch (error) {
-      this.logger.error(`Failed to send trip alert to captain ${captainId}:`, error);
+      this.logger.error(
+        `Failed to send trip alert to captain ${captainId}:`,
+        error,
+      );
       // Check if token is invalid/unregistered
-      if (error instanceof Error && (
-        error.message.includes('registration-token-not-registered') ||
-        error.message.includes('invalid-argument') ||
-        error.message.includes('UNREGISTERED')
-      )) {
+      if (
+        error instanceof Error &&
+        (error.message.includes('registration-token-not-registered') ||
+          error.message.includes('invalid-argument') ||
+          error.message.includes('UNREGISTERED'))
+      ) {
         // Clear the invalid token from both the legacy column and DeviceToken.
         if (fcmToken) {
           await this.prisma.deviceToken.deleteMany({
@@ -122,6 +137,23 @@ export class FcmService {
       });
     });
     this.logger.log(`FCM token registered for captain ${captainId}`);
+  }
+
+  /**
+   * True only when the token belongs to this user. Used by the notification
+   * diagnostics card so a stale token from a previous account is reported as
+   * not registered instead of looking healthy.
+   */
+  async isDeviceTokenRegistered(
+    userId: string,
+    token: string,
+  ): Promise<boolean> {
+    const normalized = token.trim();
+    if (!normalized) return false;
+    const count = await this.prisma.deviceToken.count({
+      where: { userId, token: normalized },
+    });
+    return count > 0;
   }
 
   /**
@@ -178,7 +210,9 @@ export class FcmService {
       return 0;
     }
 
-    const settings = await this.prisma.pricingSettings.findUnique({ where: { id: 'default' } });
+    const settings = await this.prisma.pricingSettings.findUnique({
+      where: { id: 'default' },
+    });
     const minWalletBalance = Number(settings?.minimumWalletBalance ?? 0);
 
     // Load every profile and apply the same eligibility rules in code so each
@@ -276,15 +310,26 @@ export class FcmService {
     });
 
     if (!order?.captainId) {
-      this.logger.debug(`No captain assigned to order ${orderId} for cancel alert`);
+      this.logger.debug(
+        `No captain assigned to order ${orderId} for cancel alert`,
+      );
       return;
     }
 
     try {
-      await this.sendCancelAlert(order.captainId, orderId, order.reference ?? 'This order');
-      this.logger.log(`Cancelled trip alert sent to captain for order ${orderId}`);
+      await this.sendCancelAlert(
+        order.captainId,
+        orderId,
+        order.reference ?? 'This order',
+      );
+      this.logger.log(
+        `Cancelled trip alert sent to captain for order ${orderId}`,
+      );
     } catch (error) {
-      this.logger.error(`Failed to send cancel alert for order ${orderId}:`, error);
+      this.logger.error(
+        `Failed to send cancel alert for order ${orderId}:`,
+        error,
+      );
     }
   }
 
@@ -292,7 +337,11 @@ export class FcmService {
    * Sends a cancel alert to a specific captain for an order.
    * The mobile app should handle this by stopping any ongoing trip alerts.
    */
-  private async sendCancelAlert(captainId: string, orderId: string, reference: string): Promise<void> {
+  private async sendCancelAlert(
+    captainId: string,
+    orderId: string,
+    reference: string,
+  ): Promise<void> {
     try {
       const captain = await this.prisma.captainProfile.findUnique({
         where: { userId: captainId },
@@ -310,17 +359,31 @@ export class FcmService {
         reference,
       };
 
-      await this.firebase.sendNotification(captain.fcmToken, 'طلب أُلغي', 'الطلب $reference تم إلغاؤه أو حلل من قبل مندوب آخر', data);
+      await this.firebase.sendNotification(
+        captain.fcmToken,
+        'طلب أُلغي',
+        'الطلب $reference تم إلغاؤه أو حلل من قبل مندوب آخر',
+        data,
+      );
     } catch (error) {
       throw error;
     }
   }
 
-  private distanceKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
-    const radians = (degrees: number) => degrees * Math.PI / 180;
+  private distanceKm(
+    lat1: number,
+    lon1: number,
+    lat2: number,
+    lon2: number,
+  ): number {
+    const radians = (degrees: number) => (degrees * Math.PI) / 180;
     const deltaLat = radians(lat2 - lat1);
     const deltaLon = radians(lon2 - lon1);
-    const arc = Math.sin(deltaLat / 2) ** 2 + Math.cos(radians(lat1)) * Math.cos(radians(lat2)) * Math.sin(deltaLon / 2) ** 2;
+    const arc =
+      Math.sin(deltaLat / 2) ** 2 +
+      Math.cos(radians(lat1)) *
+        Math.cos(radians(lat2)) *
+        Math.sin(deltaLon / 2) ** 2;
     return 6371 * 2 * Math.atan2(Math.sqrt(arc), Math.sqrt(1 - arc));
   }
 }

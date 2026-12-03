@@ -1,8 +1,12 @@
 import 'dart:convert';
 
+import 'package:firebase_messaging/firebase_messaging.dart'
+    show AuthorizationStatus;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 import '../core/api_client.dart';
 import '../core/fcm_service.dart';
@@ -241,6 +245,8 @@ class ProfileScreen extends ConsumerWidget {
                 subtitle: tr(ar: 'تواصل معنا', en: 'Contact us'),
                 onTap: () => context.push('/support'),
               ),
+              const SizedBox(height: 16),
+              const _NotificationDiagnostics(),
               const SizedBox(height: 20),
               Text(
                 tr(ar: 'اللغة', en: 'Language'),
@@ -290,6 +296,218 @@ class ProfileScreen extends ConsumerWidget {
       ),
     );
   }
+}
+
+/// Small self-check card: OS notification permission, whether the current
+/// device token is stored on the server, and the usual battery-optimization
+/// advice for phones that kill background services.
+class _NotificationDiagnostics extends ConsumerStatefulWidget {
+  const _NotificationDiagnostics();
+
+  @override
+  ConsumerState<_NotificationDiagnostics> createState() =>
+      _NotificationDiagnosticsState();
+}
+
+class _NotificationDiagnosticsState
+    extends ConsumerState<_NotificationDiagnostics> {
+  AuthorizationStatus? _permission;
+  bool? _registered;
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    if (!kFcmEnabled || kIsWeb) {
+      if (mounted) setState(() => _loading = false);
+      return;
+    }
+    if (mounted) setState(() => _loading = true);
+    final fcm = ref.read(fcmServiceProvider);
+    final permission = await fcm.notificationPermissionStatus();
+    final registered = await fcm.isTokenRegisteredOnServer();
+    if (!mounted) return;
+    setState(() {
+      _permission = permission;
+      _registered = registered;
+      _loading = false;
+    });
+  }
+
+  Future<void> _retryRegistration() async {
+    setState(() => _loading = true);
+    await ref.read(fcmServiceProvider).registerTokenOnAppOpen();
+    await _load();
+  }
+
+  String get _permissionLabel {
+    switch (_permission) {
+      case AuthorizationStatus.authorized:
+        return tr(ar: 'مسموح', en: 'Allowed');
+      case AuthorizationStatus.provisional:
+        return tr(ar: 'مسموح مؤقتًا', en: 'Provisional');
+      case AuthorizationStatus.denied:
+        return tr(ar: 'مرفوض', en: 'Denied');
+      case AuthorizationStatus.notDetermined:
+        return tr(ar: 'لم يُطلب بعد', en: 'Not requested');
+      case null:
+        return tr(ar: 'غير متاح', en: 'Unavailable');
+    }
+  }
+
+  Color get _permissionColor {
+    switch (_permission) {
+      case AuthorizationStatus.authorized:
+      case AuthorizationStatus.provisional:
+        return _pGreen;
+      case AuthorizationStatus.denied:
+        return const Color(0xFFFF6B6B);
+      default:
+        return _pMuted;
+    }
+  }
+
+  String get _registeredLabel {
+    if (_registered == true) return tr(ar: 'نعم', en: 'Yes');
+    if (_registered == false) return tr(ar: 'لا', en: 'No');
+    return tr(ar: 'تعذر التحقق', en: 'Could not verify');
+  }
+
+  Color get _registeredColor {
+    if (_registered == true) return _pGreen;
+    if (_registered == false) return const Color(0xFFFF6B6B);
+    return _pMuted;
+  }
+
+  bool get _canOpenSettings =>
+      _permission == AuthorizationStatus.denied ||
+      _permission == AuthorizationStatus.notDetermined;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!kFcmEnabled || kIsWeb) return const SizedBox.shrink();
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: _pCard,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: _pBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.troubleshoot_rounded, color: _pGreen, size: 20),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  tr(ar: 'تشخيص الإشعارات', en: 'Notification diagnostics'),
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              if (_loading)
+                const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              else
+                IconButton(
+                  onPressed: _load,
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(
+                    Icons.refresh_rounded,
+                    color: _pMuted,
+                    size: 20,
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          _DiagnosticRow(
+            label: tr(ar: 'إذن الإشعارات', en: 'Notification permission'),
+            value: _permissionLabel,
+            color: _permissionColor,
+          ),
+          const SizedBox(height: 6),
+          _DiagnosticRow(
+            label: tr(ar: 'الرمز مسجَّل على الخادم', en: 'Token on server'),
+            value: _registeredLabel,
+            color: _registeredColor,
+          ),
+          if (_canOpenSettings) ...[
+            const SizedBox(height: 4),
+            TextButton.icon(
+              onPressed: () => openAppSettings(),
+              icon: const Icon(Icons.settings_rounded, size: 18),
+              label: Text(
+                tr(ar: 'فتح إعدادات التطبيق', en: 'Open app settings'),
+              ),
+            ),
+          ],
+          if (_registered == false) ...[
+            const SizedBox(height: 4),
+            TextButton.icon(
+              onPressed: _loading ? null : _retryRegistration,
+              icon: const Icon(Icons.sync_rounded, size: 18),
+              label: Text(
+                tr(ar: 'إعادة تسجيل الرمز', en: 'Register token again'),
+              ),
+            ),
+          ],
+          const SizedBox(height: 8),
+          Text(
+            tr(
+              ar: 'إذا توقفت الإشعارات عند إغلاق التطبيق، فعّل التشغيل التلقائي وأوقف تحسين البطارية لهذا التطبيق من إعدادات الهاتف (خصوصًا Xiaomi وHuawei وOppo وSamsung).',
+              en: 'If notifications stop when the app is closed, enable autostart and disable battery optimization for this app in the phone settings (especially Xiaomi, Huawei, Oppo and Samsung).',
+            ),
+            style: const TextStyle(color: _pMuted, fontSize: 11, height: 1.5),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DiagnosticRow extends StatelessWidget {
+  const _DiagnosticRow({
+    required this.label,
+    required this.value,
+    required this.color,
+  });
+
+  final String label;
+  final String value;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    children: [
+      Expanded(
+        child: Text(
+          label,
+          style: const TextStyle(color: _pMuted, fontSize: 12),
+        ),
+      ),
+      Text(
+        value,
+        style: TextStyle(
+          color: color,
+          fontSize: 12,
+          fontWeight: FontWeight.w800,
+        ),
+      ),
+    ],
+  );
 }
 
 class _EditProfileDialog extends StatefulWidget {

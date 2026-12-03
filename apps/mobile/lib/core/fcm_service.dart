@@ -58,6 +58,23 @@ final ValueNotifier<String?> initialSupportTicketId = ValueNotifier<String?>(
 /// consumes it after the first frame and shows the update dialog.
 final ValueNotifier<bool> initialAppUpdateTap = ValueNotifier<bool>(false);
 
+/// Version and download URL carried by the app-update notification. The dialog
+/// prefers this over a fresh GET /app/version so the link the admin broadcast
+/// is the one the user opens, even when the settings changed afterwards.
+final ValueNotifier<Map<String, String>?> initialAppUpdatePayload =
+    ValueNotifier<Map<String, String>?>(null);
+
+Map<String, String> _appUpdatePayloadFrom(Map<String, dynamic> data) {
+  final payload = <String, String>{};
+  final version = data['version']?.toString().trim();
+  final downloadUrl = data['downloadUrl']?.toString().trim();
+  if (version != null && version.isNotEmpty) payload['version'] = version;
+  if (downloadUrl != null && downloadUrl.isNotEmpty) {
+    payload['downloadUrl'] = downloadUrl;
+  }
+  return payload;
+}
+
 /// Reads the tap that launched a terminated app. Called at startup, before
 /// login, so the destination is not lost silently.
 Future<void> readInitialTripMessageOnStartup() async {
@@ -71,6 +88,7 @@ Future<void> readInitialTripMessageOnStartup() async {
     final message = await FirebaseMessaging.instance.getInitialMessage();
     final type = message?.data['type'];
     if (type == 'app_update') {
+      initialAppUpdatePayload.value = _appUpdatePayloadFrom(message!.data);
       initialAppUpdateTap.value = true;
       return;
     }
@@ -81,7 +99,7 @@ Future<void> readInitialTripMessageOnStartup() async {
       }
       return;
     }
-    if (type != 'trip_alert') return;
+    if (type != 'trip_alert' && type != 'trip_cancel') return;
     final orderId = message!.data['orderId']?.toString();
     if (orderId != null && orderId.isNotEmpty) {
       initialTripOrderId.value = orderId;
@@ -147,11 +165,17 @@ class FcmService {
           sound: true,
           provisional: false,
         );
-        _authorized =
-            settings.authorizationStatus == AuthorizationStatus.authorized;
+        _authorized = _isAuthorized(settings.authorizationStatus);
       }
 
-      if (!askPermission) return _authorized;
+      if (!askPermission) {
+        // Read the current OS state instead of assuming "not authorized":
+        // a persisted session opens without the prompt, but the permission
+        // may already have been granted on a previous run.
+        final settings = await messaging.getNotificationSettings();
+        _authorized = _isAuthorized(settings.authorizationStatus);
+        return _authorized;
+      }
       if (!_authorized) {
         debugPrint('[FCM] Notification permission not granted');
         return false;
@@ -162,6 +186,23 @@ class FcmService {
       debugPrint('[FCM] Initialization failed: $error');
       debugPrint('[FCM] Stack: $stack');
       return false;
+    }
+  }
+
+  bool _isAuthorized(AuthorizationStatus status) =>
+      status == AuthorizationStatus.authorized ||
+      status == AuthorizationStatus.provisional;
+
+  /// Current OS notification permission. Null on web, when FCM is disabled, or
+  /// before Firebase is initialized (the app initializes it at startup/login).
+  Future<AuthorizationStatus?> notificationPermissionStatus() async {
+    if (kIsWeb || !kFcmEnabled || Firebase.apps.isEmpty) return null;
+    try {
+      final settings = await FirebaseMessaging.instance
+          .getNotificationSettings();
+      return settings.authorizationStatus;
+    } catch (_) {
+      return null;
     }
   }
 
@@ -177,7 +218,7 @@ class FcmService {
       if (message.data['type'] != 'app_update') {
         foregroundMessage.value = message;
       }
-      _handleMessage(message);
+      _handleMessage(message, foreground: true);
     });
 
     // Background messages (app in background, user taps notification)
@@ -199,8 +240,12 @@ class FcmService {
     _handlersReady = true;
   }
 
-  /// Handle navigation when a notification is received
-  void _handleMessage(RemoteMessage message) {
+  /// Handle navigation when a notification is received.
+  ///
+  /// [foreground] is true for `onMessage` (the app is visible), where nothing
+  /// should navigate until the user taps the in-app banner. Background and
+  /// terminated taps use the default and queue their destination immediately.
+  void _handleMessage(RemoteMessage message, {bool foreground = false}) {
     final data = message.data;
 
     // Check if this is a trip alert notification
@@ -210,8 +255,14 @@ class FcmService {
 
       debugPrint('[FCM] Trip alert for order: $orderId ($reference)');
 
-      // Store for potential navigation after app is ready
-      _pendingNavigation = {'orderId': orderId, 'reference': reference};
+      if (!foreground) {
+        // Store for potential navigation after app is ready and wake the
+        // router even if no rebuild was scheduled by the tap.
+        _pendingNavigation = {'orderId': orderId, 'reference': reference};
+        if (orderId != null && orderId.isNotEmpty) {
+          initialTripOrderId.value = orderId;
+        }
+      }
     }
 
     // Check if this is a trip cancel notification
@@ -220,8 +271,13 @@ class FcmService {
       final reference = data['reference'] as String?;
 
       debugPrint('[FCM] Trip cancelled for order: $orderId ($reference)');
-      // The notification is shown by the system; no navigation needed.
-      // If we're in the trip screen for this order, we should exit it.
+      if (!foreground) {
+        // The trip screen shows the cancelled state and then leaves it.
+        _pendingNavigation = {'orderId': orderId, 'reference': reference};
+        if (orderId != null && orderId.isNotEmpty) {
+          initialTripOrderId.value = orderId;
+        }
+      }
     }
 
     // An admin app-update broadcast opens the same update dialog as the
@@ -229,6 +285,7 @@ class FcmService {
     // arrives while the app is already running.
     if (data['type'] == 'app_update') {
       debugPrint('[FCM] App update notification tapped');
+      initialAppUpdatePayload.value = _appUpdatePayloadFrom(data);
       initialAppUpdateTap.value = true;
     }
 
@@ -237,10 +294,12 @@ class FcmService {
       final ticketId = data['ticketId']?.toString();
       if (ticketId != null && ticketId.isNotEmpty) {
         debugPrint('[FCM] Support reply for ticket: $ticketId');
-        _pendingSupportTicket = ticketId;
-        // Wake the app immediately; the listener in WasalnyApp opens the
-        // conversation even when the tap arrives while the app is running.
-        initialSupportTicketId.value = ticketId;
+        if (!foreground) {
+          _pendingSupportTicket = ticketId;
+          // Wake the app immediately; the listener in WasalnyApp opens the
+          // conversation even when the tap arrives while the app is running.
+          initialSupportTicketId.value = ticketId;
+        }
       }
     }
   }
@@ -257,6 +316,13 @@ class FcmService {
     final ticketId = _pendingSupportTicket;
     _pendingSupportTicket = null;
     return ticketId;
+  }
+
+  /// Version/download URL from a tapped app-update notification, if any.
+  Map<String, String>? consumePendingAppUpdate() {
+    final payload = initialAppUpdatePayload.value;
+    initialAppUpdatePayload.value = null;
+    return payload;
   }
 
   /// Registers a new FCM token with the backend
@@ -300,6 +366,27 @@ class FcmService {
       debugPrint('[FCM] Token registered with backend');
     } catch (error) {
       debugPrint('[FCM] Failed to register token with backend: $error');
+    }
+  }
+
+  /// True when this device's current token is stored for the signed-in user.
+  /// Null means the check itself failed (offline, no session, web, FCM off).
+  Future<bool?> isTokenRegisteredOnServer() async {
+    if (kIsWeb || !kFcmEnabled) return null;
+    if (_ref.read(sessionProvider) == null) return null;
+    // Do not initialize Firebase from a diagnostic read: in widget tests and
+    // before the startup bootstrap this would block on a platform channel.
+    if (Firebase.apps.isEmpty) return null;
+    try {
+      final token = await FirebaseMessaging.instance.getToken();
+      if (token == null || token.isEmpty) return false;
+      final data = await _ref
+          .read(apiClientProvider)
+          .post('/notifications/device-token/status', data: {'token': token});
+      return data['registered'] == true;
+    } catch (error) {
+      debugPrint('[FCM] Could not verify token registration: $error');
+      return null;
     }
   }
 
