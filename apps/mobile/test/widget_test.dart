@@ -13,6 +13,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 
 import 'package:wasalny_orders/app.dart';
 import 'package:wasalny_orders/core/api_client.dart';
@@ -22,6 +23,15 @@ import 'package:wasalny_orders/screens/register_screen.dart';
 import 'package:wasalny_orders/screens.dart';
 
 void main() {
+  // AppUpdateService asks the platform for the version on startup; without a
+  // mock the test channel never answers and leaves its 3s timeout pending.
+  PackageInfo.setMockInitialValues(
+    appName: 'Wasalny Orders',
+    packageName: 'com.wasalny.orders',
+    version: '1.0.3',
+    buildNumber: '5',
+    buildSignature: '',
+  );
   setUp(() => appLanguage.value = 'en');
 
   testWidgets('choosing client opens registration with client role', (

@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 
 import 'package:wasalny_orders/app.dart';
 import 'package:wasalny_orders/core/api_client.dart';
@@ -15,6 +16,15 @@ import 'package:wasalny_orders/screens.dart';
 import 'package:wasalny_orders/screens/profile_screen.dart';
 
 void main() {
+  // AppUpdateService asks the platform for the version on startup; without a
+  // mock the test channel never answers and leaves its 3s timeout pending.
+  PackageInfo.setMockInitialValues(
+    appName: 'Wasalny Orders',
+    packageName: 'com.wasalny.orders',
+    version: '1.0.3',
+    buildNumber: '5',
+    buildSignature: '',
+  );
   setUp(() => appLanguage.value = 'ar');
   tearDown(() => appLanguage.value = 'en');
 

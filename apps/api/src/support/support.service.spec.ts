@@ -1,8 +1,4 @@
-import {
-  BadRequestException,
-  ConflictException,
-  NotFoundException,
-} from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { SupportService } from './support.service';
 
 function setup() {
@@ -154,9 +150,12 @@ describe('SupportService', () => {
       user: { name: 'Client One' },
     });
 
-    await expect(service.reply('u1', 't1', 'Hello')).rejects.toBeInstanceOf(
-      ConflictException,
-    );
+    await expect(service.reply('u1', 't1', 'Hello')).rejects.toMatchObject({
+      response: {
+        code: 'SUPPORT_TICKET_CLOSED',
+        message: expect.stringContaining('هذه التذكرة مغلقة'),
+      },
+    });
     expect(prisma.supportMessage.create).not.toHaveBeenCalled();
   });
 

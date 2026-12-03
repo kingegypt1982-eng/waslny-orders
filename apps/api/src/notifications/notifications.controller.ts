@@ -1,5 +1,4 @@
 import {
-  BadRequestException,
   Body,
   Controller,
   Get,
@@ -9,20 +8,14 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { IsOptional, IsString } from 'class-validator';
 import { CurrentUser } from '../auth/auth.decorators';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import {
+  ClearDeviceTokenDto,
+  DeviceTokenDto,
+} from '../firebase/device-token.dto';
 import { FcmService } from '../firebase/fcm.service';
 import { NotificationsService } from './notifications.service';
-
-class DeviceTokenDto {
-  @IsString() token: string;
-  @IsOptional() @IsString() platform?: string;
-}
-
-class ClearDeviceTokenDto {
-  @IsOptional() @IsString() token?: string;
-}
 
 @ApiTags('Notifications')
 @ApiBearerAuth()
@@ -43,19 +36,17 @@ export class NotificationsController {
   }
 
   /**
-   * Registers this device for pushes for any role. The captain-only endpoint
-   * under /captains stays for older app builds, but support replies must reach
-   * clients too.
+   * Registers this device for pushes for any role (client or captain). The
+   * legacy captain-only alias under /captains still exists for older builds,
+   * but both routes share DeviceTokenDto and write through FcmService, so
+   * there is a single writer for the DeviceToken table.
    */
   @Post('device-token')
   async registerDeviceToken(
     @CurrentUser() user: { id: string },
     @Body() body: DeviceTokenDto,
   ) {
-    if (!body.token?.trim()) {
-      throw new BadRequestException('FCM token is required');
-    }
-    await this.fcm.registerFcmToken(user.id, body.token.trim(), body.platform);
+    await this.fcm.registerFcmToken(user.id, body.token, body.platform);
     return { registered: true };
   }
 

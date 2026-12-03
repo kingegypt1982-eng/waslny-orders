@@ -222,6 +222,13 @@ class ApiClient {
       final lower = text.toLowerCase();
 
       if (status == 409) {
+        // A closed ticket answers with a ready Arabic explanation; keep it
+        // instead of collapsing it into the generic conflict message.
+        if (body is Map && body['code'] == 'SUPPORT_TICKET_CLOSED') {
+          return text.isNotEmpty
+              ? text
+              : 'هذه التذكرة مغلقة. أرسل تذكرة جديدة إذا كنت بحاجة إلى مساعدة إضافية.';
+        }
         if (lower.contains('no longer available') ||
             lower.contains('accepted by another') ||
             lower.contains('another captain')) {

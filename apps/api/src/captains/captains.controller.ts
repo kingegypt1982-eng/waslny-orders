@@ -24,6 +24,10 @@ import { normalizeVehicleMake, normalizeVehicleModel } from './vehicle-catalog';
 import { DEFAULT_MAX_RADIUS_KM, DEFAULT_MIN_RADIUS_KM } from '../orders/orders.constants';
 import { toPosixPath } from '../orders/proof-upload';
 import { FcmService } from '../firebase/fcm.service';
+import {
+  ClearDeviceTokenDto,
+  DeviceTokenDto,
+} from '../firebase/device-token.dto';
 
 class LocationDto {
   @IsNumber() @Min(-90) @Max(90) latitude: number;
@@ -33,15 +37,6 @@ class LocationDto {
 class AvailabilityDto {
   @IsBoolean() isOnline: boolean;
   @IsOptional() @IsNumber() @Min(1) @Max(100) serviceRadiusKm?: number;
-}
-
-class FcmTokenDto {
-  @IsString() token: string;
-  @IsOptional() @IsString() platform?: string;
-}
-
-class ClearFcmTokenDto {
-  @IsOptional() @IsString() token?: string;
 }
 
 @ApiTags('Captains')
@@ -355,24 +350,22 @@ export class CaptainsController {
   }
 
   /**
-   * Register the captain's FCM token for push notifications.
-   * Called when the app starts or token refreshes.
+   * Legacy alias kept for app builds that predate `/notifications/device-token`.
+   * It shares DeviceTokenDto and writes through FcmService, the single writer
+   * for the DeviceToken table.
    */
   @Post('me/fcm-token')
-  async registerFcmToken(@CurrentUser() user: { id: string }, @Body() body: FcmTokenDto) {
-    if (!body.token?.trim()) {
-      throw new BadRequestException('FCM token is required');
-    }
-    await this.fcm.registerFcmToken(user.id, body.token.trim(), body.platform);
+  async registerFcmToken(@CurrentUser() user: { id: string }, @Body() body: DeviceTokenDto) {
+    await this.fcm.registerFcmToken(user.id, body.token, body.platform);
     return { registered: true };
   }
 
   /**
-   * Clear the captain's FCM token (e.g., on logout). Sending the token limits
-   * the deletion to this device; omitting it clears every device.
+   * Legacy alias for older builds. Sending the token limits the deletion to
+   * this device; omitting it clears every device.
    */
   @Post('me/fcm-token/clear')
-  async clearFcmToken(@CurrentUser() user: { id: string }, @Body() body: ClearFcmTokenDto) {
+  async clearFcmToken(@CurrentUser() user: { id: string }, @Body() body: ClearDeviceTokenDto) {
     await this.fcm.clearFcmToken(user.id, body?.token);
     return { cleared: true };
   }

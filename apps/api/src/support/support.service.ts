@@ -150,7 +150,8 @@ export class SupportService {
     if (ticket.status === SupportTicketStatus.CLOSED) {
       throw new ConflictException({
         code: 'SUPPORT_TICKET_CLOSED',
-        message: 'This ticket is closed. Reopen it before replying.',
+        message:
+          'هذه التذكرة مغلقة. أرسل تذكرة جديدة إذا كنت بحاجة إلى مساعدة إضافية.',
       });
     }
 
