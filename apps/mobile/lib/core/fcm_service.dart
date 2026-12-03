@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'api_client.dart';
 import 'firebase_options.dart';
+import 'trip_notification_route.dart';
 
 final fcmServiceProvider = Provider<FcmService>((ref) => FcmService(ref));
 
@@ -48,6 +49,11 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
 /// Order id from a notification tapped while the app was terminated. It is
 /// retained until a captain is signed in, then consumed exactly once.
 final ValueNotifier<String?> initialTripOrderId = ValueNotifier<String?>(null);
+
+/// Order id of a *new offer* (not yet accepted) tapped while the app was
+/// terminated. It routes to the home feed so the captain can accept the card
+/// instead of opening a trip screen the server would reject with 403.
+final ValueNotifier<String?> initialTripOfferId = ValueNotifier<String?>(null);
 
 /// Support ticket id from a support-reply tap that launched a terminated app.
 final ValueNotifier<String?> initialSupportTicketId = ValueNotifier<String?>(
@@ -99,10 +105,16 @@ Future<void> readInitialTripMessageOnStartup() async {
       }
       return;
     }
-    if (type != 'trip_alert' && type != 'trip_cancel') return;
-    final orderId = message!.data['orderId']?.toString();
-    if (orderId != null && orderId.isNotEmpty) {
-      initialTripOrderId.value = orderId;
+    if (type != 'trip_alert' &&
+        type != 'trip_cancel' &&
+        type != 'trip_update') {
+      return;
+    }
+    final route = resolveTripNotification(message!.data);
+    if (route.target == TripNotificationTarget.offer) {
+      initialTripOfferId.value = route.orderId;
+    } else if (route.target == TripNotificationTarget.trip) {
+      initialTripOrderId.value = route.orderId;
     }
   } catch (_) {
     // A notification must never break startup; keep state unchanged.
@@ -117,6 +129,10 @@ class FcmService {
 
   /// Pending navigation data from notification tap (for terminated state)
   Map<String, dynamic>? _pendingNavigation;
+
+  /// Pending *new-offer* order id from a notification tap. It is kept separate
+  /// from [_pendingNavigation] because it opens the home feed, not the trip.
+  String? _pendingOfferOrderId;
 
   /// Pending support ticket from a tapped support-reply notification.
   String? _pendingSupportTicket;
@@ -247,35 +263,32 @@ class FcmService {
   /// terminated taps use the default and queue their destination immediately.
   void _handleMessage(RemoteMessage message, {bool foreground = false}) {
     final data = message.data;
+    final tripRoute = resolveTripNotification(data);
 
-    // Check if this is a trip alert notification
-    if (data['type'] == 'trip_alert') {
-      final orderId = data['orderId'] as String?;
-      final reference = data['reference'] as String?;
+    if (tripRoute.target != TripNotificationTarget.none) {
+      final orderId = tripRoute.orderId;
+      final reference = data['reference']?.toString();
 
-      debugPrint('[FCM] Trip alert for order: $orderId ($reference)');
+      debugPrint(
+        '[FCM] Trip notification type=${data['type']} target=${tripRoute.target.name} '
+        'order=$orderId ($reference)',
+      );
 
       if (!foreground) {
-        // Store for potential navigation after app is ready and wake the
-        // router even if no rebuild was scheduled by the tap.
-        _pendingNavigation = {'orderId': orderId, 'reference': reference};
-        if (orderId != null && orderId.isNotEmpty) {
-          initialTripOrderId.value = orderId;
-        }
-      }
-    }
-
-    // Check if this is a trip cancel notification
-    if (data['type'] == 'trip_cancel') {
-      final orderId = data['orderId'] as String?;
-      final reference = data['reference'] as String?;
-
-      debugPrint('[FCM] Trip cancelled for order: $orderId ($reference)');
-      if (!foreground) {
-        // The trip screen shows the cancelled state and then leaves it.
-        _pendingNavigation = {'orderId': orderId, 'reference': reference};
-        if (orderId != null && orderId.isNotEmpty) {
-          initialTripOrderId.value = orderId;
+        if (tripRoute.target == TripNotificationTarget.offer) {
+          // A new offer is not assigned to this captain yet; opening the trip
+          // route would answer 403. Queue the home feed instead.
+          _pendingOfferOrderId = orderId;
+          if (orderId != null && orderId.isNotEmpty) {
+            initialTripOfferId.value = orderId;
+          }
+        } else {
+          // An accepted/active trip or a cancel/update for it: the trip screen
+          // shows the live state and handles the cancelled state.
+          _pendingNavigation = {'orderId': orderId, 'reference': reference};
+          if (orderId != null && orderId.isNotEmpty) {
+            initialTripOrderId.value = orderId;
+          }
         }
       }
     }
@@ -309,6 +322,13 @@ class FcmService {
     final data = _pendingNavigation;
     _pendingNavigation = null;
     return data;
+  }
+
+  /// Returns the pending new-offer order id and clears it.
+  String? consumePendingOfferNavigation() {
+    final orderId = _pendingOfferOrderId;
+    _pendingOfferOrderId = null;
+    return orderId;
   }
 
   /// Returns the ticket id from a tapped support-reply notification.

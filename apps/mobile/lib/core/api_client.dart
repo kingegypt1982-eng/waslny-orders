@@ -209,6 +209,20 @@ class ApiClient {
   static bool isConflict(Object error) =>
       error is DioException && error.response?.statusCode == 409;
 
+  /// HTTP status of a failed API call, or null for network/other errors.
+  static int? statusCodeOf(Object error) =>
+      error is DioException ? error.response?.statusCode : null;
+
+  /// A 403/404 on an order means it was accepted by another captain or is no
+  /// longer available, not that the captain did something wrong.
+  static bool isUnavailable(Object error) {
+    final status = statusCodeOf(error);
+    return status == 403 || status == 404;
+  }
+
+  static bool _hasArabic(String text) =>
+      RegExp(r'[\u0600-\u06FF]').hasMatch(text);
+
   static String errorMessage(Object error) {
     if (error is DioException) {
       final status = error.response?.statusCode;
@@ -220,6 +234,7 @@ class ApiClient {
           ? message
           : '';
       final lower = text.toLowerCase();
+      final arabic = _hasArabic(text);
 
       if (status == 409) {
         // A closed ticket answers with a ready Arabic explanation; keep it
@@ -229,6 +244,7 @@ class ApiClient {
               ? text
               : 'هذه التذكرة مغلقة. أرسل تذكرة جديدة إذا كنت بحاجة إلى مساعدة إضافية.';
         }
+        if (arabic) return text;
         if (lower.contains('no longer available') ||
             lower.contains('accepted by another') ||
             lower.contains('another captain')) {
@@ -237,6 +253,7 @@ class ApiClient {
         return 'تعذر إتمام الطلب بسبب تعارض في الحالة. حاول مجددًا.';
       }
       if (status == 422) {
+        if (arabic) return text;
         if (lower.contains('insufficient wallet balance')) {
           return 'رصيدك غير كافٍ لقبول الطلب. يرجى شحن الرصيد أولًا.';
         }
@@ -250,6 +267,20 @@ class ApiClient {
       }
       if (status == 403 && lower.contains('not approved')) {
         return 'لم تتم الموافقة على حسابك كمندوب بعد.';
+      }
+      if (status == 401) {
+        return arabic
+            ? text
+            : 'انتهت جلستك أو غير مصرح لك. سجّل الدخول من جديد.';
+      }
+      if (status == 403) {
+        return arabic ? text : 'ليس لديك صلاحية للوصول إلى هذا العنصر.';
+      }
+      if (status == 404) {
+        return arabic ? text : 'العنصر المطلوب غير موجود أو لم يعد متاحًا.';
+      }
+      if (status != null && status >= 500) {
+        return arabic ? text : 'حدث خطأ في الخادم. حاول مجددًا بعد قليل.';
       }
       if (message is List) return message.join('\n');
       if (message is String) return message;

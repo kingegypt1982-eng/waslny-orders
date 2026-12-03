@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
+import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -14,6 +15,8 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+	private var alertPlayer: MediaPlayer? = null
+
 	override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
 		super.configureFlutterEngine(flutterEngine)
 		MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.waslny.mobile/settings")
@@ -21,9 +24,34 @@ class MainActivity : FlutterActivity() {
 				when (call.method) {
 					"openAppSettings" -> result.success(openSettings(appSettingsIntent()))
 					"openNotificationSettings" -> result.success(openNotificationSettings())
+					"playTripAlertSound" -> result.success(playTripAlertSound())
 					else -> result.notImplemented()
 				}
 			}
+	}
+
+	override fun onDestroy() {
+		alertPlayer?.release()
+		alertPlayer = null
+		super.onDestroy()
+	}
+
+	/// Plays res/raw/trip_alert_sound.mp3 while the app is in the foreground.
+	/// The system notification itself is handled by the FCM channel; this is
+	/// only the in-app sound firebase_messaging cannot produce.
+	private fun playTripAlertSound(): Boolean {
+		return try {
+			alertPlayer?.release()
+			alertPlayer = MediaPlayer.create(this, R.raw.trip_alert_sound)
+			alertPlayer?.setOnCompletionListener { player ->
+				player.release()
+				if (alertPlayer === player) alertPlayer = null
+			}
+			alertPlayer?.start()
+			alertPlayer != null
+		} catch (_: Exception) {
+			false
+		}
 	}
 
 	override fun onCreate(savedInstanceState: android.os.Bundle?) {
@@ -63,12 +91,15 @@ class MainActivity : FlutterActivity() {
 				val tripAlertsChannel = NotificationChannel(
 					channelId,
 					getString(R.string.channel_name_trip_alerts),
-					NotificationManager.IMPORTANCE_HIGH
+					NotificationManager.IMPORTANCE_MAX
 				).apply {
 					description = getString(R.string.channel_description_trip_alerts)
 					enableVibration(true)
 					vibrationPattern = longArrayOf(0, 500, 200, 500)
+					enableLights(true)
+					lightColor = android.graphics.Color.GREEN
 					lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+					setShowBadge(true)
 					try {
 						val soundUri = Uri.parse("android.resource://$packageName/${R.raw.trip_alert_sound}")
 						val audioAttributes = AudioAttributes.Builder()

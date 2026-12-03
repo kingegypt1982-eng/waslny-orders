@@ -12,6 +12,7 @@ import 'package:wasalny_orders/core/api_client.dart';
 import 'package:wasalny_orders/core/fcm_service.dart';
 import 'package:wasalny_orders/core/post_login_route.dart';
 import 'package:wasalny_orders/core/texts.dart';
+import 'package:wasalny_orders/core/trip_offer_focus.dart';
 import 'package:wasalny_orders/screens.dart';
 import 'package:wasalny_orders/screens/achievements_screen.dart';
 import 'package:wasalny_orders/screens/captain_trip_screen.dart';
@@ -132,6 +133,47 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a queued new-offer alert opens home with the offer focused', (
+    tester,
+  ) async {
+    final preferences = await _preferences(role: 'CAPTAIN');
+    final api = _Step2Api(
+      preferences,
+      profile: {'status': 'PENDING'},
+      tripOrder: _tripOrder(),
+    );
+    final container = ProviderContainer(
+      overrides: [
+        preferencesProvider.overrideWithValue(preferences),
+        apiClientProvider.overrideWithValue(api),
+        // `unauthorizedProvider` returns a global singleton; give this test its
+        // own bus so disposing the container cannot hit an already-disposed one.
+        unauthorizedProvider.overrideWith((ref) => UnauthorizedBus()),
+      ],
+    );
+    addTearDown(container.dispose);
+    final router = container.read(routerProvider);
+    router.go('/');
+    // A new offer is not assigned to this captain: it must never open
+    // /captain/trip/<id> (which the API would answer with 403).
+    initialTripOfferId.value = 'offer-1';
+    addTearDown(() => initialTripOfferId.value = null);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const WasalnyApp(),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(router.routeInformationProvider.value.uri.path, '/');
+    expect(container.read(tripOfferFocusProvider), 'offer-1');
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('captain profile opens the trip history from the new tile', (
     tester,
   ) async {
@@ -181,7 +223,10 @@ GoRouter _shellRouter({
       path: '/achievements',
       builder: (_, _) => const AchievementsScreen(),
     ),
-    GoRoute(path: '/auth', builder: (_, _) => const Scaffold(body: Text('login screen'))),
+    GoRoute(
+      path: '/auth',
+      builder: (_, _) => const Scaffold(body: Text('login screen')),
+    ),
   ],
 );
 

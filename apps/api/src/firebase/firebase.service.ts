@@ -1,6 +1,12 @@
 import { Injectable, OnModuleInit, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { initializeApp, cert, getApps, App, ServiceAccount } from 'firebase-admin/app';
+import {
+  initializeApp,
+  cert,
+  getApps,
+  App,
+  ServiceAccount,
+} from 'firebase-admin/app';
 import { getAuth, Auth } from 'firebase-admin/auth';
 import { getDatabase, Database } from 'firebase-admin/database';
 import { getMessaging, Messaging } from 'firebase-admin/messaging';
@@ -27,8 +33,12 @@ export class FirebaseService implements OnModuleInit {
    * CHAT_ENABLED. Chat is gated separately in ChatService / FirebaseController.
    */
   private initialize() {
-    const serviceAccountPath = this.config.get<string>('FIREBASE_SERVICE_ACCOUNT_PATH');
-    const serviceAccountJson = this.config.get<string>('FIREBASE_SERVICE_ACCOUNT_JSON');
+    const serviceAccountPath = this.config.get<string>(
+      'FIREBASE_SERVICE_ACCOUNT_PATH',
+    );
+    const serviceAccountJson = this.config.get<string>(
+      'FIREBASE_SERVICE_ACCOUNT_JSON',
+    );
 
     if (!serviceAccountPath && !serviceAccountJson) {
       if (!this.warnedMissingServiceAccount) {
@@ -51,7 +61,9 @@ export class FirebaseService implements OnModuleInit {
         serviceAccount = require(serviceAccountPath) as RawServiceAccount;
       } else {
         stage = 'parse';
-        serviceAccount = JSON.parse(serviceAccountJson as string) as RawServiceAccount;
+        serviceAccount = JSON.parse(
+          serviceAccountJson as string,
+        ) as RawServiceAccount;
         // Env vars keep literal \n inside private_key; convert them to real
         // newlines before the Admin SDK validates the credential.
         const privateKey = serviceAccount?.private_key;
@@ -92,7 +104,10 @@ export class FirebaseService implements OnModuleInit {
     return getMessaging(this.app);
   }
 
-  async createCustomToken(uid: string, claims?: Record<string, unknown>): Promise<string> {
+  async createCustomToken(
+    uid: string,
+    claims?: Record<string, unknown>,
+  ): Promise<string> {
     if (!this.app) {
       throw new Error('Firebase Admin SDK not initialized');
     }
@@ -118,7 +133,9 @@ export class FirebaseService implements OnModuleInit {
   ): Promise<void> {
     if (!this.app) {
       // Missing/invalid credentials must never break order creation.
-      this.logger.warn('Firebase Admin SDK not initialized; skipping push notification');
+      this.logger.warn(
+        'Firebase Admin SDK not initialized; skipping push notification',
+      );
       return;
     }
     const messaging = getMessaging(this.app);
@@ -129,10 +146,12 @@ export class FirebaseService implements OnModuleInit {
       android: {
         priority: 'high',
         notification: {
-          channelId: 'trip_alerts',
+          channelId: 'trip_alerts_v2',
           priority: 'max',
           defaultSound: false,
           sound: 'trip_alert_sound',
+          defaultVibrateTimings: false,
+          vibrateTimingsMillis: [0, 500, 200, 500],
         },
       },
       apns: {
@@ -157,14 +176,24 @@ export class FirebaseService implements OnModuleInit {
     body: string,
     data?: Record<string, string>,
     options?: { channelId?: string },
-  ): Promise<{ successCount: number; failureCount: number; invalidTokens: string[] }> {
+  ): Promise<{
+    successCount: number;
+    failureCount: number;
+    invalidTokens: string[];
+  }> {
     if (tokens.length === 0) {
       return { successCount: 0, failureCount: 0, invalidTokens: [] };
     }
     if (!this.app) {
       // A broadcast must still be logged even when FCM is not configured.
-      this.logger.warn('Firebase Admin SDK not initialized; skipping multicast notification');
-      return { successCount: 0, failureCount: tokens.length, invalidTokens: [] };
+      this.logger.warn(
+        'Firebase Admin SDK not initialized; skipping multicast notification',
+      );
+      return {
+        successCount: 0,
+        failureCount: tokens.length,
+        invalidTokens: [],
+      };
     }
 
     const messaging = getMessaging(this.app);

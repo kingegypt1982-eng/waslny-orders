@@ -144,7 +144,12 @@ describe('FcmService.notifyEligibleCaptains', () => {
       'TOKEN-READY',
       expect.any(String),
       expect.any(String),
-      expect.objectContaining({ type: 'trip_alert', orderId: 'o1' }),
+      expect.objectContaining({
+        type: 'trip_alert',
+        orderId: 'o1',
+        status: 'SEARCHING_CAPTAIN',
+        assigned: 'false',
+      }),
     );
 
     const logs = logSpy.mock.calls.map((call) => String(call[0])).join(' ');
@@ -165,6 +170,60 @@ describe('FcmService.notifyEligibleCaptains', () => {
     const logs = logSpy.mock.calls.map((call) => String(call[0])).join(' ');
     expect(logs).toContain('notified=0');
     for (const token of allTokens) expect(logs).not.toContain(token);
+  });
+});
+
+describe('FcmService.sendTestTripAlert', () => {
+  let service: FcmService;
+  let prismaMock: any;
+  let firebaseMock: any;
+
+  beforeEach(() => {
+    prismaMock = {
+      captainProfile: {
+        findUnique: jest.fn().mockResolvedValue({ fcmToken: 'TOKEN-READY' }),
+      },
+    };
+    firebaseMock = { sendNotification: jest.fn().mockResolvedValue(undefined) };
+    service = new FcmService(
+      prismaMock as PrismaService,
+      firebaseMock as FirebaseService,
+    );
+    jest
+      .spyOn((service as any).logger, 'log')
+      .mockImplementation(() => undefined);
+    jest
+      .spyOn((service as any).logger, 'error')
+      .mockImplementation(() => undefined);
+  });
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it('sends a trip-alert push with the offer routing hints', async () => {
+    await expect(service.sendTestTripAlert('captain-1')).resolves.toEqual({
+      sent: true,
+    });
+    expect(firebaseMock.sendNotification).toHaveBeenCalledWith(
+      'TOKEN-READY',
+      'اختبار تنبيه الرحلة',
+      expect.any(String),
+      expect.objectContaining({
+        type: 'trip_alert',
+        status: 'SEARCHING_CAPTAIN',
+        assigned: 'false',
+        test: 'true',
+      }),
+    );
+  });
+
+  it('reports a missing device token instead of calling FCM', async () => {
+    prismaMock.captainProfile.findUnique.mockResolvedValue({ fcmToken: null });
+
+    await expect(service.sendTestTripAlert('captain-1')).resolves.toEqual({
+      sent: false,
+      reason: 'NO_TOKEN',
+    });
+    expect(firebaseMock.sendNotification).not.toHaveBeenCalled();
   });
 });
 

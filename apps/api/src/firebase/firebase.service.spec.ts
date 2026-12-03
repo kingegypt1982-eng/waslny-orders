@@ -13,7 +13,9 @@ jest.mock('firebase-admin/app', () => ({
 jest.mock('firebase-admin/auth', () => ({
   getAuth: jest.fn().mockReturnValue({
     createCustomToken: jest.fn().mockResolvedValue('mock-custom-token'),
-    verifyIdToken: jest.fn().mockResolvedValue({ uid: 'test-uid', role: 'CLIENT' }),
+    verifyIdToken: jest
+      .fn()
+      .mockResolvedValue({ uid: 'test-uid', role: 'CLIENT' }),
   }),
 }));
 
@@ -68,7 +70,9 @@ describe('FirebaseService', () => {
   });
 
   it('warns only once and stays usable when the service account path is missing', () => {
-    const warn = jest.spyOn((service as any).logger, 'warn').mockImplementation(() => undefined);
+    const warn = jest
+      .spyOn((service as any).logger, 'warn')
+      .mockImplementation(() => undefined);
 
     service.onModuleInit();
     service.onModuleInit();
@@ -81,7 +85,11 @@ describe('FirebaseService', () => {
 
   it('initializes FCM even when CHAT_ENABLED is false', () => {
     mockConfig.get.mockImplementation((key: string) =>
-      key === 'CHAT_ENABLED' ? false : key === 'FIREBASE_SERVICE_ACCOUNT_PATH' ? serviceAccountPath : undefined,
+      key === 'CHAT_ENABLED'
+        ? false
+        : key === 'FIREBASE_SERVICE_ACCOUNT_PATH'
+          ? serviceAccountPath
+          : undefined,
     );
 
     service.onModuleInit();
@@ -92,7 +100,9 @@ describe('FirebaseService', () => {
   });
 
   it('fails soft without throwing when the configured path is invalid, without logging the path', () => {
-    const error = jest.spyOn((service as any).logger, 'error').mockImplementation(() => undefined);
+    const error = jest
+      .spyOn((service as any).logger, 'error')
+      .mockImplementation(() => undefined);
     const invalidPath = '/secret/service-account.json';
     configureAccount(invalidPath);
 
@@ -103,7 +113,9 @@ describe('FirebaseService', () => {
   });
 
   it('converts literal \\n in private_key before cert when credentials come from env JSON', () => {
-    const error = jest.spyOn((service as any).logger, 'error').mockImplementation(() => undefined);
+    const error = jest
+      .spyOn((service as any).logger, 'error')
+      .mockImplementation(() => undefined);
     const rawPrivateKey = 'SENTINEL_KEY_FIRST_LINE\\nSENTINEL_KEY_SECOND_LINE';
     mockConfig.get.mockImplementation((key: string) =>
       key === 'FIREBASE_SERVICE_ACCOUNT_JSON'
@@ -128,7 +140,9 @@ describe('FirebaseService', () => {
   });
 
   it('reports stage=parse for invalid JSON without logging any of the content', () => {
-    const error = jest.spyOn((service as any).logger, 'error').mockImplementation(() => undefined);
+    const error = jest
+      .spyOn((service as any).logger, 'error')
+      .mockImplementation(() => undefined);
     const malformedJson = '{"private_key":"SENTINEL_INVALID_JSON_DO_NOT_LOG"';
     mockConfig.get.mockImplementation((key: string) =>
       key === 'FIREBASE_SERVICE_ACCOUNT_JSON' ? malformedJson : undefined,
@@ -139,14 +153,21 @@ describe('FirebaseService', () => {
     expect(service.isInitialized()).toBe(false);
     expect(cert).not.toHaveBeenCalled();
     expect(error.mock.calls.join(' ')).toContain('source=env-json stage=parse');
-    expect(error.mock.calls.join(' ')).not.toContain('SENTINEL_INVALID_JSON_DO_NOT_LOG');
+    expect(error.mock.calls.join(' ')).not.toContain(
+      'SENTINEL_INVALID_JSON_DO_NOT_LOG',
+    );
   });
 
   it('skips a push when Firebase is not initialized instead of crashing the caller', async () => {
-    const warn = jest.spyOn((service as any).logger, 'warn').mockImplementation(() => undefined);
+    const warn = jest
+      .spyOn((service as any).logger, 'warn')
+      .mockImplementation(() => undefined);
 
-    await expect(service.sendNotification('captain-token', 'title', 'body', { type: 'trip_alert' }))
-      .resolves.toBeUndefined();
+    await expect(
+      service.sendNotification('captain-token', 'title', 'body', {
+        type: 'trip_alert',
+      }),
+    ).resolves.toBeUndefined();
 
     expect(sendMock).not.toHaveBeenCalled();
     expect(warn).toHaveBeenCalled();
@@ -156,10 +177,15 @@ describe('FirebaseService', () => {
     configureAccount();
     service.onModuleInit();
 
-    await service.sendNotification('captain-token', 'طلب جديد', 'تفاصيل الطلب', {
-      type: 'trip_alert',
-      orderId: 'o1',
-    });
+    await service.sendNotification(
+      'captain-token',
+      'طلب جديد',
+      'تفاصيل الطلب',
+      {
+        type: 'trip_alert',
+        orderId: 'o1',
+      },
+    );
 
     expect(sendMock).toHaveBeenCalledWith({
       token: 'captain-token',
@@ -168,10 +194,12 @@ describe('FirebaseService', () => {
       android: {
         priority: 'high',
         notification: {
-          channelId: 'trip_alerts',
+          channelId: 'trip_alerts_v2',
           priority: 'max',
           defaultSound: false,
           sound: 'trip_alert_sound',
+          defaultVibrateTimings: false,
+          vibrateTimingsMillis: [0, 500, 200, 500],
         },
       },
       apns: {
@@ -190,10 +218,14 @@ describe('FirebaseService', () => {
   });
 
   it('skips multicast without FCM and reports every token as failed', async () => {
-    const warn = jest.spyOn((service as any).logger, 'warn').mockImplementation(() => undefined);
+    const warn = jest
+      .spyOn((service as any).logger, 'warn')
+      .mockImplementation(() => undefined);
 
     await expect(
-      service.sendMulticast(['a', 'b'], 'title', 'body', { type: 'app_update' }),
+      service.sendMulticast(['a', 'b'], 'title', 'body', {
+        type: 'app_update',
+      }),
     ).resolves.toEqual({ successCount: 0, failureCount: 2, invalidTokens: [] });
 
     expect(sendEachForMulticastMock).not.toHaveBeenCalled();

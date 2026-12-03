@@ -67,6 +67,10 @@ export class FcmService {
         distanceKm: orderData.distanceKm.toString(),
         pickupLatitude: orderData.pickupLatitude.toString(),
         pickupLongitude: orderData.pickupLongitude.toString(),
+        // Explicit routing hints: this push is an unassigned offer, so the app
+        // opens the home feed instead of a trip screen the server would 403.
+        status: 'SEARCHING_CAPTAIN',
+        assigned: 'false',
       };
 
       await this.firebase.sendNotification(captain.fcmToken, title, body, data);
@@ -182,6 +186,42 @@ export class FcmService {
       }
     });
     this.logger.log(`FCM token cleared for captain ${captainId}`);
+  }
+
+  /**
+   * Sends a real trip-alert push to the signed-in captain for diagnostics.
+   * It deliberately bypasses the online/wallet eligibility gates: the goal is
+   * to verify the Android channel, sound and vibration on this device.
+   */
+  async sendTestTripAlert(
+    userId: string,
+  ): Promise<{ sent: boolean; reason?: string }> {
+    const captain = await this.prisma.captainProfile.findUnique({
+      where: { userId },
+      select: { fcmToken: true },
+    });
+    if (!captain?.fcmToken) return { sent: false, reason: 'NO_TOKEN' };
+
+    try {
+      await this.firebase.sendNotification(
+        captain.fcmToken,
+        'اختبار تنبيه الرحلة',
+        'هذا تنبيه تجريبي للتأكد من الصوت والاهتزاز. لا حاجة لقبول أي طلب.',
+        {
+          type: 'trip_alert',
+          orderId: 'test-alert',
+          reference: 'TEST',
+          status: 'SEARCHING_CAPTAIN',
+          assigned: 'false',
+          test: 'true',
+        },
+      );
+      this.logger.log(`Test trip alert sent to captain ${userId}`);
+      return { sent: true };
+    } catch (error) {
+      this.logger.error(`Failed to send test trip alert to ${userId}:`, error);
+      return { sent: false, reason: 'SEND_FAILED' };
+    }
   }
 
   /**
@@ -357,6 +397,8 @@ export class FcmService {
         type: 'trip_cancel',
         orderId,
         reference,
+        status: 'CANCELLED',
+        assigned: 'true',
       };
 
       await this.firebase.sendNotification(

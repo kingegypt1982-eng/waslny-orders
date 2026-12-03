@@ -16,6 +16,7 @@ import '../core/routing_service.dart';
 import 'notifications_screen.dart';
 import '../core/policy_acknowledgement.dart';
 import '../core/texts.dart';
+import '../core/trip_offer_focus.dart';
 import '../widgets/sos_button.dart';
 
 const _green = Color(0xFF19785F);
@@ -143,12 +144,22 @@ class _CaptainAvailabilityViewState
   final Set<String> _dismissed = {};
   String? _highlightedId;
 
+  /// Order id from a tapped new-offer notification that is not in the feed
+  /// yet. Applied after the next refresh brings the card in.
+  String? _pendingFocusId;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _point = ref.read(captainLocationProvider);
     _locate(post: true);
+    // A notification tap may have set the focus before this view existed.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final focus = ref.read(tripOfferFocusProvider);
+      if (focus != null && focus.isNotEmpty) _focusOfferById(focus);
+    });
     _pollTimer = Timer.periodic(widget.pollInterval, (_) {
       if (mounted) _refresh(silent: true);
     });
@@ -231,10 +242,12 @@ class _CaptainAvailabilityViewState
 
   Future<void> _postLocation(LatLng point) async {
     try {
-      await ref.read(apiClientProvider).post(
-        '/captains/location',
-        data: {'latitude': point.latitude, 'longitude': point.longitude},
-      );
+      await ref
+          .read(apiClientProvider)
+          .post(
+            '/captains/location',
+            data: {'latitude': point.latitude, 'longitude': point.longitude},
+          );
     } catch (_) {
       // Keep the last known position; the feed refresh surfaces real errors.
     }
@@ -291,6 +304,11 @@ class _CaptainAvailabilityViewState
         _loading = false;
         _error = null;
       });
+      if (_pendingFocusId != null) {
+        WidgetsBinding.instance.addPostFrameCallback(
+          (_) => _applyPendingFocus(),
+        );
+      }
     } catch (error) {
       if (!mounted) return;
       if (silent) return; // keep the last good feed while polling
@@ -327,13 +345,16 @@ class _CaptainAvailabilityViewState
     }
     setState(() {});
 
-    final fresh = incoming.where((order) => !_everSeen.contains(order['id'])).toList()
-      ..sort(
-        (a, b) => (asDoubleOrNull(a['distanceToPickupKm']) ?? double.infinity)
-            .compareTo(
-              asDoubleOrNull(b['distanceToPickupKm']) ?? double.infinity,
-            ),
-      );
+    final fresh =
+        incoming.where((order) => !_everSeen.contains(order['id'])).toList()
+          ..sort(
+            (a, b) =>
+                (asDoubleOrNull(a['distanceToPickupKm']) ?? double.infinity)
+                    .compareTo(
+                      asDoubleOrNull(b['distanceToPickupKm']) ??
+                          double.infinity,
+                    ),
+          );
     if (fresh.isEmpty) return;
 
     // The first paint seeds the list instead of animating every card in.
@@ -349,7 +370,10 @@ class _CaptainAvailabilityViewState
       final order = fresh[offset];
       _everSeen.add(order['id'] as String);
       setState(() => _orders.insert(offset, order));
-      listState?.insertItem(offset, duration: const Duration(milliseconds: 280));
+      listState?.insertItem(
+        offset,
+        duration: const Duration(milliseconds: 280),
+      );
       _cardFeedback();
     }
   }
@@ -469,7 +493,9 @@ class _CaptainAvailabilityViewState
         final point = _point;
         if (point != null) await _postLocation(point);
       }
-      _toast(online == false ? 'تم إيقاف استقبال الطلبات' : 'تم تحديث حالة التوفر');
+      _toast(
+        online == false ? 'تم إيقاف استقبال الطلبات' : 'تم تحديث حالة التوفر',
+      );
       await _refresh(silent: true);
     } catch (error) {
       if (!mounted) return;
@@ -518,6 +544,32 @@ class _CaptainAvailabilityViewState
     }
   }
 
+  /// Focuses an offer by id, refreshing the feed once if the card has not
+  /// arrived yet (a push can beat the 5-second poll).
+  void _focusOfferById(String id) {
+    if (!mounted || id.isEmpty) return;
+    // The request is consumed even when the card is not loaded yet; the
+    // pending id below survives the refresh.
+    ref.read(tripOfferFocusProvider.notifier).state = null;
+    final index = _orders.indexWhere((order) => order['id'] == id);
+    if (index == -1) {
+      _pendingFocusId = id;
+      unawaited(_refresh(silent: true));
+      return;
+    }
+    _pendingFocusId = null;
+    _focusOrder(_orders[index]);
+  }
+
+  void _applyPendingFocus() {
+    final id = _pendingFocusId;
+    if (id == null || !mounted) return;
+    final index = _orders.indexWhere((order) => order['id'] == id);
+    if (index == -1) return;
+    _pendingFocusId = null;
+    _focusOrder(_orders[index]);
+  }
+
   /// Loads a short route once per selected offer, never on location ticks.
   Future<void> _loadRouteFor(Map<String, dynamic> order) async {
     final from = _point;
@@ -542,11 +594,16 @@ class _CaptainAvailabilityViewState
   }
 
   void _toast(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
   }
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<String?>(tripOfferFocusProvider, (_, next) {
+      if (next != null && next.isNotEmpty) _focusOfferById(next);
+    });
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
@@ -799,42 +856,46 @@ class _CaptainAvailabilityViewState
           Material(
             color: Colors.transparent,
             child: ExpansionTile(
-            key: const ValueKey('serviceRadiusTile'),
-            initiallyExpanded: _radiusExpanded,
-            tilePadding: EdgeInsets.zero,
-            childrenPadding: EdgeInsets.zero,
-            onExpansionChanged: (expanded) {
-              if (mounted) setState(() => _radiusExpanded = expanded);
-            },
-            title: Text(
-              'نطاق الخدمة: ${_km(_radiusKm)}',
-              style: const TextStyle(
-                fontWeight: FontWeight.w700,
-                fontSize: 12.5,
-                color: _ink,
+              key: const ValueKey('serviceRadiusTile'),
+              initiallyExpanded: _radiusExpanded,
+              tilePadding: EdgeInsets.zero,
+              childrenPadding: EdgeInsets.zero,
+              onExpansionChanged: (expanded) {
+                if (mounted) setState(() => _radiusExpanded = expanded);
+              },
+              title: Text(
+                'نطاق الخدمة: ${_km(_radiusKm)}',
+                style: const TextStyle(
+                  fontWeight: FontWeight.w700,
+                  fontSize: 12.5,
+                  color: _ink,
+                ),
               ),
-            ),
-            children: _radiusExpanded
-                ? [
-                    Text(
-                      'تظهر لك الطلبات داخل هذا النطاق '
-                      '(المسموح من ${_km(_minRadius)} إلى ${_km(_maxRadius)}).',
-                      style: const TextStyle(fontSize: 12, color: _muted),
-                    ),
-                    Slider(
-                      value: _radiusKm.clamp(_minRadius, _maxRadius).toDouble(),
-                      min: _minRadius,
-                      max: _maxRadius,
-                      divisions: ((_maxRadius - _minRadius) / 0.5).round().clamp(1, 400),
-                      label: _km(_radiusKm),
-                      activeColor: _green,
-                      onChanged: _saving
-                          ? null
-                          : (value) => setState(() => _radiusKm = value),
-                      onChangeEnd: (value) => _save(radiusKm: value),
-                    ),
-                  ]
-                : const [],
+              children: _radiusExpanded
+                  ? [
+                      Text(
+                        'تظهر لك الطلبات داخل هذا النطاق '
+                        '(المسموح من ${_km(_minRadius)} إلى ${_km(_maxRadius)}).',
+                        style: const TextStyle(fontSize: 12, color: _muted),
+                      ),
+                      Slider(
+                        value: _radiusKm
+                            .clamp(_minRadius, _maxRadius)
+                            .toDouble(),
+                        min: _minRadius,
+                        max: _maxRadius,
+                        divisions: ((_maxRadius - _minRadius) / 0.5)
+                            .round()
+                            .clamp(1, 400),
+                        label: _km(_radiusKm),
+                        activeColor: _green,
+                        onChanged: _saving
+                            ? null
+                            : (value) => setState(() => _radiusKm = value),
+                        onChangeEnd: (value) => _save(radiusKm: value),
+                      ),
+                    ]
+                  : const [],
             ),
           ),
         ],
@@ -896,8 +957,8 @@ class _CaptainAvailabilityViewState
     final text = point != null
         ? 'موقعك: ${point.latitude.toStringAsFixed(3)}، ${point.longitude.toStringAsFixed(3)}'
         : _locating
-            ? 'جارٍ تحديد موقعك...'
-            : LocationService.message(_locationFailure ?? LocationFailure.unknown);
+        ? 'جارٍ تحديد موقعك...'
+        : LocationService.message(_locationFailure ?? LocationFailure.unknown);
     return Row(
       children: [
         const Icon(Icons.location_on_outlined, size: 14, color: _muted),
@@ -1122,10 +1183,7 @@ class _CaptainAvailabilityViewState
     );
   }
 
-  Widget _buildCard(
-    Map<String, dynamic> order,
-    Animation<double> animation,
-  ) {
+  Widget _buildCard(Map<String, dynamic> order, Animation<double> animation) {
     final id = order['id'] as String;
     return SizeTransition(
       sizeFactor: CurvedAnimation(parent: animation, curve: Curves.easeOut),
@@ -1146,8 +1204,11 @@ class _CaptainAvailabilityViewState
             onAccept: () => _accept(order),
             onSkip: () =>
                 _dismiss(order, notifyServer: true, toast: 'تم تخطي الطلب'),
-            onExpired: () =>
-                _dismiss(order, notifyServer: false, toast: 'انتهى وقت هذا الطلب'),
+            onExpired: () => _dismiss(
+              order,
+              notifyServer: false,
+              toast: 'انتهى وقت هذا الطلب',
+            ),
           ),
         ),
       ),
@@ -1312,14 +1373,15 @@ class _OfferCardState extends State<_OfferCard> {
                         child: TweenAnimationBuilder<double>(
                           tween: Tween<double>(begin: 1, end: progress),
                           duration: const Duration(seconds: 1),
-                          builder: (context, value, _) => LinearProgressIndicator(
-                            value: value,
-                            minHeight: 6,
-                            backgroundColor: _line,
-                            valueColor: AlwaysStoppedAnimation(
-                              urgent ? _danger : _green,
-                            ),
-                          ),
+                          builder: (context, value, _) =>
+                              LinearProgressIndicator(
+                                value: value,
+                                minHeight: 6,
+                                backgroundColor: _line,
+                                valueColor: AlwaysStoppedAnimation(
+                                  urgent ? _danger : _green,
+                                ),
+                              ),
                         ),
                       ),
                     ),
@@ -1402,9 +1464,7 @@ class _OfferCardState extends State<_OfferCard> {
                         style: FilledButton.styleFrom(backgroundColor: _green),
                         onPressed: widget.busy ? null : widget.onAccept,
                         icon: const Icon(Icons.check, size: 17),
-                        label: Text(
-                          widget.busy ? 'جارٍ...' : 'قبول الطلب',
-                        ),
+                        label: Text(widget.busy ? 'جارٍ...' : 'قبول الطلب'),
                       ),
                     ),
                   ],
@@ -1443,7 +1503,6 @@ class _OfferCardState extends State<_OfferCard> {
       ],
     );
   }
-
 }
 
 class _CaptainMarker extends StatelessWidget {

@@ -28,12 +28,22 @@ void main() {
 
     expect(
       xml,
-      contains('<string name="channel_id_trip_alerts">trip_alerts</string>'),
+      contains('<string name="channel_id_trip_alerts">trip_alerts_v2</string>'),
     );
     expect(
       xml,
       contains('<string name="channel_id_app_updates">app_updates</string>'),
     );
+  });
+
+  test('trip alerts use a MAX-importance channel with the bundled sound', () {
+    final activity = File(
+      'android/app/src/main/kotlin/com/waslny/mobile/MainActivity.kt',
+    ).readAsStringSync();
+
+    expect(activity, contains('NotificationManager.IMPORTANCE_MAX'));
+    expect(activity, contains('R.raw.trip_alert_sound'));
+    expect(activity, contains('enableVibration(true)'));
   });
 
   test('channels are created once and never reset user preferences', () {

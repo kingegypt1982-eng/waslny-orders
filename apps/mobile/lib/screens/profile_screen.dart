@@ -11,6 +11,7 @@ import '../core/api_client.dart';
 import '../core/app_settings_service.dart';
 import '../core/fcm_service.dart';
 import '../core/texts.dart';
+import '../core/trip_alert_feedback.dart';
 import 'set_password.dart';
 
 const _pBg = Color(0xFF03151D);
@@ -314,6 +315,7 @@ class _NotificationDiagnosticsState
   AuthorizationStatus? _permission;
   bool? _registered;
   bool _loading = true;
+  bool _testingAlert = false;
 
   @override
   void initState() {
@@ -342,6 +344,45 @@ class _NotificationDiagnosticsState
     setState(() => _loading = true);
     await ref.read(fcmServiceProvider).registerTokenOnAppOpen();
     await _load();
+  }
+
+  /// Sends a real test push through the API so the captain can verify the
+  /// trip-alert channel/sound. If the server cannot send (no token, FCM off),
+  /// the in-app sound and vibration still run as a local check.
+  Future<void> _testTripAlert() async {
+    if (_testingAlert) return;
+    setState(() => _testingAlert = true);
+    var sent = false;
+    try {
+      final result = await ref
+          .read(apiClientProvider)
+          .post('/notifications/test-trip-alert');
+      sent = result['sent'] == true;
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(ApiClient.errorMessage(error))));
+      }
+    }
+    if (!sent) await playTripAlertFeedback();
+    if (!mounted) return;
+    setState(() => _testingAlert = false);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          sent
+              ? tr(
+                  ar: 'تم إرسال تنبيه تجريبي. تحقق من الصوت والاهتزاز.',
+                  en: 'Test alert sent. Check sound and vibration.',
+                )
+              : tr(
+                  ar: 'تعذر إرسال إشعار تجريبي؛ شغّلنا التنبيه داخل التطبيق فقط.',
+                  en: 'Could not send a test push; the in-app alert was played.',
+                ),
+        ),
+      ),
+    );
   }
 
   String get _permissionLabel {
@@ -462,6 +503,21 @@ class _NotificationDiagnosticsState
               label: Text(
                 tr(ar: 'إعادة تسجيل الرمز', en: 'Register token again'),
               ),
+            ),
+          ],
+          if (ref.read(sessionProvider)?['role']?.toString().toUpperCase() ==
+              'CAPTAIN') ...[
+            const SizedBox(height: 4),
+            FilledButton.icon(
+              onPressed: _testingAlert ? null : _testTripAlert,
+              icon: _testingAlert
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.notifications_active_rounded, size: 18),
+              label: Text(tr(ar: 'اختبار تنبيه الرحلة', en: 'Test trip alert')),
             ),
           ],
           const SizedBox(height: 8),

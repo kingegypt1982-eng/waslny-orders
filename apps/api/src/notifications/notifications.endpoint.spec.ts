@@ -22,6 +22,7 @@ describe('Device token endpoints', () => {
     registerFcmToken: jest.fn().mockResolvedValue(undefined),
     clearFcmToken: jest.fn().mockResolvedValue(undefined),
     isDeviceTokenRegistered: jest.fn().mockResolvedValue(true),
+    sendTestTripAlert: jest.fn().mockResolvedValue({ sent: true }),
   };
 
   beforeAll(async () => {
@@ -146,6 +147,17 @@ describe('Device token endpoints', () => {
       .set('Authorization', `Bearer ${token}`)
       .send({ token: '   ' })
       .expect(400);
+  });
+
+  it('sends a diagnostic trip alert for the signed-in captain', async () => {
+    const token = await jwt.signAsync({ sub: 'captain', role: 'CAPTAIN' });
+
+    await request(app.getHttpServer())
+      .post('/api/v1/notifications/test-trip-alert')
+      .set('Authorization', `Bearer ${token}`)
+      .expect(201)
+      .expect({ sent: true });
+    expect(fcm.sendTestTripAlert).toHaveBeenCalledWith('captain');
   });
 
   it('requires authentication', async () => {

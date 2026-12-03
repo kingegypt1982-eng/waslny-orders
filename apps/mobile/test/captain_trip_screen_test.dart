@@ -307,6 +307,42 @@ void main() {
     expect(opened.last.path, '01000000000');
   });
 
+  testWidgets('403 trip load shows Arabic unavailable state and returns home', (
+    tester,
+  ) async {
+    final api = _FakeTripApi(await _preferences(), _order('ACCEPTED'))
+      ..getMapErrorStatus = 403;
+    final router = GoRouter(
+      initialLocation: '/captain/trip/o1',
+      routes: [
+        GoRoute(
+          path: '/',
+          builder: (_, _) => const Scaffold(body: Text('home')),
+        ),
+        GoRoute(
+          path: '/captain/trip/:id',
+          builder: (_, state) =>
+              CaptainTripScreen(orderId: state.pathParameters['id']!),
+        ),
+      ],
+    );
+    addTearDown(router.dispose);
+    await _pumpTrip(tester, api, router: router);
+
+    expect(
+      find.text('هذا الطلب لم يعد متاحًا لك أو تم قبوله من كابتن آخر'),
+      findsOneWidget,
+    );
+    expect(find.text('Forbidden'), findsNothing);
+    expect(find.text('إعادة المحاولة'), findsNothing);
+
+    await tester.tap(find.text('العودة للرئيسية'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(find.text('home'), findsOneWidget);
+  });
+
   testWidgets('polling detects cancellation and leaves the trip', (
     tester,
   ) async {
@@ -447,6 +483,7 @@ class _FakeTripApi extends ApiClient {
   List<dynamic> events = [];
   List<dynamic> proofs = [];
   bool failNextOnTheWayPatch = false;
+  int? getMapErrorStatus;
   Map<String, dynamic>? rating;
   final ratingPosts = <Map<String, dynamic>>[];
   Completer<Map<String, dynamic>>? ratingCompleter;
@@ -457,6 +494,17 @@ class _FakeTripApi extends ApiClient {
     String path, {
     Map<String, dynamic>? query,
   }) async {
+    if (getMapErrorStatus != null) {
+      final request = RequestOptions(path: path);
+      throw DioException(
+        requestOptions: request,
+        response: Response(
+          requestOptions: request,
+          statusCode: getMapErrorStatus,
+          data: {'message': 'Forbidden'},
+        ),
+      );
+    }
     if (path.endsWith('/rating')) {
       return rating == null
           ? <String, dynamic>{}

@@ -100,6 +100,7 @@ class _CaptainTripScreenState extends ConsumerState<CaptainTripScreen>
   bool _busy = false;
   bool _showingPickupProof = false;
   bool _cancelledExitStarted = false;
+  bool _unavailable = false;
   Map<String, dynamic>? _rating;
   bool _ratingBusy = false;
   bool _ratingHidden = false;
@@ -187,6 +188,7 @@ class _CaptainTripScreenState extends ConsumerState<CaptainTripScreen>
       setState(() {
         _loading = false;
         _error = null;
+        _unavailable = false;
         _order = results[0] as Map<String, dynamic>;
         _events = results[1] as List<dynamic>;
         _proofs = results[2] as List<dynamic>;
@@ -213,11 +215,21 @@ class _CaptainTripScreenState extends ConsumerState<CaptainTripScreen>
       // the 20-second timer covers the rest of the journey.
       if (!silent) _sendHeartbeat();
     } catch (error) {
+      final unavailable = ApiClient.isUnavailable(error);
+      if (unavailable) {
+        // The order was accepted by another captain or removed. Stop polling
+        // so the same forbidden screen is not requested every 10 seconds.
+        _timer?.cancel();
+        _heartbeatTimer?.cancel();
+      }
       if (!mounted) return;
-      if (silent) return;
+      if (silent && !unavailable) return;
       setState(() {
         _loading = false;
-        _error = ApiClient.errorMessage(error);
+        _unavailable = unavailable;
+        _error = unavailable
+            ? 'هذا الطلب لم يعد متاحًا لك أو تم قبوله من كابتن آخر'
+            : ApiClient.errorMessage(error);
       });
     }
   }
@@ -630,11 +642,18 @@ class _CaptainTripScreenState extends ConsumerState<CaptainTripScreen>
                       children: [
                         _errorBox(_error!),
                         const SizedBox(height: 12),
-                        FilledButton.icon(
-                          onPressed: () => _load(),
-                          icon: const Icon(Icons.refresh),
-                          label: const Text('إعادة المحاولة'),
-                        ),
+                        if (_unavailable)
+                          FilledButton.icon(
+                            onPressed: () => context.go('/'),
+                            icon: const Icon(Icons.home_rounded),
+                            label: const Text('العودة للرئيسية'),
+                          )
+                        else
+                          FilledButton.icon(
+                            onPressed: () => _load(),
+                            icon: const Icon(Icons.refresh),
+                            label: const Text('إعادة المحاولة'),
+                          ),
                       ],
                     ),
                   ),

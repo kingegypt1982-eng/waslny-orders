@@ -15,6 +15,9 @@ import 'core/firebase_bootstrap.dart';
 import 'core/route_payload.dart';
 import 'core/sos_service.dart';
 import 'core/texts.dart';
+import 'core/trip_alert_feedback.dart';
+import 'core/trip_notification_route.dart';
+import 'core/trip_offer_focus.dart';
 import 'screens.dart';
 import 'screens/achievements_screen.dart';
 import 'screens/captain_availability_screen.dart';
@@ -354,6 +357,23 @@ void _consumeTripNavigation(WidgetRef ref, GoRouter router) {
   router.go('/captain/trip/$orderId');
 }
 
+/// Routes a tapped *new-offer* notification to the captain home and asks the
+/// availability view to highlight that offer card. The trip route is never
+/// opened here because the order is not assigned to this captain yet.
+void _consumeTripOfferNavigation(WidgetRef ref, GoRouter router) {
+  final session = ref.read(sessionProvider);
+  final fromTap = ref.read(fcmServiceProvider).consumePendingOfferNavigation();
+  if (fromTap != null && fromTap.isNotEmpty) {
+    initialTripOfferId.value = fromTap;
+  }
+  final orderId = initialTripOfferId.value;
+  if (orderId == null || orderId.isEmpty) return;
+  if (session == null) return;
+  initialTripOfferId.value = null;
+  ref.read(tripOfferFocusProvider.notifier).state = orderId;
+  router.go('/');
+}
+
 /// Opens a support ticket when the user taps a "support reply" notification.
 /// The ticket id is kept until sign-in, exactly like trip taps.
 void _consumeSupportNavigation(WidgetRef ref, GoRouter router) {
@@ -481,9 +501,25 @@ class _WasalnyAppState extends ConsumerState<WasalnyApp>
     final messenger = _fcmMessengerKey.currentState;
     if (messenger == null) return;
 
+    final tripRoute = resolveTripNotification(message.data);
+    final isTestAlert = message.data['test']?.toString() == 'true';
+    if (tripRoute.target == TripNotificationTarget.offer) {
+      // No system notification is shown in the foreground: make the new offer
+      // audible and tactile here.
+      unawaited(playTripAlertFeedback());
+    }
+
     SnackBarAction? action;
-    if (type == 'trip_alert' || type == 'trip_cancel') {
-      final orderId = message.data['orderId']?.toString();
+    if (tripRoute.target == TripNotificationTarget.offer && !isTestAlert) {
+      final orderId = tripRoute.orderId;
+      if (orderId != null && orderId.isNotEmpty) {
+        action = SnackBarAction(
+          label: tr(ar: 'عرض الطلب', en: 'View offer'),
+          onPressed: () => initialTripOfferId.value = orderId,
+        );
+      }
+    } else if (tripRoute.target == TripNotificationTarget.trip) {
+      final orderId = tripRoute.orderId;
       if (orderId != null && orderId.isNotEmpty) {
         action = SnackBarAction(
           label: tr(ar: 'عرض الرحلة', en: 'View trip'),
@@ -549,6 +585,7 @@ class _WasalnyAppState extends ConsumerState<WasalnyApp>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!kFcmEnabled) return;
       _consumeTripNavigation(ref, router);
+      _consumeTripOfferNavigation(ref, router);
       _consumeSupportNavigation(ref, router);
       _consumeAppUpdatePrompt();
     });
@@ -562,81 +599,93 @@ class _WasalnyAppState extends ConsumerState<WasalnyApp>
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!kFcmEnabled) return;
           _consumeTripNavigation(ref, router);
+          _consumeTripOfferNavigation(ref, router);
           _consumeSupportNavigation(ref, router);
         });
         return child!;
       },
-      child: ValueListenableBuilder<bool>(
-        valueListenable: initialAppUpdateTap,
-        builder: (context, tapped, child) {
-          if (tapped) {
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (!kFcmEnabled) return;
-              _consumeAppUpdatePrompt();
-            });
-          }
+      child: ValueListenableBuilder<String?>(
+        valueListenable: initialTripOfferId,
+        builder: (context, _, child) {
+          // A new-offer tap is queued separately and must never open the trip.
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!kFcmEnabled) return;
+            _consumeTripOfferNavigation(ref, router);
+          });
           return child!;
         },
-        child: ValueListenableBuilder<Completer<bool>?>(
-          valueListenable: fcmPermissionRequest,
-          builder: (context, request, child) {
-            if (request == null) return child!;
-            return _FcmPermissionPrompt(request: request, child: child!);
+        child: ValueListenableBuilder<bool>(
+          valueListenable: initialAppUpdateTap,
+          builder: (context, tapped, child) {
+            if (tapped) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (!kFcmEnabled) return;
+                _consumeAppUpdatePrompt();
+              });
+            }
+            return child!;
           },
-          child: ValueListenableBuilder<RemoteMessage?>(
-            valueListenable: ref.read(fcmServiceProvider).foregroundMessage,
-            builder: (context, message, child) {
-              if (kFcmEnabled && message != null) {
-                WidgetsBinding.instance.addPostFrameCallback((_) {
-                  _showForegroundBanner(message);
-                  // Clear so a later rebuild cannot reshow the same alert.
-                  ref.read(fcmServiceProvider).foregroundMessage.value = null;
-                });
-              }
-              return child!;
+          child: ValueListenableBuilder<Completer<bool>?>(
+            valueListenable: fcmPermissionRequest,
+            builder: (context, request, child) {
+              if (request == null) return child!;
+              return _FcmPermissionPrompt(request: request, child: child!);
             },
-            child: ValueListenableBuilder<String>(
-              valueListenable: appLanguage,
-              builder: (context, language, _) => MaterialApp.router(
-                title: 'Wasalny Orders',
-                debugShowCheckedModeBanner: false,
-                scaffoldMessengerKey: _fcmMessengerKey,
-                builder: (context, child) => Directionality(
-                  textDirection: language == 'ar'
-                      ? TextDirection.rtl
-                      : TextDirection.ltr,
-                  child: child ?? const SizedBox.shrink(),
+            child: ValueListenableBuilder<RemoteMessage?>(
+              valueListenable: ref.read(fcmServiceProvider).foregroundMessage,
+              builder: (context, message, child) {
+                if (kFcmEnabled && message != null) {
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    _showForegroundBanner(message);
+                    // Clear so a later rebuild cannot reshow the same alert.
+                    ref.read(fcmServiceProvider).foregroundMessage.value = null;
+                  });
+                }
+                return child!;
+              },
+              child: ValueListenableBuilder<String>(
+                valueListenable: appLanguage,
+                builder: (context, language, _) => MaterialApp.router(
+                  title: 'Wasalny Orders',
+                  debugShowCheckedModeBanner: false,
+                  scaffoldMessengerKey: _fcmMessengerKey,
+                  builder: (context, child) => Directionality(
+                    textDirection: language == 'ar'
+                        ? TextDirection.rtl
+                        : TextDirection.ltr,
+                    child: child ?? const SizedBox.shrink(),
+                  ),
+                  theme: ThemeData(
+                    useMaterial3: true,
+                    colorScheme: ColorScheme.fromSeed(
+                      seedColor: const Color(0xFF19785F),
+                      surface: const Color(0xFFF7F8F5),
+                    ),
+                    scaffoldBackgroundColor: const Color(0xFFF7F8F5),
+                    appBarTheme: const AppBarTheme(
+                      backgroundColor: Color(0xFFF7F8F5),
+                      foregroundColor: Color(0xFF22342B),
+                      elevation: 0,
+                    ),
+                    inputDecorationTheme: InputDecorationTheme(
+                      filled: true,
+                      fillColor: Colors.white,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(9),
+                        borderSide: const BorderSide(color: Color(0xFFE6EBE6)),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(9),
+                        borderSide: const BorderSide(color: Color(0xFFE6EBE6)),
+                      ),
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 13,
+                      ),
+                    ),
+                  ),
+                  routerConfig: router,
                 ),
-                theme: ThemeData(
-                  useMaterial3: true,
-                  colorScheme: ColorScheme.fromSeed(
-                    seedColor: const Color(0xFF19785F),
-                    surface: const Color(0xFFF7F8F5),
-                  ),
-                  scaffoldBackgroundColor: const Color(0xFFF7F8F5),
-                  appBarTheme: const AppBarTheme(
-                    backgroundColor: Color(0xFFF7F8F5),
-                    foregroundColor: Color(0xFF22342B),
-                    elevation: 0,
-                  ),
-                  inputDecorationTheme: InputDecorationTheme(
-                    filled: true,
-                    fillColor: Colors.white,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(9),
-                      borderSide: const BorderSide(color: Color(0xFFE6EBE6)),
-                    ),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(9),
-                      borderSide: const BorderSide(color: Color(0xFFE6EBE6)),
-                    ),
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 13,
-                    ),
-                  ),
-                ),
-                routerConfig: router,
               ),
             ),
           ),

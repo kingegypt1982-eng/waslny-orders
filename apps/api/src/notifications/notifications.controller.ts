@@ -74,6 +74,15 @@ export class NotificationsController {
     return { cleared: true };
   }
 
+  /**
+   * Profile diagnostics: sends a real trip-alert push so the captain can
+   * confirm the Android channel, sound and vibration on this device.
+   */
+  @Post('test-trip-alert')
+  testTripAlert(@CurrentUser() user: { id: string }) {
+    return this.fcm.sendTestTripAlert(user.id);
+  }
+
   @Post('read-all') readAll(@CurrentUser() user: { id: string }) {
     return this.notifications.markAllRead(user.id);
   }
