@@ -101,6 +101,14 @@ enum AdminNotificationType {
   CAPTAIN_REGISTERED
   CLIENT_REGISTERED
   ADVANCE_REQUESTED
+  SOS_ALERT
+}
+
+enum SosStatus {
+  ACTIVE
+  ACKNOWLEDGED
+  RESOLVED
+  FALSE_ALARM
 }
 
 enum EventActor {
@@ -161,6 +169,9 @@ model User {
   sentMessages           ChatMessage[]           @relation("Sender")
   receivedMessages       ChatMessage[]           @relation("Receiver")
   deviceTokens           DeviceToken[]
+  sosAlerts              SosAlert[]              @relation("SosAlerts")
+  acknowledgedSosAlerts  SosAlert[]              @relation("SosAcknowledgedBy")
+  resolvedSosAlerts      SosAlert[]              @relation("SosResolvedBy")
 }
 
 model CaptainProfile {
@@ -244,12 +255,14 @@ model AdminNotification {
 /// Singleton row (id = 'default') holding the current mobile release metadata.
 /// Public GET /app/version reads this; only an ADMIN can update it.
 model AppSettings {
-  id             String   @id @default("default")
-  latestVersion  String   @default("1.0.2")
-  minimumVersion String   @default("1.0.0")
-  downloadUrl    String?
-  releaseNotes   String?
-  updatedAt      DateTime @updatedAt
+  id               String   @id @default("default")
+  latestVersion    String   @default("1.0.2")
+  minimumVersion   String   @default("1.0.0")
+  downloadUrl      String?
+  releaseNotes     String?
+  emergencyNumber1 String   @default("122")
+  emergencyNumber2 String   @default("123")
+  updatedAt        DateTime @updatedAt
 }
 
 /// Audit log for every admin-triggered app update broadcast.
@@ -279,6 +292,35 @@ model DeviceToken {
   user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+}
+
+/// An emergency alert raised by a captain. Coordinates are nullable because a
+/// missing GPS fix must never block the alert: the captain, phone and order are
+/// still actionable for the support team.
+model SosAlert {
+  id               String    @id @default(cuid())
+  userId           String
+  orderId          String?
+  latitude         Float?
+  longitude        Float?
+  accuracy         Float?
+  status           SosStatus @default(ACTIVE)
+  note             String?
+  acknowledgedById String?
+  acknowledgedAt   DateTime?
+  resolvedById     String?
+  resolvedAt       DateTime?
+  resolutionNote   String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  user           User   @relation("SosAlerts", fields: [userId], references: [id], onDelete: Cascade)
+  order          Order? @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  acknowledgedBy User?  @relation("SosAcknowledgedBy", fields: [acknowledgedById], references: [id], onDelete: SetNull)
+  resolvedBy     User?  @relation("SosResolvedBy", fields: [resolvedById], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@index([userId, createdAt])
 }
 
 model PasswordResetToken {
@@ -447,6 +489,7 @@ model Order {
   ratings                OrderRating[]
   estimatedBudget        Decimal?                @db.Decimal(12, 2)
   commissionRefundCases  CommissionRefundCase[]
+  sosAlerts              SosAlert[]
 
   @@index([status, createdAt])
   @@index([clientId, createdAt])

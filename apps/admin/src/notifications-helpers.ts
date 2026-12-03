@@ -5,6 +5,8 @@ export type NotificationData = {
   requestId?: string
   captainId?: string
   amount?: string
+  /** SOS_ALERT notifications carry the alert id. */
+  sosId?: string
 } | null | undefined
 
 export function relativeTime(iso: string, now = Date.now()): string {
@@ -19,6 +21,7 @@ export function relativeTime(iso: string, now = Date.now()): string {
 
 export function notificationTarget(data: NotificationData, type?: string): { to: string; state?: { highlight?: string } } {
   if (type === 'ADVANCE_REQUESTED') return { to: '/advance-requests' }
+  if (type === 'SOS_ALERT') return { to: '/sos' }
   const userId = data?.userId
   if (data?.role === 'CAPTAIN' && userId) return { to: `/captains/${userId}` }
   if (userId) return { to: '/clients', state: { highlight: userId } }

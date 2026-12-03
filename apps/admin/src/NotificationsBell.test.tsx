@@ -80,4 +80,30 @@ describe('NotificationsBell', () => {
     await waitFor(() => expect(screen.getByTestId('location').textContent).toBe('/advance-requests'))
     expect(advanceApi).toHaveBeenCalledWith('/admin/notifications/n9/read', { method: 'PATCH' })
   })
+
+  it('opens the SOS page from an SOS notification', async () => {
+    const sosApi = vi.fn(async (path: string, init?: RequestInit) => {
+      if (path.startsWith('/admin/notifications?')) {
+        return {
+          items: [{
+            id: 'n10', type: 'SOS_ALERT',
+            title: '🚨 تنبيه استغاثة من كابتن', body: 'Captain One أرسل تنبيه استغاثة.',
+            data: { sosId: 'sos1', captainId: 'cap1' },
+            readAt: null, createdAt: new Date().toISOString(),
+          }],
+          unreadCount: 1, nextCursor: null,
+        }
+      }
+      if (path.endsWith('/read')) return { marked: 1 }
+      throw new Error(`unexpected ${path} ${init?.method ?? 'GET'}`)
+    }) as any
+
+    render(<MemoryRouter><NotificationsBell api={sosApi} /><LocationProbe /></MemoryRouter>)
+    await waitFor(() => expect(screen.getByTestId('notification-count')).toBeTruthy())
+    fireEvent.click(screen.getByLabelText('Notifications'))
+
+    fireEvent.click(await screen.findByText('🚨 تنبيه استغاثة من كابتن'))
+    await waitFor(() => expect(screen.getByTestId('location').textContent).toBe('/sos'))
+    expect(sosApi).toHaveBeenCalledWith('/admin/notifications/n10/read', { method: 'PATCH' })
+  })
 })

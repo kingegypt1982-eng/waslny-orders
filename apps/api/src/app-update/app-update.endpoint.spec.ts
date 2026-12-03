@@ -15,6 +15,9 @@ describe('App update endpoints', () => {
   let jwt: JwtService;
   const appUpdate = {
     getVersion: jest.fn().mockResolvedValue({ latestVersion: '1.0.3' }),
+    getPublicSettings: jest
+      .fn()
+      .mockResolvedValue({ emergencyNumber1: '122', emergencyNumber2: '123' }),
     getAdminOverview: jest.fn().mockResolvedValue({ settings: {} }),
     audience: jest.fn().mockResolvedValue({ deviceTokens: 0 }),
     updateSettings: jest.fn().mockResolvedValue({ latestVersion: '1.0.3' }),
@@ -53,6 +56,18 @@ describe('App update endpoints', () => {
       .expect(200)
       .expect((res) => expect(res.body.latestVersion).toBe('1.0.3'));
     expect(appUpdate.getVersion).toHaveBeenCalledWith('1.0.0', 'android');
+  });
+
+  it('serves emergency numbers publicly with 122/123 defaults', async () => {
+    await request(app.getHttpServer())
+      .get('/api/v1/app/settings')
+      .expect(200)
+      .expect((res) =>
+        expect(res.body).toEqual({
+          emergencyNumber1: '122',
+          emergencyNumber2: '123',
+        }),
+      );
   });
 
   it('rejects anonymous and non-admin callers from admin routes', async () => {

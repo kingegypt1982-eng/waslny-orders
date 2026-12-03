@@ -12,6 +12,7 @@ import 'core/chat_config.dart';
 import 'core/fcm_service.dart';
 import 'core/firebase_bootstrap.dart';
 import 'core/route_payload.dart';
+import 'core/sos_service.dart';
 import 'core/texts.dart';
 import 'screens.dart';
 import 'screens/achievements_screen.dart';
@@ -336,6 +337,8 @@ class _WasalnyAppState extends ConsumerState<WasalnyApp>
       ref.read(appUpdateServiceProvider).checkAndPrompt(_dialogContext),
     );
     unawaited(ref.read(fcmServiceProvider).registerTokenOnAppOpen());
+    // A queued SOS may have been waiting for connectivity; retry quietly.
+    unawaited(ref.read(sosServiceProvider).retryPending());
   }
 
   /// Runs once after the first frame: check for an update and refresh the
@@ -350,6 +353,8 @@ class _WasalnyAppState extends ConsumerState<WasalnyApp>
           .checkAndPrompt(_dialogContext);
       if (!mounted) return;
       await ref.read(fcmServiceProvider).registerTokenOnAppOpen();
+      if (!mounted) return;
+      await ref.read(sosServiceProvider).retryPending();
     });
   }
 

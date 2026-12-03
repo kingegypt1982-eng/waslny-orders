@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react'
 import { Link, NavLink, Navigate, Outlet, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Activity, ArrowRight, ArrowUpRight, Bike, Boxes, Check, ChevronDown, CircleDollarSign, ClipboardList, Download, Eye, HandCoins, LayoutDashboard, LifeBuoy, Menu, MoreHorizontal, Search, Settings2, ShieldCheck, Smartphone, Undo2, Users, WalletCards, X } from 'lucide-react'
+import { Activity, AlertTriangle, ArrowRight, ArrowUpRight, Bike, Boxes, Check, ChevronDown, CircleDollarSign, ClipboardList, Download, Eye, HandCoins, LayoutDashboard, LifeBuoy, Menu, MoreHorizontal, Search, Settings2, ShieldCheck, Smartphone, Undo2, Users, WalletCards, X } from 'lucide-react'
 import './dashboard.css'
 import { applicationReviewLabel, captainDocFields, isDocUploaded } from './labels'
 import { vehicleBrandLabel, vehicleModelLabel } from './vehicle-catalog'
 import TopUpsPage from './TopUpsPage'
 import AdvanceRequestsPage from './AdvanceRequestsPage'
 import AppUpdatePage from './AppUpdatePage'
+import SosPage from './SosPage'
 import NotificationsBell from './NotificationsBell'
 import { API_BASE_URL } from './api-config'
 import {
@@ -58,6 +59,7 @@ const navigation: { label: string; to: string; icon: typeof Users; stat?: 'openO
   { label: 'Advance requests', to: '/advance-requests', icon: HandCoins },
   { label: 'Commission refunds', to: '/commission-refunds', icon: Undo2 },
   { label: 'App update', to: '/app-update', icon: Smartphone },
+  { label: 'SOS alerts', to: '/sos', icon: AlertTriangle },
   { label: 'Reports', to: '/reports', icon: Activity },
 ]
 
@@ -752,5 +754,5 @@ function CommissionRefundsPage() {
 }
 
 export default function Dashboard() {
-  return <Routes><Route path="/login" element={<AuthPage />} /><Route element={<AdminAccessGate />}><Route element={<Frame />}><Route index element={<Overview />} /><Route path="orders" element={<OrdersPage />} /><Route path="captains" element={<CaptainsPage />} /><Route path="captains/:userId" element={<CaptainReviewPage />} /><Route path="clients" element={<ClientsPage />} /><Route path="wallets" element={<WalletsPage />} /><Route path="topups" element={<TopUpsPage />} /><Route path="advance-requests" element={<AdvanceRequestsPage />} /><Route path="commission-refunds" element={<CommissionRefundsPage />} /><Route path="app-update" element={<AppUpdatePage />} /><Route path="reports" element={<ReportsPage />} /><Route path="pricing" element={<PricingPage />} /><Route path="settings" element={<SettingsPage />} /><Route path="*" element={<Navigate to="/login" replace />} /></Route></Route></Routes>
+  return <Routes><Route path="/login" element={<AuthPage />} /><Route element={<AdminAccessGate />}><Route element={<Frame />}><Route index element={<Overview />} /><Route path="orders" element={<OrdersPage />} /><Route path="captains" element={<CaptainsPage />} /><Route path="captains/:userId" element={<CaptainReviewPage />} /><Route path="clients" element={<ClientsPage />} /><Route path="wallets" element={<WalletsPage />} /><Route path="topups" element={<TopUpsPage />} /><Route path="advance-requests" element={<AdvanceRequestsPage />} /><Route path="commission-refunds" element={<CommissionRefundsPage />} /><Route path="app-update" element={<AppUpdatePage />} /><Route path="sos" element={<SosPage />} /><Route path="reports" element={<ReportsPage />} /><Route path="pricing" element={<PricingPage />} /><Route path="settings" element={<SettingsPage />} /><Route path="*" element={<Navigate to="/login" replace />} /></Route></Route></Routes>
 }

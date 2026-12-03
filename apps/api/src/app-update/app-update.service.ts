@@ -55,6 +55,15 @@ export class AppUpdateService {
     });
   }
 
+  /** Public, non-sensitive settings consumed by the mobile app. */
+  async getPublicSettings() {
+    const settings = await this.getSettings();
+    return {
+      emergencyNumber1: settings.emergencyNumber1,
+      emergencyNumber2: settings.emergencyNumber2,
+    };
+  }
+
   async getVersion(
     currentVersion: string | undefined,
     platform: string | undefined,

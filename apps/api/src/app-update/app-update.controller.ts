@@ -19,4 +19,13 @@ export class AppUpdateController {
   ) {
     return this.appUpdate.getVersion(version, platform);
   }
+
+  /**
+   * Emergency numbers are public so the captain app can cache them and fall
+   * back to its built-in 122/123 defaults when this call fails.
+   */
+  @Get('settings')
+  settings() {
+    return this.appUpdate.getPublicSettings();
+  }
 }

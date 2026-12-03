@@ -16,6 +16,7 @@ import '../core/routing_service.dart';
 import 'notifications_screen.dart';
 import '../core/policy_acknowledgement.dart';
 import '../core/texts.dart';
+import '../widgets/sos_button.dart';
 
 const _green = Color(0xFF19785F);
 const _ink = Color(0xFF23362C);
@@ -783,6 +784,10 @@ class _CaptainAvailabilityViewState
                   ),
                 ),
               ),
+              const SizedBox(width: 4),
+              // Always available, even while offline: the alert is queued
+              // locally and the emergency call buttons work without a network.
+              const SosButton(compact: true),
               const SizedBox(width: 4),
               NotificationBell(iconColor: _ink, size: 20),
               const SizedBox(width: 4),

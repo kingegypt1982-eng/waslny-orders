@@ -16,6 +16,7 @@ import '../core/routing_service.dart';
 import '../core/texts.dart';
 import '../core/url_opener.dart';
 import '../widgets/rating_input.dart';
+import '../widgets/sos_button.dart';
 
 const _accent = Color(0xFF39E75F);
 const _bg = Color(0xFF0D1424);
@@ -985,6 +986,16 @@ class _CaptainTripScreenState extends ConsumerState<CaptainTripScreen>
             ],
           ),
         ),
+        if (_isActive) ...[
+          const SizedBox(width: 8),
+          // No Tooltip here: its long-press recogniser would win the gesture
+          // arena and cancel the two-second hold that raises the alert. The
+          // button already exposes the same hint through Semantics.
+          SosButton(
+            compact: true,
+            orderId: '${_order['id'] ?? widget.orderId}',
+          ),
+        ],
       ],
     );
   }

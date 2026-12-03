@@ -32,3 +32,27 @@
 .chart-placeholder { display: flex; align-items: center; justify-content: center; min-height: 210px; padding: 24px; color: #929c94; background: #f7f9f7; border: 1px dashed #dfe5e0; border-radius: 10px; font-size: 12px; text-align: center; }
 .login-form { width: min(360px, 100%); margin-top: 20px; text-align: left; }.login-form .button { width: 100%; }.login-form .form-message { text-align: center; }
 .save-error { align-items: flex-start; }.save-error ul { margin: 7px 0 0; padding-left: 18px; }.save-error li { font-size: 11px; line-height: 1.7; }.field-error { position: absolute; top: 100%; left: 0; z-index: 1; padding: 3px 6px; color: #a33b2a; background: #fff; border: 1px solid #f2c9b8; border-radius: 4px; font-size: 9px; font-weight: 600; white-space: nowrap; }.money-input { position: relative; }.success-banner { margin: 0 0 18px; padding: 11px 14px; color: #236849; background: #edf8f1; border: 1px solid #cce8d8; border-radius: 8px; font-size: 12px; }.status-approved { color: #34765b; background: #eaf4ed; }.status-approved i { background: #44a176; }
+
+/* SOS emergency page */
+.sos-alert-banner { display: flex; align-items: center; gap: 12px; margin: 0 0 16px; padding: 12px 14px; color: #8a2f26; background: #fdecea; border: 1px solid #f3b9b2; border-left: 4px solid #d9534f; border-radius: 8px; }
+.sos-alert-banner strong { display: block; font-size: 12px; }
+.sos-alert-banner small { display: block; margin-top: 3px; color: #a35b52; font-size: 10px; }
+.sos-alert-banner .icon-button { margin-left: auto; }
+.sos-bell { width: 38px; height: 38px; flex: 0 0 auto; display: grid; place-items: center; color: #b03a30; background: #f9d7d2; border-radius: 50%; animation: sosPulse 1.4s ease-in-out infinite; }
+.sos-alert-flash { animation: sosFlash .8s ease-in-out 4; }
+@keyframes sosFlash { 0%,100% { background: #fdecea; } 50% { background: #f7c6bf; } }
+@keyframes sosPulse { 0%,100% { transform: scale(1); } 50% { transform: scale(1.08); } }
+.sos-settings-panel { margin-bottom: 16px; }
+.sos-number-grid { max-width: 520px; }
+.sos-row-active { background: #fff8f6; }
+.sos-row-active td:first-child { border-left: 3px solid #d9534f; }
+.sos-actions { flex-wrap: wrap; align-items: center; }
+.sos-small-button { min-height: 27px; padding: 0 8px; font-size: 9px; }
+.status-acknowledged { color: #a47b3c; background: #fbf5e9; }
+.status-acknowledged i { background: #d5a348; }
+.status-resolved { color: #34765b; background: #eaf4ed; }
+.status-resolved i { background: #44a176; }
+.status-false_alarm { color: #7b6b78; background: #f4f0f4; }
+.status-false_alarm i { background: #a08aa0; }
+.sos-row-active .status-active { color: #ac3b32; background: #fdecea; }
+.sos-row-active .status-active i { background: #d9534f; }
