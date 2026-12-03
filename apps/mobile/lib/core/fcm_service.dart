@@ -37,7 +37,9 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   // The background isolate has no running app instance, so Firebase must be
   // initialized here with the same options used everywhere else.
   if (Firebase.apps.isEmpty) {
-    await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+    await Firebase.initializeApp(
+      options: DefaultFirebaseOptions.currentPlatform,
+    );
   }
   debugPrint('[FCM] Background message received: ${message.messageId}');
   // The system shows the notification; no Riverpod is available here.
@@ -62,7 +64,9 @@ Future<void> readInitialTripMessageOnStartup() async {
   if (kIsWeb || !kFcmEnabled) return;
   try {
     if (Firebase.apps.isEmpty) {
-      await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+      await Firebase.initializeApp(
+        options: DefaultFirebaseOptions.currentPlatform,
+      );
     }
     final message = await FirebaseMessaging.instance.getInitialMessage();
     final type = message?.data['type'];
@@ -104,15 +108,19 @@ class FcmService {
   /// app is in the foreground.
   final ValueNotifier<RemoteMessage?> foregroundMessage = ValueNotifier(null);
 
-  bool _initialized = false;
+  bool _handlersReady = false;
+  bool _permissionRequested = false;
+  bool _authorized = false;
 
   FcmService(this._ref);
 
-  /// Initialize FCM for the captain app.
-  /// Returns true if FCM is usable, false otherwise (web, disabled, or error).
-  Future<bool> initialize() async {
+  /// Initializes Firebase and installs the FCM handlers.
+  ///
+  /// Returns true when notifications are authorized, false otherwise (web,
+  /// disabled, denied, or error). Pass [askPermission] as false on an ordinary
+  /// app open so the OS prompt is only shown after the in-app rationale.
+  Future<bool> initialize({bool askPermission = true}) async {
     if (kIsWeb || !kFcmEnabled) return false;
-    if (_initialized) return true;
 
     try {
       // Ensure Firebase is initialized first
@@ -124,22 +132,30 @@ class FcmService {
 
       final messaging = FirebaseMessaging.instance;
 
-      // Request permissions (iOS)
-      final settings = await messaging.requestPermission(
-        alert: true,
-        badge: true,
-        sound: true,
-        provisional: false,
-      );
-      if (settings.authorizationStatus != AuthorizationStatus.authorized) {
+      // Install message/token-refresh handlers before asking for permission.
+      // A persisted session skips the login prompt, and without this the app
+      // would never hear `onTokenRefresh` after a cold start.
+      await _setupMessageHandlers();
+
+      // Request permissions (iOS/Android 13+). Ask only once per process so a
+      // resumed app does not repeatedly trigger the OS prompt.
+      if (askPermission && !_permissionRequested) {
+        _permissionRequested = true;
+        final settings = await messaging.requestPermission(
+          alert: true,
+          badge: true,
+          sound: true,
+          provisional: false,
+        );
+        _authorized =
+            settings.authorizationStatus == AuthorizationStatus.authorized;
+      }
+
+      if (!askPermission) return _authorized;
+      if (!_authorized) {
         debugPrint('[FCM] Notification permission not granted');
         return false;
       }
-
-      await _setupMessageHandlers();
-      await _registerToken();
-
-      _initialized = true;
       debugPrint('[FCM] Initialized successfully');
       return true;
     } catch (error, stack) {
@@ -150,6 +166,8 @@ class FcmService {
   }
 
   Future<void> _setupMessageHandlers() async {
+    if (_handlersReady) return;
+
     // Foreground messages
     _foregroundSubscription = FirebaseMessaging.onMessage.listen((message) {
       debugPrint('[FCM] Foreground message: ${message.messageId}');
@@ -163,18 +181,22 @@ class FcmService {
     });
 
     // Background messages (app in background, user taps notification)
-    _backgroundSubscription = FirebaseMessaging.onMessageOpenedApp.listen((message) {
+    _backgroundSubscription = FirebaseMessaging.onMessageOpenedApp.listen((
+      message,
+    ) {
       debugPrint('[FCM] Background message tapped: ${message.messageId}');
       _handleMessage(message);
     });
 
     // Terminated taps are handled at startup by readInitialTripMessageOnStartup().
     // Token refresh handling - automatically re-register when token changes
-    _tokenRefreshSubscription = FirebaseMessaging.instance.onTokenRefresh.listen((token) {
-      // Never log the token itself; it is a credential for this device.
-      debugPrint('[FCM] Token refreshed, re-registering');
-      _registerTokenWithServer(token);
-    });
+    _tokenRefreshSubscription = FirebaseMessaging.instance.onTokenRefresh
+        .listen((token) {
+          // Never log the token itself; it is a credential for this device.
+          debugPrint('[FCM] Token refreshed, re-registering');
+          _registerTokenWithServer(token);
+        });
+    _handlersReady = true;
   }
 
   /// Handle navigation when a notification is received
@@ -189,10 +211,7 @@ class FcmService {
       debugPrint('[FCM] Trip alert for order: $orderId ($reference)');
 
       // Store for potential navigation after app is ready
-      _pendingNavigation = {
-        'orderId': orderId,
-        'reference': reference,
-      };
+      _pendingNavigation = {'orderId': orderId, 'reference': reference};
     }
 
     // Check if this is a trip cancel notification
@@ -242,6 +261,9 @@ class FcmService {
 
   /// Registers a new FCM token with the backend
   Future<void> _registerTokenWithServer(String token) async {
+    // A refresh can fire while the user is signed out; posting without a
+    // session would only produce a 401 and clear an unrelated stored session.
+    if (_ref.read(sessionProvider) == null) return;
     try {
       final apiClient = _ref.read(apiClientProvider);
       await apiClient.post(
@@ -295,6 +317,11 @@ class FcmService {
     if (session == null) return;
     final role = session['role']?.toString().toUpperCase();
     if (role != 'CAPTAIN' && role != 'CLIENT') return;
+    // A cold start with a persisted session never goes through
+    // prepareFcmForUser(), so initialize here as well: it installs the
+    // onTokenRefresh listener. Do not ask for OS permission here; that stays
+    // behind the in-app rationale shown after a successful login.
+    await initialize(askPermission: false);
     await _registerToken();
   }
 
@@ -332,4 +359,7 @@ class FcmService {
 
 /// Configuration flag for FCM. Enabled by default on native builds; pass
 /// `--dart-define=FCM_ENABLED=false` to opt out (e.g. web/CI).
-const bool kFcmEnabled = bool.fromEnvironment('FCM_ENABLED', defaultValue: true);
+const bool kFcmEnabled = bool.fromEnvironment(
+  'FCM_ENABLED',
+  defaultValue: true,
+);
