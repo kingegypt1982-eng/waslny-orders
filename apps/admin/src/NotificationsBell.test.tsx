@@ -106,4 +106,31 @@ describe('NotificationsBell', () => {
     await waitFor(() => expect(screen.getByTestId('location').textContent).toBe('/sos'))
     expect(sosApi).toHaveBeenCalledWith('/admin/notifications/n10/read', { method: 'PATCH' })
   })
+
+  it('renders a support ticket notification in Arabic and opens the support page', async () => {
+    const supportApi = vi.fn(async (path: string, init?: RequestInit) => {
+      if (path.startsWith('/admin/notifications?')) {
+        return {
+          items: [{
+            id: 'n11', type: 'SUPPORT_TICKET',
+            title: 'Support ticket reply', body: 'Client One replied to "Wallet issue".',
+            data: { ticketId: 't1', kind: 'USER_REPLY', subject: 'Wallet issue', userId: 'u1' },
+            readAt: null, createdAt: new Date().toISOString(),
+          }],
+          unreadCount: 1, nextCursor: null,
+        }
+      }
+      if (path.endsWith('/read')) return { marked: 1 }
+      throw new Error(`unexpected ${path} ${init?.method ?? 'GET'}`)
+    }) as any
+
+    render(<MemoryRouter><NotificationsBell api={supportApi} /><LocationProbe /></MemoryRouter>)
+    await waitFor(() => expect(screen.getByTestId('notification-count')).toBeTruthy())
+    fireEvent.click(screen.getByLabelText('Notifications'))
+
+    expect(await screen.findByText('رد جديد على تذكرة دعم')).toBeTruthy()
+    expect(screen.queryByText(/support ticket reply/i)).toBeNull()
+    fireEvent.click(screen.getByText('رد جديد على تذكرة دعم'))
+    await waitFor(() => expect(screen.getByTestId('location').textContent).toBe('/support'))
+  })
 })

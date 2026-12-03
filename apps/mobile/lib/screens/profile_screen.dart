@@ -53,42 +53,14 @@ class ProfileScreen extends ConsumerWidget {
     );
     if (confirmed != true || !context.mounted) return;
     // Clear the device token while the JWT is still valid, before the session
-    // is dropped by clearSession(). The endpoint is captain-only.
-    if (ref.read(sessionProvider)?['role']?.toString() == 'CAPTAIN') {
+    // is dropped by clearSession(). Both roles can receive support replies.
+    final role = ref.read(sessionProvider)?['role']?.toString().toUpperCase();
+    if (role == 'CAPTAIN' || role == 'CLIENT') {
       await ref.read(fcmServiceProvider).clearTokenOnLogout();
     }
     await ref.read(apiClientProvider).clearSession();
     ref.read(sessionProvider.notifier).state = null;
     if (context.mounted) context.go('/auth');
-  }
-
-  void _showHelp(BuildContext context) {
-    showDialog<void>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        backgroundColor: _pCard,
-        title: Text(
-          tr(ar: 'المساعدة والدعم', en: 'Help and support'),
-          style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800),
-        ),
-        content: Text(
-          tr(
-            ar: 'للاستفسارات والدعم الفني تواصل معنا على support@waslny.com وسنرد عليك في أقرب وقت.',
-            en: 'For help, contact support@waslny.com and we will get back to you soon.',
-          ),
-          style: TextStyle(color: _pMuted, height: 1.6),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: Text(
-              tr(ar: 'حسنًا', en: 'OK'),
-              style: TextStyle(color: _pGreen, fontWeight: FontWeight.w700),
-            ),
-          ),
-        ],
-      ),
-    );
   }
 
   void _showPolicy(BuildContext context) {
@@ -267,7 +239,7 @@ class ProfileScreen extends ConsumerWidget {
                 icon: Icons.help_outline_rounded,
                 title: tr(ar: 'المساعدة والدعم', en: 'Help and support'),
                 subtitle: tr(ar: 'تواصل معنا', en: 'Contact us'),
-                onTap: () => _showHelp(context),
+                onTap: () => context.push('/support'),
               ),
               const SizedBox(height: 20),
               Text(

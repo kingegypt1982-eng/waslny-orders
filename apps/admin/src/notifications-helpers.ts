@@ -7,6 +7,10 @@ export type NotificationData = {
   amount?: string
   /** SOS_ALERT notifications carry the alert id. */
   sosId?: string
+  /** SUPPORT_TICKET notifications carry the ticket id. */
+  ticketId?: string
+  kind?: string
+  subject?: string
 } | null | undefined
 
 export function relativeTime(iso: string, now = Date.now()): string {
@@ -22,6 +26,9 @@ export function relativeTime(iso: string, now = Date.now()): string {
 export function notificationTarget(data: NotificationData, type?: string): { to: string; state?: { highlight?: string } } {
   if (type === 'ADVANCE_REQUESTED') return { to: '/advance-requests' }
   if (type === 'SOS_ALERT') return { to: '/sos' }
+  if (type === 'SUPPORT_TICKET') {
+    return { to: '/support', state: data?.ticketId ? { highlight: data.ticketId } : undefined }
+  }
   const userId = data?.userId
   if (data?.role === 'CAPTAIN' && userId) return { to: `/captains/${userId}` }
   if (userId) return { to: '/clients', state: { highlight: userId } }
@@ -45,6 +52,19 @@ export function notificationDisplay(
       body: amount
         ? `طلب سلفة بمبلغ ${amount} EGP بانتظار مراجعة الإدارة.`
         : 'طلب سلفة بانتظار مراجعة الإدارة.',
+    }
+  }
+  if (type === 'SUPPORT_TICKET') {
+    const subject = data?.subject ? `"${data.subject}"` : 'تذكرة دعم'
+    if (data?.kind === 'USER_REPLY') {
+      return {
+        title: 'رد جديد على تذكرة دعم',
+        body: `${subject} — العميل ردّ على التذكرة.`,
+      }
+    }
+    return {
+      title: 'تذكرة دعم جديدة',
+      body: `${subject} — تذكرة جديدة بانتظار الرد.`,
     }
   }
   return { title, body }

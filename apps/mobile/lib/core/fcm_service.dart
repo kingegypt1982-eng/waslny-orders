@@ -47,6 +47,11 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
 /// retained until a captain is signed in, then consumed exactly once.
 final ValueNotifier<String?> initialTripOrderId = ValueNotifier<String?>(null);
 
+/// Support ticket id from a support-reply tap that launched a terminated app.
+final ValueNotifier<String?> initialSupportTicketId = ValueNotifier<String?>(
+  null,
+);
+
 /// Set when an app-update notification launched a terminated app. The UI
 /// consumes it after the first frame and shows the update dialog.
 final ValueNotifier<bool> initialAppUpdateTap = ValueNotifier<bool>(false);
@@ -63,6 +68,13 @@ Future<void> readInitialTripMessageOnStartup() async {
     final type = message?.data['type'];
     if (type == 'app_update') {
       initialAppUpdateTap.value = true;
+      return;
+    }
+    if (type == 'support_reply') {
+      final ticketId = message!.data['ticketId']?.toString();
+      if (ticketId != null && ticketId.isNotEmpty) {
+        initialSupportTicketId.value = ticketId;
+      }
       return;
     }
     if (type != 'trip_alert') return;
@@ -83,6 +95,9 @@ class FcmService {
 
   /// Pending navigation data from notification tap (for terminated state)
   Map<String, dynamic>? _pendingNavigation;
+
+  /// Pending support ticket from a tapped support-reply notification.
+  String? _pendingSupportTicket;
 
   /// Latest foreground message, surfaced as an in-app banner by WasalnyApp
   /// because firebase_messaging does not show a system notification while the
@@ -197,6 +212,18 @@ class FcmService {
       debugPrint('[FCM] App update notification tapped');
       initialAppUpdateTap.value = true;
     }
+
+    // A support reply deep-links straight into that ticket's conversation.
+    if (data['type'] == 'support_reply') {
+      final ticketId = data['ticketId']?.toString();
+      if (ticketId != null && ticketId.isNotEmpty) {
+        debugPrint('[FCM] Support reply for ticket: $ticketId');
+        _pendingSupportTicket = ticketId;
+        // Wake the app immediately; the listener in WasalnyApp opens the
+        // conversation even when the tap arrives while the app is running.
+        initialSupportTicketId.value = ticketId;
+      }
+    }
   }
 
   /// Returns the pending navigation data and clears it
@@ -206,12 +233,19 @@ class FcmService {
     return data;
   }
 
+  /// Returns the ticket id from a tapped support-reply notification.
+  String? consumePendingSupportTicket() {
+    final ticketId = _pendingSupportTicket;
+    _pendingSupportTicket = null;
+    return ticketId;
+  }
+
   /// Registers a new FCM token with the backend
   Future<void> _registerTokenWithServer(String token) async {
     try {
       final apiClient = _ref.read(apiClientProvider);
       await apiClient.post(
-        '/captains/me/fcm-token',
+        '/notifications/device-token',
         data: {'token': token, 'platform': _platformName},
       );
       debugPrint('[FCM] Token registered with backend');
@@ -238,7 +272,7 @@ class FcmService {
       // Send token to backend
       final apiClient = _ref.read(apiClientProvider);
       await apiClient.post(
-        '/captains/me/fcm-token',
+        '/notifications/device-token',
         data: {'token': token, 'platform': _platformName},
       );
       debugPrint('[FCM] Token registered with backend');
@@ -259,7 +293,8 @@ class FcmService {
     if (kIsWeb || !kFcmEnabled) return;
     final session = _ref.read(sessionProvider);
     if (session == null) return;
-    if (session['role']?.toString().toUpperCase() != 'CAPTAIN') return;
+    final role = session['role']?.toString().toUpperCase();
+    if (role != 'CAPTAIN' && role != 'CLIENT') return;
     await _registerToken();
   }
 
@@ -278,7 +313,7 @@ class FcmService {
       }
       final apiClient = _ref.read(apiClientProvider);
       await apiClient.post(
-        '/captains/me/fcm-token/clear',
+        '/notifications/device-token/clear',
         data: token == null ? {} : {'token': token},
       );
       debugPrint('[FCM] Token cleared on backend');

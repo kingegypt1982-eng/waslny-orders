@@ -85,6 +85,10 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
     if (screen == 'NEW_ORDER' || screen == 'AVAILABLE_ORDERS') {
       return isCaptain ? '/captain/availability' : null;
     }
+    if (screen == 'SUPPORT_TICKET') {
+      final ticketId = meta['ticketId']?.toString();
+      if (ticketId != null && ticketId.isNotEmpty) return '/support/$ticketId';
+    }
 
     final orderId = meta['orderId']?.toString();
     if (orderId == null || orderId.isEmpty) return null;

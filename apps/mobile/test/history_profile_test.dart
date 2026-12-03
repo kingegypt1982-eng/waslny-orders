@@ -10,6 +10,7 @@ import 'package:wasalny_orders/core/texts.dart';
 import 'package:wasalny_orders/screens.dart';
 import 'package:wasalny_orders/screens/history_screen.dart';
 import 'package:wasalny_orders/screens/profile_screen.dart';
+import 'package:wasalny_orders/screens/support_screen.dart';
 
 void main() {
   group('HistoryScreen', () {
@@ -212,14 +213,15 @@ void main() {
       expect(find.text('نص الشروط للاختبار'), findsOneWidget);
     });
 
-    testWidgets('help shows static text', (tester) async {
+    testWidgets('help opens the support inbox', (tester) async {
       final api = _HPApiClient(await _preferences(session: true));
       await _pumpProfile(tester, api);
 
       await tester.tap(find.text('المساعدة والدعم'));
       await tester.pumpAndSettle();
 
-      expect(find.textContaining('support@waslny.com'), findsOneWidget);
+      expect(find.text('لا توجد تذاكر دعم بعد'), findsOneWidget);
+      expect(find.text('تذكرة جديدة'), findsWidgets);
     });
 
     testWidgets('sign out confirms and clears session', (tester) async {
@@ -309,6 +311,10 @@ GoRouter _profileRouter(_HPApiClient api) => GoRouter(
       builder: (context, state) =>
           const Scaffold(body: Text('صندوق الإشعارات')),
     ),
+    GoRoute(
+      path: '/support',
+      builder: (context, state) => const SupportScreen(),
+    ),
   ],
 );
 
@@ -388,15 +394,18 @@ class _HPApiClient extends ApiClient {
     String path, {
     Map<String, dynamic>? query,
   }) async {
-    if (path == '/policies/TERMS_CLIENT') {
-      return {
-        'type': 'TERMS_CLIENT',
-        'version': '1.0.0',
-        'title': 'شروط استخدام العميل',
-        'text': 'نص الشروط للاختبار',
-      };
-    }
-    throw StateError('unexpected GET $path');
+      if (path == '/policies/TERMS_CLIENT') {
+        return {
+          'type': 'TERMS_CLIENT',
+          'version': '1.0.0',
+          'title': 'شروط استخدام العميل',
+          'text': 'نص الشروط للاختبار',
+        };
+      }
+      if (path == '/support/tickets') {
+        return {'items': <dynamic>[], 'nextCursor': null};
+      }
+      throw StateError('unexpected GET $path');
   }
 
   @override

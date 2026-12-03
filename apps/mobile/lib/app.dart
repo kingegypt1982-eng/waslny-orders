@@ -29,6 +29,7 @@ import 'screens/register_screen.dart';
 import 'screens/route_fallback_screen.dart';
 import 'screens/reset_password_screen.dart';
 import 'screens/splash_screen.dart';
+import 'screens/support_screen.dart';
 
 final _fcmMessengerKey = GlobalKey<ScaffoldMessengerState>();
 final _rootNavigatorKey = GlobalKey<NavigatorState>();
@@ -120,6 +121,7 @@ const _protectedRoutePrefixes = <String>[
   '/history',
   '/notifications',
   '/map-picker',
+  '/support',
 ];
 
 final routerProvider = Provider<GoRouter>((ref) {
@@ -262,15 +264,28 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/notifications',
         builder: (context, state) => const NotificationsScreen(),
       ),
+      GoRoute(
+        path: '/support',
+        builder: (context, state) => const SupportScreen(),
+      ),
+      GoRoute(
+        path: '/support/new',
+        builder: (context, state) => const SupportCreateScreen(),
+      ),
+      GoRoute(
+        path: '/support/:id',
+        builder: (context, state) =>
+            SupportConversationScreen(ticketId: state.pathParameters['id']!),
+      ),
 
     ],
   );
   return router;
 });
 
-/// Explains why a captain needs notifications before asking the OS permission.
+/// Explains why the user needs notifications before asking the OS permission.
 /// Declining only disables chat/push; NestJS login, orders and wallet still work.
-Future<void> prepareFcmForCaptain(WidgetRef ref) async {
+Future<void> prepareFcmForUser(WidgetRef ref) async {
   if (!kFcmEnabled || _fcmPromptShown) return;
   _fcmPromptShown = true;
   final completer = Completer<bool>();
@@ -302,6 +317,21 @@ void _consumeTripNavigation(WidgetRef ref, GoRouter router) {
   router.go('/captain/trip/$orderId');
 }
 
+/// Opens a support ticket when the user taps a "support reply" notification.
+/// The ticket id is kept until sign-in, exactly like trip taps.
+void _consumeSupportNavigation(WidgetRef ref, GoRouter router) {
+  final session = ref.read(sessionProvider);
+  final fromTap = ref.read(fcmServiceProvider).consumePendingSupportTicket();
+  if (fromTap != null && fromTap.isNotEmpty) {
+    initialSupportTicketId.value = fromTap;
+  }
+  final ticketId = initialSupportTicketId.value;
+  if (ticketId == null || ticketId.isEmpty) return;
+  if (session == null) return;
+  initialSupportTicketId.value = null;
+  router.go('/support/$ticketId');
+}
+
 class WasalnyApp extends ConsumerStatefulWidget {
   const WasalnyApp({super.key});
 
@@ -321,10 +351,24 @@ class _WasalnyAppState extends ConsumerState<WasalnyApp>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    initialSupportTicketId.addListener(_onSupportTicketQueued);
+  }
+
+  /// A support reply can be tapped while the app is already running; the
+  /// notifier listener opens the conversation without waiting for a rebuild.
+  void _onSupportTicketQueued() {
+    if (!mounted) return;
+    final ticketId = initialSupportTicketId.value;
+    if (ticketId == null || ticketId.isEmpty) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _consumeSupportNavigation(ref, ref.read(routerProvider));
+    });
   }
 
   @override
   void dispose() {
+    initialSupportTicketId.removeListener(_onSupportTicketQueued);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -379,12 +423,15 @@ class _WasalnyAppState extends ConsumerState<WasalnyApp>
     ref.listen(sessionProvider, (previous, next) {
       ref.read(authRevisionProvider).bump();
       if (!kFcmEnabled) return;
-      if (previous == null && next != null &&
-          next['role']?.toString() == 'CAPTAIN') {
-        // NestJS login just completed: explain, then register the device token.
-        unawaited(prepareFcmForCaptain(ref));
+      if (previous == null && next != null) {
+        final role = next['role']?.toString().toUpperCase();
+        if (role == 'CAPTAIN' || role == 'CLIENT') {
+          // NestJS login just completed: explain, then register the device
+          // token so support replies can reach this device.
+          unawaited(prepareFcmForUser(ref));
+        }
       } else if (previous != null && next == null) {
-        // A future captain login should be able to ask/register again.
+        // A future login should be able to ask/register again.
         _fcmPromptShown = false;
         unawaited(ref.read(fcmServiceProvider).clearTokenOnLogout());
       }
@@ -401,6 +448,7 @@ class _WasalnyAppState extends ConsumerState<WasalnyApp>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!kFcmEnabled) return;
       _consumeTripNavigation(ref, router);
+      _consumeSupportNavigation(ref, router);
       _consumeAppUpdatePrompt();
     });
 
@@ -413,6 +461,7 @@ class _WasalnyAppState extends ConsumerState<WasalnyApp>
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!kFcmEnabled) return;
           _consumeTripNavigation(ref, router);
+          _consumeSupportNavigation(ref, router);
         });
         return child!;
       },
