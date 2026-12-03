@@ -9,4 +9,9 @@
     <!-- The sound file should be placed in res/raw/trip_alert_sound.mp3 -->
     <!-- If the file is not present, Android will use the default sound -->
     <string name="trip_alert_sound">trip_alert_sound</string>
+
+    <!-- App-update broadcasts from the admin dashboard -->
+    <string name="channel_id_app_updates">app_updates</string>
+    <string name="channel_name_app_updates">App Updates</string>
+    <string name="channel_description_app_updates">New versions of the captain app</string>
 </resources>

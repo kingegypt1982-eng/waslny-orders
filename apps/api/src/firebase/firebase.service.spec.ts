@@ -27,6 +27,7 @@ jest.mock('firebase-admin/messaging', () => ({ getMessaging: jest.fn() }));
 describe('FirebaseService', () => {
   let service: FirebaseService;
   let sendMock: jest.Mock;
+  let sendEachForMulticastMock: jest.Mock;
   const serviceAccountPath = require.resolve('../../package.json');
 
   const mockConfig = { get: jest.fn() };
@@ -35,7 +36,15 @@ describe('FirebaseService', () => {
     jest.clearAllMocks();
     (getApps as jest.Mock).mockReturnValue([]);
     sendMock = jest.fn().mockResolvedValue(undefined);
-    (getMessaging as jest.Mock).mockReturnValue({ send: sendMock });
+    sendEachForMulticastMock = jest.fn().mockResolvedValue({
+      successCount: 0,
+      failureCount: 0,
+      responses: [],
+    });
+    (getMessaging as jest.Mock).mockReturnValue({
+      send: sendMock,
+      sendEachForMulticast: sendEachForMulticastMock,
+    });
     mockConfig.get.mockReturnValue(undefined);
 
     const module: TestingModule = await Test.createTestingModule({
@@ -178,5 +187,78 @@ describe('FirebaseService', () => {
 
   it('returns null for database when not initialized', () => {
     expect(service.getDatabase()).toBeNull();
+  });
+
+  it('skips multicast without FCM and reports every token as failed', async () => {
+    const warn = jest.spyOn((service as any).logger, 'warn').mockImplementation(() => undefined);
+
+    await expect(
+      service.sendMulticast(['a', 'b'], 'title', 'body', { type: 'app_update' }),
+    ).resolves.toEqual({ successCount: 0, failureCount: 2, invalidTokens: [] });
+
+    expect(sendEachForMulticastMock).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalled();
+  });
+
+  it('sends a multicast on the app_updates channel and returns invalid tokens', async () => {
+    configureAccount();
+    service.onModuleInit();
+    sendEachForMulticastMock.mockResolvedValue({
+      successCount: 1,
+      failureCount: 2,
+      responses: [
+        { success: true },
+        {
+          success: false,
+          error: { code: 'messaging/registration-token-not-registered' },
+        },
+        { success: false, error: { code: 'messaging/invalid-argument' } },
+      ],
+    });
+
+    const result = await service.sendMulticast(
+      ['valid', 'stale', 'broken'],
+      'تحديث جديد',
+      'الإصدار 1.0.3 متاح',
+      { type: 'app_update', version: '1.0.3' },
+      { channelId: 'app_updates' },
+    );
+
+    expect(result).toEqual({
+      successCount: 1,
+      failureCount: 2,
+      invalidTokens: ['stale', 'broken'],
+    });
+    expect(sendEachForMulticastMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tokens: ['valid', 'stale', 'broken'],
+        data: { type: 'app_update', version: '1.0.3' },
+        android: {
+          priority: 'high',
+          notification: {
+            channelId: 'app_updates',
+            priority: 'high',
+            defaultSound: true,
+          },
+        },
+      }),
+    );
+  });
+
+  it('keeps transient multicast failures out of the invalid-token list', async () => {
+    configureAccount();
+    service.onModuleInit();
+    sendEachForMulticastMock.mockResolvedValue({
+      successCount: 0,
+      failureCount: 1,
+      responses: [
+        { success: false, error: { code: 'messaging/internal-error' } },
+      ],
+    });
+
+    const result = await service.sendMulticast(['t1'], 't', 'b');
+
+    expect(result.invalidTokens).toEqual([]);
+    expect(result.failureCount).toBe(1);
   });
 });

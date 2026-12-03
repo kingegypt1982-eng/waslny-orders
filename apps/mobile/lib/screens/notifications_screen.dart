@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../core/api_client.dart';
+import '../core/app_update.dart';
 
 const _nBg = Color(0xFF03151D);
 const _nCard = Color(0xFF092630);
@@ -73,6 +74,7 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
     final isCaptain = role == 'CAPTAIN';
     final screen = meta['screen']?.toString().toUpperCase();
     final explicitRoute = meta['route']?.toString();
+    if (screen == 'APP_UPDATE') return null;
     if (explicitRoute != null && explicitRoute.isNotEmpty) return explicitRoute;
 
     if (screen == 'CAPTAIN_REVIEW' ||
@@ -99,6 +101,18 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
       }
       if (mounted) setState(() {});
       await _load();
+    }
+    final metadata = item['metadata'];
+    final meta = metadata is Map
+        ? Map<String, dynamic>.from(metadata)
+        : <String, dynamic>{};
+    if (meta['screen']?.toString().toUpperCase() == 'APP_UPDATE') {
+      if (mounted) {
+        await ref
+            .read(appUpdateServiceProvider)
+            .checkAndPrompt(context, ignoreDismissed: true);
+      }
+      return;
     }
     final route = _routeFor(item);
     if (route != null && mounted) context.push(route);

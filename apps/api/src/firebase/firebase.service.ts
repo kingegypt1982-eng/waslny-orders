@@ -145,4 +145,68 @@ export class FirebaseService implements OnModuleInit {
       },
     });
   }
+
+  /**
+   * Sends one notification to many tokens in a single FCM call. Firebase caps
+   * a multicast call at 500 tokens, so callers must chunk larger audiences.
+   * Invalid tokens are returned so the caller can delete them.
+   */
+  async sendMulticast(
+    tokens: string[],
+    title: string,
+    body: string,
+    data?: Record<string, string>,
+    options?: { channelId?: string },
+  ): Promise<{ successCount: number; failureCount: number; invalidTokens: string[] }> {
+    if (tokens.length === 0) {
+      return { successCount: 0, failureCount: 0, invalidTokens: [] };
+    }
+    if (!this.app) {
+      // A broadcast must still be logged even when FCM is not configured.
+      this.logger.warn('Firebase Admin SDK not initialized; skipping multicast notification');
+      return { successCount: 0, failureCount: tokens.length, invalidTokens: [] };
+    }
+
+    const messaging = getMessaging(this.app);
+    const response = await messaging.sendEachForMulticast({
+      tokens,
+      notification: { title, body },
+      data,
+      android: {
+        priority: 'high',
+        notification: {
+          channelId: options?.channelId ?? 'app_updates',
+          priority: 'high',
+          defaultSound: true,
+        },
+      },
+      apns: {
+        payload: {
+          aps: {
+            sound: 'default',
+            'content-available': 1,
+          },
+        },
+      },
+    });
+
+    const invalidTokens: string[] = [];
+    response.responses.forEach((result, index) => {
+      if (result.success) return;
+      const code = result.error?.code ?? '';
+      if (
+        code.includes('registration-token-not-registered') ||
+        code.includes('invalid-registration-token') ||
+        code.includes('invalid-argument')
+      ) {
+        invalidTokens.push(tokens[index]);
+      }
+    });
+
+    return {
+      successCount: response.successCount,
+      failureCount: response.failureCount,
+      invalidTokens,
+    };
+  }
 }

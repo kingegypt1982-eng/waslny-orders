@@ -37,6 +37,11 @@ class AvailabilityDto {
 
 class FcmTokenDto {
   @IsString() token: string;
+  @IsOptional() @IsString() platform?: string;
+}
+
+class ClearFcmTokenDto {
+  @IsOptional() @IsString() token?: string;
 }
 
 @ApiTags('Captains')
@@ -358,16 +363,17 @@ export class CaptainsController {
     if (!body.token?.trim()) {
       throw new BadRequestException('FCM token is required');
     }
-    await this.fcm.registerFcmToken(user.id, body.token.trim());
+    await this.fcm.registerFcmToken(user.id, body.token.trim(), body.platform);
     return { registered: true };
   }
 
   /**
-   * Clear the captain's FCM token (e.g., on logout).
+   * Clear the captain's FCM token (e.g., on logout). Sending the token limits
+   * the deletion to this device; omitting it clears every device.
    */
   @Post('me/fcm-token/clear')
-  async clearFcmToken(@CurrentUser() user: { id: string }) {
-    await this.fcm.clearFcmToken(user.id);
+  async clearFcmToken(@CurrentUser() user: { id: string }, @Body() body: ClearFcmTokenDto) {
+    await this.fcm.clearFcmToken(user.id, body?.token);
     return { cleared: true };
   }
 

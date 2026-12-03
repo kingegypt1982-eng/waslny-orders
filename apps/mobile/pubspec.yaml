@@ -55,6 +55,7 @@ dependencies:
   url_launcher: ^6.3.3
   firebase_database: ^11.3.10
   riverpod_annotation: ^2.6.1
+  package_info_plus: ^9.0.1
 
 dev_dependencies:
   flutter_test:

@@ -2,7 +2,8 @@ import 'dart:async';
 
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
-import 'package:flutter/foundation.dart' show ValueNotifier, kIsWeb;
+import 'package:flutter/foundation.dart'
+    show ValueNotifier, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -46,6 +47,10 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
 /// retained until a captain is signed in, then consumed exactly once.
 final ValueNotifier<String?> initialTripOrderId = ValueNotifier<String?>(null);
 
+/// Set when an app-update notification launched a terminated app. The UI
+/// consumes it after the first frame and shows the update dialog.
+final ValueNotifier<bool> initialAppUpdateTap = ValueNotifier<bool>(false);
+
 /// Reads the tap that launched a terminated app. Called at startup, before
 /// login, so the destination is not lost silently.
 Future<void> readInitialTripMessageOnStartup() async {
@@ -55,7 +60,12 @@ Future<void> readInitialTripMessageOnStartup() async {
       await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
     }
     final message = await FirebaseMessaging.instance.getInitialMessage();
-    if (message?.data['type'] != 'trip_alert') return;
+    final type = message?.data['type'];
+    if (type == 'app_update') {
+      initialAppUpdateTap.value = true;
+      return;
+    }
+    if (type != 'trip_alert') return;
     final orderId = message!.data['orderId']?.toString();
     if (orderId != null && orderId.isNotEmpty) {
       initialTripOrderId.value = orderId;
@@ -130,7 +140,10 @@ class FcmService {
       debugPrint('[FCM] Foreground message: ${message.messageId}');
       // firebase_messaging does not display a system notification for
       // foreground messages; expose it so the UI can show a banner.
-      foregroundMessage.value = message;
+      // App-update messages use the update dialog instead of a banner.
+      if (message.data['type'] != 'app_update') {
+        foregroundMessage.value = message;
+      }
       _handleMessage(message);
     });
 
@@ -176,6 +189,14 @@ class FcmService {
       // The notification is shown by the system; no navigation needed.
       // If we're in the trip screen for this order, we should exit it.
     }
+
+    // An admin app-update broadcast opens the same update dialog as the
+    // startup check. The ValueNotifier lets the app react even when this tap
+    // arrives while the app is already running.
+    if (data['type'] == 'app_update') {
+      debugPrint('[FCM] App update notification tapped');
+      initialAppUpdateTap.value = true;
+    }
   }
 
   /// Returns the pending navigation data and clears it
@@ -189,21 +210,37 @@ class FcmService {
   Future<void> _registerTokenWithServer(String token) async {
     try {
       final apiClient = _ref.read(apiClientProvider);
-      await apiClient.post('/captains/me/fcm-token', data: {'token': token});
+      await apiClient.post(
+        '/captains/me/fcm-token',
+        data: {'token': token, 'platform': _platformName},
+      );
       debugPrint('[FCM] Token registered with backend');
     } catch (error) {
       debugPrint('[FCM] Failed to register new token: $error');
     }
   }
 
+  String get _platformName =>
+      kIsWeb ? 'web' : defaultTargetPlatform.name.toLowerCase();
+
   Future<void> _registerToken() async {
     try {
+      // App-open registration can run before the deferred Firebase bootstrap;
+      // initialize here so a persisted session still refreshes its token.
+      if (Firebase.apps.isEmpty) {
+        await Firebase.initializeApp(
+          options: DefaultFirebaseOptions.currentPlatform,
+        );
+      }
       final token = await FirebaseMessaging.instance.getToken();
       if (token == null) return;
 
       // Send token to backend
       final apiClient = _ref.read(apiClientProvider);
-      await apiClient.post('/captains/me/fcm-token', data: {'token': token});
+      await apiClient.post(
+        '/captains/me/fcm-token',
+        data: {'token': token, 'platform': _platformName},
+      );
       debugPrint('[FCM] Token registered with backend');
     } catch (error) {
       debugPrint('[FCM] Failed to register token with backend: $error');
@@ -215,13 +252,35 @@ class FcmService {
     await _registerToken();
   }
 
-  /// Call this when the captain logs out to clear their token.
+  /// Called when the app opens with a persisted session. Re-registering keeps
+  /// `lastSeenAt` fresh and recovers a token that was deleted server-side (for
+  /// example because a previous push reported it as unregistered).
+  Future<void> registerTokenOnAppOpen() async {
+    if (kIsWeb || !kFcmEnabled) return;
+    final session = _ref.read(sessionProvider);
+    if (session == null) return;
+    if (session['role']?.toString().toUpperCase() != 'CAPTAIN') return;
+    await _registerToken();
+  }
+
+  /// Call this when the captain logs out to clear their token. The current
+  /// token is sent so only this device is removed; other devices stay signed in
+  /// with their own tokens.
   Future<void> clearTokenOnLogout() async {
     if (kIsWeb || !kFcmEnabled) return;
 
     try {
+      String? token;
+      try {
+        token = await FirebaseMessaging.instance.getToken();
+      } catch (_) {
+        token = null;
+      }
       final apiClient = _ref.read(apiClientProvider);
-      await apiClient.post('/captains/me/fcm-token/clear', data: {});
+      await apiClient.post(
+        '/captains/me/fcm-token/clear',
+        data: token == null ? {} : {'token': token},
+      );
       debugPrint('[FCM] Token cleared on backend');
     } catch (error) {
       debugPrint('[FCM] Failed to clear token on backend: $error');

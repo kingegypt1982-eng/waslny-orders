@@ -98,3 +98,89 @@ describe('FcmService.notifyEligibleCaptains', () => {
     for (const token of allTokens) expect(logs).not.toContain(token);
   });
 });
+
+describe('FcmService device tokens', () => {
+  let service: FcmService;
+  let prismaMock: any;
+  let tx: any;
+
+  beforeEach(() => {
+    tx = {
+      deviceToken: {
+        upsert: jest.fn().mockResolvedValue({}),
+        deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+      },
+      captainProfile: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+    };
+    prismaMock = {
+      deviceToken: {
+        findUnique: jest.fn().mockResolvedValue(null),
+        deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+      },
+      captainProfile: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      $transaction: jest.fn(async (callback: (client: any) => Promise<unknown>) =>
+        callback(tx),
+      ),
+    };
+    service = new FcmService(
+      prismaMock as PrismaService,
+      {} as FirebaseService,
+    );
+    jest.spyOn((service as any).logger, 'log').mockImplementation(() => undefined);
+    jest.spyOn((service as any).logger, 'warn').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it('reassigns a token that another account previously owned', async () => {
+    prismaMock.deviceToken.findUnique.mockResolvedValue({ userId: 'old-user' });
+
+    await service.registerFcmToken('new-user', ' device-token ', 'android');
+
+    expect(prismaMock.deviceToken.findUnique).toHaveBeenCalledWith({
+      where: { token: 'device-token' },
+      select: { userId: true },
+    });
+    expect(tx.captainProfile.updateMany).toHaveBeenCalledWith({
+      where: { userId: 'old-user', fcmToken: 'device-token' },
+      data: { fcmToken: null },
+    });
+    expect(tx.deviceToken.upsert).toHaveBeenCalledWith({
+      where: { token: 'device-token' },
+      create: {
+        userId: 'new-user',
+        token: 'device-token',
+        platform: 'android',
+      },
+      update: { userId: 'new-user', platform: 'android' },
+    });
+    expect(tx.captainProfile.updateMany).toHaveBeenCalledWith({
+      where: { userId: 'new-user' },
+      data: { fcmToken: 'device-token' },
+    });
+  });
+
+  it('deletes only the current device on logout when a token is sent', async () => {
+    await service.clearFcmToken('captain-1', ' device-token ');
+
+    expect(tx.deviceToken.deleteMany).toHaveBeenCalledWith({
+      where: { userId: 'captain-1', token: 'device-token' },
+    });
+    expect(tx.captainProfile.updateMany).toHaveBeenCalledWith({
+      where: { userId: 'captain-1', fcmToken: 'device-token' },
+      data: { fcmToken: null },
+    });
+  });
+
+  it('clears every device for a legacy logout without a token', async () => {
+    await service.clearFcmToken('captain-1');
+
+    expect(tx.deviceToken.deleteMany).toHaveBeenCalledWith({
+      where: { userId: 'captain-1' },
+    });
+    expect(tx.captainProfile.updateMany).toHaveBeenCalledWith({
+      where: { userId: 'captain-1' },
+      data: { fcmToken: null },
+    });
+  });
+});

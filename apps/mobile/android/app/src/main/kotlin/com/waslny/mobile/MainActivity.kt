@@ -45,6 +45,16 @@ class MainActivity : FlutterActivity() {
 				}
 			}
 			manager.createNotificationChannel(tripAlertsChannel)
+
+			val appUpdatesChannel = NotificationChannel(
+				getString(R.string.channel_id_app_updates),
+				getString(R.string.channel_name_app_updates),
+				NotificationManager.IMPORTANCE_HIGH
+			).apply {
+				description = getString(R.string.channel_description_app_updates)
+				lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+			}
+			manager.createNotificationChannel(appUpdatesChannel)
 		}
 	}
 }

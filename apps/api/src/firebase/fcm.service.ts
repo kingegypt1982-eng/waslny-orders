@@ -26,6 +26,7 @@ export class FcmService {
     pickupLatitude: number;
     pickupLongitude: number;
   }): Promise<boolean> {
+    let fcmToken: string | null = null;
     try {
       const captain = await this.prisma.captainProfile.findUnique({
         where: { userId: captainId },
@@ -36,6 +37,7 @@ export class FcmService {
         this.logger.debug(`Captain ${captainId} has no FCM token or not found`);
         return false;
       }
+      fcmToken = captain.fcmToken;
 
       if (!captain.isOnline || captain.status !== 'ACTIVE') {
         this.logger.debug(`Captain ${captainId} is not online or not active`);
@@ -69,7 +71,12 @@ export class FcmService {
         error.message.includes('invalid-argument') ||
         error.message.includes('UNREGISTERED')
       )) {
-        // Clear the invalid token
+        // Clear the invalid token from both the legacy column and DeviceToken.
+        if (fcmToken) {
+          await this.prisma.deviceToken.deleteMany({
+            where: { token: fcmToken },
+          });
+        }
         await this.prisma.captainProfile.update({
           where: { userId: captainId },
           data: { fcmToken: null },
@@ -81,23 +88,66 @@ export class FcmService {
   }
 
   /**
-   * Registers or updates a captain's FCM token.
+   * Registers a device token. The token is unique across users: if it was
+   * previously registered by another account, it is reassigned to this captain
+   * so the old account can never receive this device's pushes. The legacy
+   * CaptainProfile.fcmToken column is kept in sync for existing trip alerts.
    */
-  async registerFcmToken(captainId: string, token: string): Promise<void> {
-    await this.prisma.captainProfile.update({
-      where: { userId: captainId },
-      data: { fcmToken: token },
+  async registerFcmToken(
+    captainId: string,
+    token: string,
+    platform?: string,
+  ): Promise<void> {
+    const normalized = token.trim();
+    const existing = await this.prisma.deviceToken.findUnique({
+      where: { token: normalized },
+      select: { userId: true },
+    });
+
+    await this.prisma.$transaction(async (tx) => {
+      if (existing && existing.userId !== captainId) {
+        await tx.captainProfile.updateMany({
+          where: { userId: existing.userId, fcmToken: normalized },
+          data: { fcmToken: null },
+        });
+      }
+      await tx.deviceToken.upsert({
+        where: { token: normalized },
+        create: { userId: captainId, token: normalized, platform },
+        update: { userId: captainId, platform },
+      });
+      await tx.captainProfile.updateMany({
+        where: { userId: captainId },
+        data: { fcmToken: normalized },
+      });
     });
     this.logger.log(`FCM token registered for captain ${captainId}`);
   }
 
   /**
-   * Clears a captain's FCM token (e.g., on logout).
+   * Clears a captain's FCM token on logout. When the app sends the token it
+   * removes only that device; without a token it removes every device (e.g. a
+   * legacy client). The legacy column is only cleared when it still points at
+   * the removed token, so a newer login is never overwritten.
    */
-  async clearFcmToken(captainId: string): Promise<void> {
-    await this.prisma.captainProfile.update({
-      where: { userId: captainId },
-      data: { fcmToken: null },
+  async clearFcmToken(captainId: string, token?: string): Promise<void> {
+    const normalized = token?.trim();
+    await this.prisma.$transaction(async (tx) => {
+      if (normalized) {
+        await tx.deviceToken.deleteMany({
+          where: { userId: captainId, token: normalized },
+        });
+        await tx.captainProfile.updateMany({
+          where: { userId: captainId, fcmToken: normalized },
+          data: { fcmToken: null },
+        });
+      } else {
+        await tx.deviceToken.deleteMany({ where: { userId: captainId } });
+        await tx.captainProfile.updateMany({
+          where: { userId: captainId },
+          data: { fcmToken: null },
+        });
+      }
     });
     this.logger.log(`FCM token cleared for captain ${captainId}`);
   }

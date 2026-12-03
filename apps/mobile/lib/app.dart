@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'core/api_client.dart';
+import 'core/app_update.dart';
 import 'core/chat_config.dart';
 import 'core/fcm_service.dart';
 import 'core/firebase_bootstrap.dart';
@@ -29,6 +30,7 @@ import 'screens/reset_password_screen.dart';
 import 'screens/splash_screen.dart';
 
 final _fcmMessengerKey = GlobalKey<ScaffoldMessengerState>();
+final _rootNavigatorKey = GlobalKey<NavigatorState>();
 final fcmPermissionRequest = ValueNotifier<Completer<bool>?>(null);
 bool _fcmPromptShown = false;
 
@@ -129,6 +131,7 @@ final routerProvider = Provider<GoRouter>((ref) {
   session = ref.read(sessionProvider);
 
   final router = GoRouter(
+    navigatorKey: _rootNavigatorKey,
     initialLocation: '/splash',
     refreshListenable: ref.read(authRevisionProvider),
     redirect: (context, state) {
@@ -298,11 +301,75 @@ void _consumeTripNavigation(WidgetRef ref, GoRouter router) {
   router.go('/captain/trip/$orderId');
 }
 
-class WasalnyApp extends ConsumerWidget {
+class WasalnyApp extends ConsumerStatefulWidget {
   const WasalnyApp({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<WasalnyApp> createState() => _WasalnyAppState();
+}
+
+class _WasalnyAppState extends ConsumerState<WasalnyApp>
+    with WidgetsBindingObserver {
+  bool _startupUpdateChecked = false;
+
+  /// Dialogs need a context below MaterialApp. WasalnyApp itself sits above
+  /// the navigator, so use the root navigator's context once it exists.
+  BuildContext? get _dialogContext => _rootNavigatorKey.currentContext;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) return;
+    // Best-effort only: a failed check never blocks the app.
+    unawaited(
+      ref.read(appUpdateServiceProvider).checkAndPrompt(_dialogContext),
+    );
+    unawaited(ref.read(fcmServiceProvider).registerTokenOnAppOpen());
+  }
+
+  /// Runs once after the first frame: check for an update and refresh the
+  /// device token when a persisted session already exists.
+  void _runStartupTasks() {
+    if (_startupUpdateChecked) return;
+    _startupUpdateChecked = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      await ref
+          .read(appUpdateServiceProvider)
+          .checkAndPrompt(_dialogContext);
+      if (!mounted) return;
+      await ref.read(fcmServiceProvider).registerTokenOnAppOpen();
+    });
+  }
+
+  /// Consumes update prompts triggered by a notification tap or a foreground
+  /// message. Explicit taps ignore the "later" preference for that version.
+  void _consumeAppUpdatePrompt() {
+    if (!mounted) return;
+    final fromTap = initialAppUpdateTap.value;
+    if (!fromTap) return;
+    initialAppUpdateTap.value = false;
+    unawaited(
+      ref
+          .read(appUpdateServiceProvider)
+          .checkAndPrompt(_dialogContext, ignoreDismissed: true),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    _runStartupTasks();
     final router = ref.watch(routerProvider);
     ref.listen(sessionProvider, (previous, next) {
       ref.read(authRevisionProvider).bump();
@@ -329,6 +396,7 @@ class WasalnyApp extends ConsumerWidget {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!kFcmEnabled) return;
       _consumeTripNavigation(ref, router);
+      _consumeAppUpdatePrompt();
     });
 
     // firebase_messaging does not raise a system notification while the app is
@@ -343,7 +411,18 @@ class WasalnyApp extends ConsumerWidget {
         });
         return child!;
       },
-      child: ValueListenableBuilder<Completer<bool>?>(
+      child: ValueListenableBuilder<bool>(
+        valueListenable: initialAppUpdateTap,
+        builder: (context, tapped, child) {
+          if (tapped) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (!kFcmEnabled) return;
+              _consumeAppUpdatePrompt();
+            });
+          }
+          return child!;
+        },
+        child: ValueListenableBuilder<Completer<bool>?>(
         valueListenable: fcmPermissionRequest,
         builder: (context, request, child) {
         if (request == null) return child!;
@@ -414,6 +493,7 @@ class WasalnyApp extends ConsumerWidget {
           routerConfig: router,
         ),
       ),
+    ),
     ),
     ),
     );
