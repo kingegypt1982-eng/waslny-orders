@@ -8,6 +8,7 @@ const settings = {
   basePrice: '30.00', pricePerKm: '8.00', commissionPercent: '10.00', minimumWalletBalance: '0.00',
   minTopUpAmount: '50.00', maxTopUpAmount: '10000.00', paymentFeePercent: '2.50', paymentFeeFixed: '0.00',
   manualCreditMaxAmount: '200.00', advanceMaxOpenTotal: '400.00', commissionRefundDelayHours: 24,
+  advanceMinCompletedTrips: 35, advanceRequiresTopUp: false,
   captainReleaseRefundDelayed: false,
   minRadiusKm: '0.50', maxRadiusKm: '15.00', currency: 'EGP', disabledCategories: [], updatedAt: '2026-01-01',
 }
@@ -57,9 +58,10 @@ describe('PricingPage save flow', () => {
     const patch = fetchMock.mock.calls.find((call) => (call[1] as RequestInit | undefined)?.method === 'PATCH')!
     const body = JSON.parse(patch[1].body as string) as Record<string, unknown>
     expect(Object.keys(body).sort()).toEqual([
-      'advanceMaxOpenTotal', 'basePrice', 'captainReleaseRefundDelayed', 'commissionPercent',
-      'commissionRefundDelayHours', 'manualCreditMaxAmount', 'maxTopUpAmount', 'minTopUpAmount',
-      'minimumWalletBalance', 'paymentFeeFixed', 'paymentFeePercent', 'pricePerKm',
+      'advanceMaxOpenTotal', 'advanceMinCompletedTrips', 'advanceRequiresTopUp', 'basePrice',
+      'captainReleaseRefundDelayed', 'commissionPercent', 'commissionRefundDelayHours',
+      'manualCreditMaxAmount', 'maxTopUpAmount', 'minTopUpAmount', 'minimumWalletBalance',
+      'paymentFeeFixed', 'paymentFeePercent', 'pricePerKm',
     ])
     expect(body.basePrice).toBe(35.5)
     expect(body).not.toHaveProperty('id')
@@ -113,5 +115,19 @@ describe('PricingPage save flow', () => {
     expect(screen.getByText('Max per single advance')).toBeTruthy()
     expect(screen.getByLabelText('Max per single advance — manual credit limit (حد السلفة الواحدة)')).toBeTruthy()
     expect(screen.queryByText('Manual credit max per operation')).toBeNull()
+  })
+
+  it('exposes the advance eligibility rules with Arabic guidance', async () => {
+    renderPage()
+    await waitFor(() => {
+      expect((screen.getByLabelText('Base price (السعر الأساسي)') as HTMLInputElement).value).toBe('30.00')
+    })
+
+    const trips = screen.getByLabelText('Minimum completed trips for advance eligibility (أقل عدد رحلات مكتملة لأهلية السلفة)') as HTMLInputElement
+    expect(trips.value).toBe('35')
+    const topUp = screen.getByRole('checkbox', { name: 'Require one successful top-up' }) as HTMLInputElement
+    expect(topUp.checked).toBe(false)
+    expect(screen.getByText('أهلية طلب السلفة')).toBeTruthy()
+    expect(screen.getByText(/القيمة 0 تعني بلا حد/)).toBeTruthy()
   })
 })

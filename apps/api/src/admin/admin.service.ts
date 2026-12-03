@@ -715,6 +715,14 @@ export class AdminService {
             phone: true,
             wallet: { select: { balance: true } },
             advances: { where: { status: CaptainAdvanceStatus.OPEN }, select: { remainingAmount: true } },
+            _count: {
+              select: {
+                captainOrders: {
+                  where: { status: { in: [OrderStatus.DELIVERED, OrderStatus.COMPLETED] } },
+                },
+                topUps: { where: { status: TopUpStatus.SUCCEEDED } },
+              },
+            },
           },
         },
       },
@@ -723,13 +731,15 @@ export class AdminService {
     // come from here, so the panel never needs a second request per captain.
     return rows.map((row) => {
       if (!row.captain) return { ...row, captain: null };
-      const { wallet, advances, ...captain } = row.captain;
+      const { wallet, advances, _count, ...captain } = row.captain;
       return {
         ...row,
         captain: {
           ...captain,
           walletBalance: wallet?.balance ?? 0,
           openAdvanceTotal: advances.reduce((sum, advance) => sum + Number(advance.remainingAmount), 0),
+          completedTrips: _count?.captainOrders ?? 0,
+          successfulTopUps: _count?.topUps ?? 0,
         },
       };
     });

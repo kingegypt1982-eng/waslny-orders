@@ -20,6 +20,10 @@ export type AdvanceRequestRow = {
     walletBalance?: number | string
     /** Sum of the captain's OPEN advance debt, served by the list API itself. */
     openAdvanceTotal?: number | string
+    /** DELIVERED + COMPLETED orders as captain, served by the list API. */
+    completedTrips?: number
+    /** SUCCEEDED wallet top-ups, served by the list API. */
+    successfulTopUps?: number
   } | null
 }
 

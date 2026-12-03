@@ -22,6 +22,7 @@ describe('AdminService', () => {
     user: { count: jest.fn(), findMany: jest.fn(), update: jest.fn(), findUnique: jest.fn() },
     captainProfile: { count: jest.fn(), findMany: jest.fn(), findUnique: jest.fn(), update: jest.fn() },
     order: { count: jest.fn(), aggregate: jest.fn(), findMany: jest.fn(), findUnique: jest.fn() },
+    topUp: { count: jest.fn() },
     captainAdvance: { findMany: jest.fn(), findUnique: jest.fn() },
     orderEvent: { findMany: jest.fn() },
     orderProof: { findMany: jest.fn() },
@@ -506,6 +507,21 @@ describe('AdminService', () => {
       expect(tx.walletTransaction.create.mock.calls[0][0].data.amount.toFixed(2)).toBe('150.00');
     });
 
+    it('does not apply the captain self-request eligibility rules to admin grants', async () => {
+      prisma.pricingSettings.upsert.mockResolvedValue({
+        manualCreditMaxAmount: 200,
+        advanceMaxOpenTotal: 400,
+        advanceMinCompletedTrips: 35,
+        advanceRequiresTopUp: true,
+      });
+
+      const advance = await service.createAdvance('cap1', advanceInput, 'admin1');
+
+      expect(advance).toMatchObject({ id: 'adv1' });
+      expect(prisma.order.count).not.toHaveBeenCalled();
+      expect(prisma.topUp?.count).not.toHaveBeenCalled();
+    });
+
     it('rejects an advance above the configured manualCreditMaxAmount', async () => {
       await expect(service.createAdvance('cap1', { ...advanceInput, amount: 200.01 }, 'admin1'))
         .rejects.toBeInstanceOf(UnprocessableEntityException);
@@ -661,6 +677,7 @@ describe('AdminService', () => {
             id: 'cap1', name: 'Captain One', email: 'cap@example.com', phone: null,
             wallet: { balance: 250 },
             advances: [{ remainingAmount: 100 }, { remainingAmount: 50 }],
+            _count: { captainOrders: 12, topUps: 3 },
           },
         },
       ]);
@@ -675,12 +692,23 @@ describe('AdminService', () => {
                 id: true, name: true, email: true, phone: true,
                 wallet: { select: { balance: true } },
                 advances: { where: { status: 'OPEN' }, select: { remainingAmount: true } },
+                _count: {
+                  select: {
+                    captainOrders: { where: { status: { in: ['DELIVERED', 'COMPLETED'] } } },
+                    topUps: { where: { status: 'SUCCEEDED' } },
+                  },
+                },
               },
             },
           },
         }),
       );
-      expect(rows[0].captain).toMatchObject({ walletBalance: 250, openAdvanceTotal: 150 });
+      expect(rows[0].captain).toMatchObject({
+        walletBalance: 250,
+        openAdvanceTotal: 150,
+        completedTrips: 12,
+        successfulTopUps: 3,
+      });
     });
   });
 });

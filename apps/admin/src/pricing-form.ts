@@ -14,12 +14,19 @@ export const PRICING_FIELDS = [
   { key: 'paymentFeeFixed', label: 'Fixed payment fee (رسوم دفع ثابتة)', min: 0 },
   { key: 'manualCreditMaxAmount', label: 'Max per single advance — manual credit limit (حد السلفة الواحدة)', min: 0 },
   { key: 'advanceMaxOpenTotal', label: 'Max open advances per captain (أقصى سلف مفتوحة للمندوب)', min: 0 },
+  { key: 'advanceMinCompletedTrips', label: 'Minimum completed trips for advance eligibility (أقل عدد رحلات مكتملة لأهلية السلفة)', min: 0, max: 10000, integer: true },
   { key: 'commissionRefundDelayHours', label: 'Commission refund delay hours (مهلة استرداد العمولة بالساعات)', min: 0, max: 168, integer: true },
 ] as const;
 
 export type PricingFieldKey = (typeof PRICING_FIELDS)[number]['key']
-export type PricingForm = Record<PricingFieldKey, string> & { captainReleaseRefundDelayed: boolean }
-export type PricingPayload = Record<PricingFieldKey, number> & { captainReleaseRefundDelayed: boolean }
+export type PricingForm = Record<PricingFieldKey, string> & {
+  captainReleaseRefundDelayed: boolean
+  advanceRequiresTopUp: boolean
+}
+export type PricingPayload = Record<PricingFieldKey, number> & {
+  captainReleaseRefundDelayed: boolean
+  advanceRequiresTopUp: boolean
+}
 export type FieldErrors = Partial<Record<PricingFieldKey, string>>
 
 export function fieldLabel(key: PricingFieldKey): string {
@@ -42,6 +49,7 @@ export function formFromSettings(data: Record<string, unknown> | null | undefine
     form[field.key] = normalizeNumericInput(data?.[field.key])
   }
   form.captainReleaseRefundDelayed = Boolean(data?.captainReleaseRefundDelayed)
+  form.advanceRequiresTopUp = Boolean(data?.advanceRequiresTopUp)
   return form
 }
 
@@ -79,12 +87,14 @@ export function buildPricingPayload(form: PricingForm): PricingPayload {
     payload[field.key] = 'integer' in field && field.integer ? Math.trunc(Number(raw)) : Number(raw)
   }
   payload.captainReleaseRefundDelayed = Boolean(form.captainReleaseRefundDelayed)
+  payload.advanceRequiresTopUp = Boolean(form.advanceRequiresTopUp)
   return payload
 }
 
 const ERROR_LABELS: Record<string, string> = {
   ...Object.fromEntries(PRICING_FIELDS.map((field) => [field.key, field.label])),
   captainReleaseRefundDelayed: 'Delay captain release refund (تأجيل استرداد عمولة release)',
+  advanceRequiresTopUp: 'Require a successful top-up (شرط شحن الرصيد مرة واحدة)',
   id: 'Record id (معرّف السجل)',
   updatedAt: 'Updated at (تاريخ التحديث)',
   currency: 'Currency (العملة)',

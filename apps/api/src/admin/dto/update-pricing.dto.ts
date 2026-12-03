@@ -31,6 +31,8 @@ export class UpdatePricingDto {
   @IsOptional() @Numeric() @IsNumber() @Min(0) paymentFeeFixed?: number;
   @IsOptional() @Numeric() @IsNumber() @Min(0) manualCreditMaxAmount?: number;
   @IsOptional() @Numeric() @IsNumber() @Min(0) advanceMaxOpenTotal?: number;
+  @IsOptional() @Numeric() @IsInt() @Min(0) @Max(10000) advanceMinCompletedTrips?: number;
+  @IsOptional() @IsBoolean() advanceRequiresTopUp?: boolean;
   @IsOptional() @Numeric() @IsInt() @Min(0) @Max(168) commissionRefundDelayHours?: number;
   @IsOptional() @IsBoolean() captainReleaseRefundDelayed?: boolean;
   @IsOptional() @IsArray() @IsEnum(ShipmentCategory, { each: true }) disabledCategories?: ShipmentCategory[];

@@ -473,6 +473,18 @@ export function PricingPage() {
           <label>Fixed payment fee{input('paymentFeeFixed', CURRENCY)}</label>
           <label>Max per single advance{input('manualCreditMaxAmount', CURRENCY)}</label>
           <label>Max open advances per captain{input('advanceMaxOpenTotal', CURRENCY)}</label>
+          <label>Minimum completed trips for advances{input('advanceMinCompletedTrips')}</label>
+          <label className="checkbox-field">
+            <span>Require one successful top-up</span>
+            <input
+              type="checkbox"
+              checked={form.advanceRequiresTopUp}
+              onChange={(event) => {
+                setSaved(false)
+                setForm((current) => ({ ...current, advanceRequiresTopUp: event.target.checked }))
+              }}
+            />
+          </label>
           <label>Commission refund delay (hours){input('commissionRefundDelayHours')}</label>
           <label className="checkbox-field">
             <span>Delay captain release refund</span>
@@ -486,6 +498,7 @@ export function PricingPage() {
             />
           </label>
         </div>
+        <div className="formula-note" dir="rtl"><span>أهلية طلب السلفة</span><strong>لا يستطيع المندوب طلب سلفة قبل إكمال عدد الرحلات المحدد، وإن فُعّل خيار الشحن فيجب أن ينجح شحن واحد على الأقل. القيمة 0 تعني بلا حد.</strong></div>
         <div className="formula-note"><span>DEFAULT COMMISSION</span><strong>{form.commissionPercent}% per delivery</strong></div>
       </section>
       <section className="panel settings-panel">

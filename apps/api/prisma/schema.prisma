@@ -516,6 +516,8 @@ model PricingSettings {
   currency                    String             @default("EGP")
   manualCreditMaxAmount       Decimal            @default(200) @db.Decimal(12, 2)
   advanceMaxOpenTotal         Decimal            @default(400) @db.Decimal(12, 2)
+  advanceMinCompletedTrips    Int                @default(35)
+  advanceRequiresTopUp        Boolean            @default(false)
   commissionRefundDelayHours  Int                @default(24)
   captainReleaseRefundDelayed Boolean            @default(false)
   updatedAt                   DateTime           @updatedAt

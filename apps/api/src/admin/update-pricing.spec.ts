@@ -29,6 +29,18 @@ describe('UpdatePricingDto fee ranges', () => {
   });
 });
 
+describe('UpdatePricingDto advance eligibility settings', () => {
+  it('accepts a whole trip count and the top-up flag', async () => {
+    expect(await validate(validDto({ advanceMinCompletedTrips: 35, advanceRequiresTopUp: true }))).toHaveLength(0);
+    expect(await validate(validDto({ advanceMinCompletedTrips: 0, advanceRequiresTopUp: false }))).toHaveLength(0);
+  });
+
+  it('rejects a fractional or negative trip count', async () => {
+    expect((await validate(validDto({ advanceMinCompletedTrips: 1.5 }))).length).toBeGreaterThan(0);
+    expect((await validate(validDto({ advanceMinCompletedTrips: -1 }))).length).toBeGreaterThan(0);
+  });
+});
+
 describe('UpdatePricingDto through the global ValidationPipe', () => {
   const pipe = new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true });
   const body = { type: 'body' as const, metatype: UpdatePricingDto };

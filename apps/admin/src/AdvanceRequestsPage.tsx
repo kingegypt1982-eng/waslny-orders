@@ -153,7 +153,7 @@ export default function AdvanceRequestsPage() {
         <table>
           <thead><tr>
             <th>CREATED</th><th>CAPTAIN</th><th>AMOUNT</th><th>REASON</th>
-            <th>WALLET BALANCE</th><th>OPEN ADVANCES</th><th>STATUS</th><th>ACTIONS</th>
+            <th>WALLET BALANCE</th><th>OPEN ADVANCES</th><th>COMPLETED TRIPS</th><th>SUCCESSFUL TOP-UPS</th><th>STATUS</th><th>ACTIONS</th>
           </tr></thead>
           <tbody>{rows.map((row) => <tr key={row.id}>
             <td>{date(row.createdAt)}</td>
@@ -162,6 +162,8 @@ export default function AdvanceRequestsPage() {
             <td>{row.reason}</td>
             <td className="amount">{money(row.captain?.walletBalance ?? 0)}</td>
             <td className="amount">{money(row.captain?.openAdvanceTotal ?? 0)}</td>
+            <td className="amount">{row.captain?.completedTrips ?? 0}</td>
+            <td className="amount">{row.captain?.successfulTopUps ?? 0}</td>
             <td><span className={`status status-${row.status.toLowerCase()}`}><i />{advanceRequestStatusLabel(row.status)}</span></td>
             <td>
               {row.status === 'PENDING' ? (

@@ -13,6 +13,7 @@ const validForm = () => formFromSettings({
   basePrice: '30.00', pricePerKm: '8.00', commissionPercent: '10.00', minimumWalletBalance: '0.00',
   minTopUpAmount: '50.00', maxTopUpAmount: '10000.00', paymentFeePercent: '2.50', paymentFeeFixed: '0.00',
   manualCreditMaxAmount: '200.00', advanceMaxOpenTotal: '400.00', commissionRefundDelayHours: '24',
+  advanceMinCompletedTrips: '35', advanceRequiresTopUp: false,
   captainReleaseRefundDelayed: false,
   id: 'default', updatedAt: '2026-01-01', currency: 'EGP', minRadiusKm: '0.50', maxRadiusKm: '15.00',
 })
@@ -20,7 +21,7 @@ const validForm = () => formFromSettings({
 describe('pricing form payload', () => {
   it('sends only UpdatePricingDto fields as real numbers', () => {
     const payload = buildPricingPayload(validForm())
-    expect(Object.keys(payload).sort()).toEqual([...PRICING_FIELDS.map((field) => field.key), 'captainReleaseRefundDelayed'].sort())
+    expect(Object.keys(payload).sort()).toEqual([...PRICING_FIELDS.map((field) => field.key), 'advanceRequiresTopUp', 'captainReleaseRefundDelayed'].sort())
     expect(Object.values(payload).every((value) => typeof value === 'number' || typeof value === 'boolean')).toBe(true)
     expect(payload.basePrice).toBe(30)
     expect(payload.paymentFeePercent).toBe(2.5)
@@ -31,10 +32,8 @@ describe('pricing form payload', () => {
     expect(payload).not.toHaveProperty('maxRadiusKm')
     expect(payload.manualCreditMaxAmount).toBe(200)
     expect(payload.advanceMaxOpenTotal).toBe(400)
-    expect(payload.commissionRefundDelayHours).toBe(24)
-    expect(payload.captainReleaseRefundDelayed).toBe(false)
-    expect(payload.manualCreditMaxAmount).toBe(200)
-    expect(payload.advanceMaxOpenTotal).toBe(400)
+    expect(payload.advanceMinCompletedTrips).toBe(35)
+    expect(payload.advanceRequiresTopUp).toBe(false)
     expect(payload.commissionRefundDelayHours).toBe(24)
     expect(payload.captainReleaseRefundDelayed).toBe(false)
   })
@@ -57,6 +56,15 @@ describe('pricing form payload', () => {
     expect(errors.basePrice).toBeTruthy()
     expect(errors.commissionPercent).toBeTruthy()
     expect(errors.paymentFeePercent).toContain('20')
+  })
+
+  it('requires a whole non-negative number of completed trips', () => {
+    const form = validForm()
+    expect(validatePricingForm({ ...form, advanceMinCompletedTrips: '0' })).toEqual({})
+    expect(validatePricingForm({ ...form, advanceMinCompletedTrips: '1.5' }).advanceMinCompletedTrips)
+      .toContain('صحيحًا')
+    expect(validatePricingForm({ ...form, advanceMinCompletedTrips: '-1' }).advanceMinCompletedTrips)
+      .toContain('الحد الأدنى 0')
   })
 })
 

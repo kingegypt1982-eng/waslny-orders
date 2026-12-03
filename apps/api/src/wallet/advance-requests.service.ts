@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
-import { AdvanceRequestStatus, AdminNotificationType, CaptainAdvanceStatus, CaptainStatus, Prisma, UserRole } from '@prisma/client';
+import { AdvanceRequestStatus, AdminNotificationType, CaptainAdvanceStatus, CaptainStatus, OrderStatus, Prisma, TopUpStatus, UserRole } from '@prisma/client';
 import { AdminNotificationsService } from '../admin-notifications/admin-notifications.service';
 import { maxOpenTotal, perAdvanceMax } from '../common/advance-limits';
 import { PrismaService } from '../prisma/prisma.service';
@@ -32,6 +32,16 @@ export class AdvanceRequestsService {
     if (captain.suspendedAt) throw new ForbiddenException('Account suspended');
     if (!profile || profile.status !== CaptainStatus.ACTIVE) {
       throw new ForbiddenException('Only approved captains can request advances');
+    }
+
+    // Eligibility is read from the CURRENT settings on every request: a new
+    // captain cannot borrow before completing the configured number of trips,
+    // and (optionally) before one successful wallet top-up.
+    const eligibility = await this.eligibility(userId, pricing);
+    if (!eligibility.eligible) {
+      throw new ForbiddenException(
+        eligibility.reason ?? 'You are not eligible to request an advance yet',
+      );
     }
 
     const perOpMax = perAdvanceMax(pricing);
@@ -88,6 +98,57 @@ export class AdvanceRequestsService {
   }
 
   /**
+   * Advance eligibility for a captain, read from the current PricingSettings:
+   * - `advanceMinCompletedTrips` = minimum DELIVERED/COMPLETED orders as captain
+   * - `advanceRequiresTopUp` = at least one SUCCEEDED wallet top-up
+   *
+   * A minimum of 0 (or a false flag) disables that part of the rule.
+   */
+  private async eligibility(
+    userId: string,
+    pricing: { advanceMinCompletedTrips: number; advanceRequiresTopUp: boolean },
+  ): Promise<{
+    completedTrips: number;
+    requiredTrips: number;
+    hasSuccessfulTopUp: boolean;
+    requiresTopUp: boolean;
+    eligible: boolean;
+    reason: string | null;
+  }> {
+    const requiredTrips = Math.max(0, pricing.advanceMinCompletedTrips ?? 0);
+    const requiresTopUp = pricing.advanceRequiresTopUp === true;
+    const [completedTrips, successfulTopUps] = await Promise.all([
+      this.prisma.order.count({
+        where: {
+          captainId: userId,
+          status: { in: [OrderStatus.DELIVERED, OrderStatus.COMPLETED] },
+        },
+      }),
+      this.prisma.topUp.count({
+        where: { userId, status: TopUpStatus.SUCCEEDED },
+      }),
+    ]);
+
+    const hasSuccessfulTopUp = successfulTopUps > 0;
+    const missingTrips = Math.max(0, requiredTrips - completedTrips);
+    const eligible = missingTrips === 0 && (!requiresTopUp || hasSuccessfulTopUp);
+    const reason = eligible
+      ? null
+      : missingTrips > 0
+        ? `أكملت ${completedTrips} من ${requiredTrips} رحلة. تحتاج إلى إكمال ${missingTrips} رحلة أخرى قبل طلب السلفة.`
+        : 'يلزم شحن رصيد المحفظة مرة واحدة بنجاح قبل طلب السلفة.';
+
+    return {
+      completedTrips,
+      requiredTrips,
+      hasSuccessfulTopUp,
+      requiresTopUp,
+      eligible,
+      reason,
+    };
+  }
+
+  /**
    * The captain's granted advances plus the pricing limits, so one call is
    * enough for the wallet screen: it renders the list, what is still open,
    * and how much can be requested right now.
@@ -113,6 +174,7 @@ export class AdvanceRequestsService {
     const openTotal = new Prisma.Decimal(open._sum.remainingAmount ?? 0);
     const headroom = maxOpen.minus(openTotal);
     const available = perOpMax.lt(headroom) ? perOpMax : headroom;
+    const eligibility = await this.eligibility(userId, pricing);
 
     return {
       items,
@@ -120,6 +182,12 @@ export class AdvanceRequestsService {
       maxOpenTotal: maxOpen.toNumber(),
       openAdvanceTotal: openTotal.toNumber(),
       availableNow: (available.isNegative() ? new Prisma.Decimal(0) : available).toNumber(),
+      completedTrips: eligibility.completedTrips,
+      requiredTrips: eligibility.requiredTrips,
+      hasSuccessfulTopUp: eligibility.hasSuccessfulTopUp,
+      requiresTopUp: eligibility.requiresTopUp,
+      eligible: eligibility.eligible,
+      ineligibleReason: eligibility.reason,
     };
   }
 

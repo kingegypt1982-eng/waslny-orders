@@ -21,7 +21,7 @@ const row = (overrides: Partial<AdvanceRequestRow> = {}): AdvanceRequestRow => (
   reviewedAt: null,
   captain: {
     id: 'cap1', name: 'Captain One', email: 'cap@example.com', phone: null,
-    walletBalance: 250, openAdvanceTotal: 150,
+    walletBalance: 250, openAdvanceTotal: 150, completedTrips: 12, successfulTopUps: 4,
   },
   ...overrides,
 })
@@ -61,6 +61,10 @@ describe('AdvanceRequestsPage', () => {
     expect(screen.getByText('EGP 250.00')).toBeTruthy() // wallet balance
     // amount + open advances share the fixture value (150), so both cells must exist.
     expect(screen.getAllByText('EGP 150.00').length).toBeGreaterThanOrEqual(2)
+    expect(screen.getByText('COMPLETED TRIPS')).toBeTruthy()
+    expect(screen.getByText('SUCCESSFUL TOP-UPS')).toBeTruthy()
+    expect(screen.getByText('12')).toBeTruthy()
+    expect(screen.getByText('4')).toBeTruthy()
     expect(screen.getByText('Pending', { selector: 'span.status' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'موافقة' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'رفض' })).toBeTruthy()

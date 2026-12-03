@@ -10,6 +10,8 @@ describe('AdvanceRequestsService', () => {
     captainProfile: { findUnique: jest.fn() },
     pricingSettings: { upsert: jest.fn() },
     captainAdvance: { aggregate: jest.fn(), findMany: jest.fn() },
+    order: { count: jest.fn() },
+    topUp: { count: jest.fn() },
     advanceRequest: {
       findFirst: jest.fn(),
       findUnique: jest.fn(),
@@ -28,8 +30,17 @@ describe('AdvanceRequestsService', () => {
     jest.clearAllMocks();
     prisma.user.findUnique.mockResolvedValue({ id: 'cap1', name: 'Captain One', role: 'CAPTAIN', suspendedAt: null });
     prisma.captainProfile.findUnique.mockResolvedValue({ status: 'ACTIVE' });
-    // The PricingSettings defaults: 200 per operation, 400 open total.
-    prisma.pricingSettings.upsert.mockResolvedValue({ manualCreditMaxAmount: 200, advanceMaxOpenTotal: 400, currency: 'EGP' });
+    // The PricingSettings defaults: 200 per operation, 400 open total and no
+    // eligibility constraint (0 trips / top-up not required).
+    prisma.pricingSettings.upsert.mockResolvedValue({
+      manualCreditMaxAmount: 200,
+      advanceMaxOpenTotal: 400,
+      currency: 'EGP',
+      advanceMinCompletedTrips: 0,
+      advanceRequiresTopUp: false,
+    });
+    prisma.order.count.mockResolvedValue(0);
+    prisma.topUp.count.mockResolvedValue(0);
     prisma.captainAdvance.aggregate.mockResolvedValue({ _sum: { remainingAmount: null } });
     prisma.advanceRequest.findFirst.mockResolvedValue(null);
     prisma.advanceRequest.create.mockImplementation(async ({ data }: any) => ({ id: 'req1', status: 'PENDING', ...data }));
@@ -110,6 +121,62 @@ describe('AdvanceRequestsService', () => {
     expect(prisma.advanceRequest.create).not.toHaveBeenCalled();
   });
 
+  it('rejects a request when the captain has not completed enough trips', async () => {
+    prisma.pricingSettings.upsert.mockResolvedValue({
+      manualCreditMaxAmount: 200, advanceMaxOpenTotal: 400, currency: 'EGP',
+      advanceMinCompletedTrips: 10, advanceRequiresTopUp: false,
+    });
+    prisma.order.count.mockResolvedValue(7);
+
+    await expect(service.create('cap1', { amount: 100, reason: 'Fuel money' }))
+      .rejects.toThrow('تحتاج إلى إكمال 3 رحلة');
+    expect(prisma.order.count).toHaveBeenCalledWith({
+      where: { captainId: 'cap1', status: { in: ['DELIVERED', 'COMPLETED'] } },
+    });
+    expect(prisma.advanceRequest.create).not.toHaveBeenCalled();
+  });
+
+  it('accepts a request at exactly the configured trip threshold', async () => {
+    prisma.pricingSettings.upsert.mockResolvedValue({
+      manualCreditMaxAmount: 200, advanceMaxOpenTotal: 400, currency: 'EGP',
+      advanceMinCompletedTrips: 10, advanceRequiresTopUp: false,
+    });
+    prisma.order.count.mockResolvedValue(10);
+
+    const request = await service.create('cap1', { amount: 100, reason: 'Fuel money' });
+
+    expect(request).toMatchObject({ id: 'req1', status: 'PENDING' });
+    expect(prisma.advanceRequest.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('requires one successful top-up when the setting is enabled', async () => {
+    prisma.pricingSettings.upsert.mockResolvedValue({
+      manualCreditMaxAmount: 200, advanceMaxOpenTotal: 400, currency: 'EGP',
+      advanceMinCompletedTrips: 0, advanceRequiresTopUp: true,
+    });
+    prisma.topUp.count.mockResolvedValue(0);
+
+    await expect(service.create('cap1', { amount: 100, reason: 'Fuel money' }))
+      .rejects.toThrow('يلزم شحن رصيد المحفظة');
+    expect(prisma.advanceRequest.create).not.toHaveBeenCalled();
+
+    prisma.topUp.count.mockResolvedValue(1);
+    const request = await service.create('cap1', { amount: 100, reason: 'Fuel money' });
+    expect(request).toMatchObject({ id: 'req1', status: 'PENDING' });
+  });
+
+  it('treats a zero trip requirement as no constraint', async () => {
+    prisma.pricingSettings.upsert.mockResolvedValue({
+      manualCreditMaxAmount: 200, advanceMaxOpenTotal: 400, currency: 'EGP',
+      advanceMinCompletedTrips: 0, advanceRequiresTopUp: false,
+    });
+    prisma.order.count.mockResolvedValue(0);
+
+    const request = await service.create('cap1', { amount: 100, reason: 'Fuel money' });
+
+    expect(request).toMatchObject({ id: 'req1', status: 'PENDING' });
+  });
+
   it('cancels only the caller own pending request', async () => {
     const result = await service.cancel('cap1', 'req1');
 
@@ -154,6 +221,59 @@ describe('AdvanceRequestsService', () => {
       maxOpenTotal: 400,
       openAdvanceTotal: 300,
       availableNow: 100,
+      completedTrips: 0,
+      requiredTrips: 0,
+      hasSuccessfulTopUp: false,
+      requiresTopUp: false,
+      eligible: true,
+      ineligibleReason: null,
+    });
+  });
+
+  it('reports how many trips are still missing for eligibility', async () => {
+    prisma.pricingSettings.upsert.mockResolvedValue({
+      manualCreditMaxAmount: 200, advanceMaxOpenTotal: 400, currency: 'EGP',
+      advanceMinCompletedTrips: 5, advanceRequiresTopUp: false,
+    });
+    prisma.order.count.mockResolvedValue(3);
+    prisma.captainAdvance.findMany.mockResolvedValue([]);
+    prisma.captainAdvance.aggregate.mockResolvedValue({ _sum: { remainingAmount: null } });
+
+    const result = await service.advances('cap1');
+
+    expect(result).toMatchObject({
+      completedTrips: 3,
+      requiredTrips: 5,
+      eligible: false,
+      requiresTopUp: false,
+    });
+    expect(result.ineligibleReason).toContain('2 رحلة');
+  });
+
+  it('reports top-up eligibility from successful top-ups', async () => {
+    prisma.pricingSettings.upsert.mockResolvedValue({
+      manualCreditMaxAmount: 200, advanceMaxOpenTotal: 400, currency: 'EGP',
+      advanceMinCompletedTrips: 0, advanceRequiresTopUp: true,
+    });
+    prisma.topUp.count.mockResolvedValue(0);
+    prisma.captainAdvance.findMany.mockResolvedValue([]);
+    prisma.captainAdvance.aggregate.mockResolvedValue({ _sum: { remainingAmount: null } });
+
+    const blocked = await service.advances('cap1');
+    expect(blocked).toMatchObject({
+      hasSuccessfulTopUp: false,
+      requiresTopUp: true,
+      eligible: false,
+    });
+    expect(blocked.ineligibleReason).toContain('يلزم شحن رصيد المحفظة');
+
+    prisma.topUp.count.mockResolvedValue(1);
+    const allowed = await service.advances('cap1');
+    expect(allowed).toMatchObject({
+      hasSuccessfulTopUp: true,
+      requiresTopUp: true,
+      eligible: true,
+      ineligibleReason: null,
     });
   });
 
@@ -169,6 +289,12 @@ describe('AdvanceRequestsService', () => {
       maxOpenTotal: 400,
       openAdvanceTotal: 0,
       availableNow: 200,
+      completedTrips: 0,
+      requiredTrips: 0,
+      hasSuccessfulTopUp: false,
+      requiresTopUp: false,
+      eligible: true,
+      ineligibleReason: null,
     });
   });
 
