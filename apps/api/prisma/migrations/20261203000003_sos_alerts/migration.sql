@@ -1,7 +1,6 @@
--- Additive only: a new enum value, emergency-number columns with safe
--- defaults and a new alert table. No existing column or row is removed.
-
-ALTER TYPE "AdminNotificationType" ADD VALUE 'SOS_ALERT';
+-- Additive only: emergency-number columns with safe defaults and a new alert
+-- table. The SOS_ALERT enum value lives in its own migration because
+-- PostgreSQL requires an added enum value to be committed before use.
 
 CREATE TYPE "SosStatus" AS ENUM ('ACTIVE', 'ACKNOWLEDGED', 'RESOLVED', 'FALSE_ALARM');
 

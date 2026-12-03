@@ -100,4 +100,38 @@ describe('SosPage', () => {
       fetchMock.mock.calls.some((entry) => (entry[1] as RequestInit | undefined)?.method === 'PATCH'),
     ).toBe(false)
   })
+
+  it('arms alert audio on the first user interaction', async () => {
+    const connect = () => ({ connect: () => ({ connect: () => undefined }) })
+    class FakeAudioContext {
+      state = 'suspended'
+      currentTime = 0
+      destination = {}
+      resume = vi.fn(async () => {
+        this.state = 'running'
+      })
+      createOscillator = () => ({
+        type: 'sine',
+        frequency: { setValueAtTime: vi.fn() },
+        connect,
+        start: vi.fn(),
+        stop: vi.fn(),
+      })
+      createGain = () => ({
+        gain: {
+          setValueAtTime: vi.fn(),
+          exponentialRampToValueAtTime: vi.fn(),
+        },
+        connect,
+      })
+    }
+    vi.stubGlobal('AudioContext', FakeAudioContext)
+
+    renderPage()
+    expect(await screen.findByText(/Click anywhere to enable the alert sound/)).toBeTruthy()
+    fireEvent.pointerDown(window)
+    await waitFor(() =>
+      expect(screen.queryByText(/Click anywhere to enable the alert sound/)).toBeNull(),
+    )
+  })
 })

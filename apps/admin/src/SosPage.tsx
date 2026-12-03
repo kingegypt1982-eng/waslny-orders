@@ -53,17 +53,27 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 let audioContext: AudioContext | null = null
+let pendingSosSound = false
 
-/** Two short beeps; the browser may block audio until the admin interacts. */
-function playSosAlertSound(): void {
+/** Create (or reuse) the shared audio context without throwing. */
+function ensureAudioContext(): AudioContext | null {
   try {
-    const Ctor =
-      window.AudioContext ??
-      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
-    if (!Ctor) return
-    audioContext ??= new Ctor()
-    const context = audioContext
-    if (context.state === 'suspended') void context.resume()
+    if (!audioContext) {
+      const Ctor =
+        window.AudioContext ??
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+      if (!Ctor) return null
+      audioContext = new Ctor()
+    }
+    return audioContext
+  } catch {
+    return null
+  }
+}
+
+/** Two short beeps on an already-unlocked context. */
+function beep(context: AudioContext): void {
+  try {
     const now = context.currentTime
     for (const offset of [0, 0.35]) {
       const oscillator = context.createOscillator()
@@ -82,6 +92,55 @@ function playSosAlertSound(): void {
   }
 }
 
+function flushPendingSound(context: AudioContext): void {
+  if (!pendingSosSound) return
+  pendingSosSound = false
+  beep(context)
+}
+
+/**
+ * Must run inside a real user gesture (pointerdown/keydown). Browsers keep a
+ * freshly created AudioContext suspended until then, so this resumes it and
+ * replays an alert sound that arrived while audio was still locked.
+ */
+export function unlockSosAudio(): void {
+  const context = ensureAudioContext()
+  if (!context) return
+  const ready = context.state === 'running' ? Promise.resolve() : context.resume()
+  void ready
+    .then(() => {
+      if (context.state === 'running') flushPendingSound(context)
+    })
+    .catch(() => {
+      // Stay silent rather than breaking the page.
+    })
+}
+
+/**
+ * Plays the alert immediately when audio is already unlocked. Otherwise it
+ * remembers that a sound is pending so [unlockSosAudio] can replay it after
+ * the admin's first interaction. The flashing banner always appears regardless.
+ */
+function playSosAlertSound(): void {
+  const context = ensureAudioContext()
+  if (!context) return
+  if (context.state === 'running') {
+    pendingSosSound = false
+    beep(context)
+    return
+  }
+  pendingSosSound = true
+  void context
+    .resume()
+    .then(() => {
+      if (context.state === 'running') flushPendingSound(context)
+    })
+    .catch(() => {
+      // The visual flash is the fallback.
+    })
+}
+
+
 type PendingAction = { id: string; kind: 'resolve' | 'false-alarm' }
 
 export default function SosPage() {
@@ -93,6 +152,7 @@ export default function SosPage() {
   const [error, setError] = useState('')
   const [pending, setPending] = useState<PendingAction | null>(null)
   const [note, setNote] = useState('')
+  const [soundReady, setSoundReady] = useState(false)
   const seen = useRef<Set<string>>(new Set())
 
   const list = useQuery<SosListResponse, SosApiError>({
@@ -136,6 +196,21 @@ export default function SosPage() {
     const timer = setTimeout(() => setFlash(false), 12_000)
     return () => clearTimeout(timer)
   }, [flash])
+
+  // Browsers suspend AudioContext until a real gesture. Arm the shared context
+  // on the first interaction and replay any alert sound that was pending.
+  useEffect(() => {
+    const unlock = () => {
+      setSoundReady(true)
+      unlockSosAudio()
+    }
+    window.addEventListener('pointerdown', unlock, { once: true })
+    window.addEventListener('keydown', unlock, { once: true })
+    return () => {
+      window.removeEventListener('pointerdown', unlock)
+      window.removeEventListener('keydown', unlock)
+    }
+  }, [])
 
   const saveSettings = useMutation({
     mutationFn: () =>
@@ -217,7 +292,10 @@ export default function SosPage() {
           <span className="sos-bell"><Bell size={20} /></span>
           <span>
             <strong>{activeCount} active SOS alert{activeCount === 1 ? '' : 's'}</strong>
-            <small>Open the newest alert below and call the captain now.</small>
+            <small>
+              Open the newest alert below and call the captain now.
+              {!soundReady && ' Click anywhere to enable the alert sound.'}
+            </small>
           </span>
           <button className="icon-button" aria-label="Dismiss alert banner" onClick={() => { setFlash(false); setDismissed(true) }}>
             <X size={16} />
