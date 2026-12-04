@@ -166,6 +166,46 @@ export class FirebaseService implements OnModuleInit {
   }
 
   /**
+   * Sends a data-only message (no FCM `notification` block) so the app can
+   * build the local notification itself. Used for new-order offers: the
+   * Android handler repeats the alert on the trip-alerts channel and cancels
+   * it when the offer ends. `ttl` is the maximum time FCM may hold the message,
+   * in milliseconds, and matches the offer window shown to the captain.
+   */
+  async sendDataMessage(
+    token: string,
+    data: Record<string, string>,
+    options?: { ttlSeconds?: number },
+  ): Promise<void> {
+    if (!this.app) {
+      this.logger.warn(
+        'Firebase Admin SDK not initialized; skipping data notification',
+      );
+      return;
+    }
+    const ttlSeconds = Math.max(1, Math.floor(options?.ttlSeconds ?? 30));
+    const messaging = getMessaging(this.app);
+    await messaging.send({
+      token,
+      data,
+      android: {
+        priority: 'high',
+        ttl: ttlSeconds * 1000,
+      },
+      apns: {
+        payload: {
+          aps: { 'content-available': 1 },
+        },
+        headers: {
+          'apns-priority': '5',
+          'apns-push-type': 'background',
+          'apns-expiration': String(Math.floor(Date.now() / 1000) + ttlSeconds),
+        },
+      },
+    });
+  }
+
+  /**
    * Sends one notification to many tokens in a single FCM call. Firebase caps
    * a multicast call at 500 tokens, so callers must chunk larger audiences.
    * Invalid tokens are returned so the caller can delete them.

@@ -17,6 +17,7 @@ import 'core/json_utils.dart';
 import 'core/location_service.dart';
 import 'core/routing_service.dart';
 import 'core/texts.dart';
+import 'core/trip_alert_feedback.dart';
 import 'core/url_opener.dart';
 import 'screens/achievements_screen.dart';
 import 'screens/captain_availability_screen.dart';
@@ -660,7 +661,18 @@ class _HomeShellState extends ConsumerState<HomeShell> {
           backgroundColor: captain ? null : const Color(0xFF041920),
           indicatorColor: captain ? null : const Color(0xFF103D3B),
           selectedIndex: _index,
-          onDestinationSelected: (value) => setState(() => _index = value),
+          onDestinationSelected: (value) {
+            // Switching tabs hides the offer feed; never keep the alert
+            // ringing behind another tab.
+            if (captain && _index == 0 && value != 0) {
+              unawaited(
+                tripAlertLoop.stopAll(
+                  reason: TripAlertStopReason.leftScreen,
+                ),
+              );
+            }
+            setState(() => _index = value);
+          },
           destinations: [
             for (var i = 0; i < labels.length; i++)
               NavigationDestination(

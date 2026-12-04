@@ -16,6 +16,7 @@ import 'core/route_payload.dart';
 import 'core/sos_service.dart';
 import 'core/texts.dart';
 import 'core/trip_alert_feedback.dart';
+import 'core/trip_local_notifications.dart';
 import 'core/trip_notification_route.dart';
 import 'core/trip_offer_focus.dart';
 import 'screens.dart';
@@ -371,6 +372,9 @@ void _consumeTripOfferNavigation(WidgetRef ref, GoRouter router) {
   if (session == null) return;
   initialTripOfferId.value = null;
   ref.read(tripOfferFocusProvider.notifier).state = orderId;
+  // Tapping the local notification means the captain is looking at the app:
+  // stop the insistent system alert before the in-app card takes over.
+  unawaited(TripLocalNotifications.cancelTripOffer(orderId));
   router.go('/');
 }
 
@@ -425,6 +429,7 @@ class _WasalnyAppState extends ConsumerState<WasalnyApp>
 
   @override
   void dispose() {
+    unawaited(tripAlertLoop.stopAll(reason: TripAlertStopReason.leftScreen));
     initialSupportTicketId.removeListener(_onSupportTicketQueued);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
@@ -432,7 +437,14 @@ class _WasalnyAppState extends ConsumerState<WasalnyApp>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed) return;
+    if (state != AppLifecycleState.resumed) {
+      // Never keep the in-app loop ringing behind the system UI or while the
+      // app is in the background; the OS notification owns that case.
+      unawaited(tripAlertLoop.stopAll(reason: TripAlertStopReason.background));
+      return;
+    }
+    // A notification tapped to open the app has served its purpose.
+    unawaited(TripLocalNotifications.cancelAllTripAlerts());
     // Best-effort only: a failed check never blocks the app.
     unawaited(
       ref.read(appUpdateServiceProvider).checkAndPrompt(_dialogContext),
@@ -503,11 +515,23 @@ class _WasalnyAppState extends ConsumerState<WasalnyApp>
 
     final tripRoute = resolveTripNotification(message.data);
     final isTestAlert = message.data['test']?.toString() == 'true';
-    if (tripRoute.target == TripNotificationTarget.offer) {
-      // No system notification is shown in the foreground: make the new offer
-      // audible and tactile here.
-      unawaited(playTripAlertFeedback());
+    if (tripRoute.target == TripNotificationTarget.offer && isTestAlert) {
+      // The diagnostics action has no offer card to drive the loop, so run the
+      // repeating alert here for the same window the card would use.
+      final seconds =
+          int.tryParse(
+            message.data['offerDurationSeconds']?.toString() ?? '',
+          ) ??
+          30;
+      unawaited(
+        tripAlertLoop.start(
+          orderId: kTripAlertTestOrderId,
+          duration: Duration(seconds: seconds.clamp(1, 300)),
+        ),
+      );
     }
+    // A real offer is made audible by CaptainAvailabilityView only while its
+    // card is on screen; the banner is the fallback on other screens.
 
     SnackBarAction? action;
     if (tripRoute.target == TripNotificationTarget.offer && !isTestAlert) {

@@ -213,6 +213,31 @@ describe('FirebaseService', () => {
     });
   });
 
+  it('sends a data-only trip offer with high priority and a short TTL', async () => {
+    configureAccount();
+    service.onModuleInit();
+
+    await service.sendDataMessage(
+      'captain-token',
+      { type: 'trip_alert', orderId: 'o1', title: 'طلب جديد' },
+      { ttlSeconds: 30 },
+    );
+
+    expect(sendMock).toHaveBeenCalledWith({
+      token: 'captain-token',
+      data: { type: 'trip_alert', orderId: 'o1', title: 'طلب جديد' },
+      android: { priority: 'high', ttl: 30000 },
+      apns: {
+        payload: { aps: { 'content-available': 1 } },
+        headers: expect.objectContaining({
+          'apns-priority': '5',
+          'apns-push-type': 'background',
+        }),
+      },
+    });
+    expect(sendMock.mock.calls[0][0]).not.toHaveProperty('notification');
+  });
+
   it('returns null for database when not initialized', () => {
     expect(service.getDatabase()).toBeNull();
   });

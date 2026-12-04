@@ -1,9 +1,7 @@
 import 'dart:async';
 
 import 'package:dio/dio.dart' show DioException;
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -16,6 +14,7 @@ import '../core/routing_service.dart';
 import 'notifications_screen.dart';
 import '../core/policy_acknowledgement.dart';
 import '../core/texts.dart';
+import '../core/trip_alert_feedback.dart';
 import '../core/trip_offer_focus.dart';
 import '../widgets/sos_button.dart';
 
@@ -152,6 +151,7 @@ class _CaptainAvailabilityViewState
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    tripAlertStopEvent.addListener(_onTripAlertStopEvent);
     _point = ref.read(captainLocationProvider);
     _locate(post: true);
     // A notification tap may have set the focus before this view existed.
@@ -171,10 +171,20 @@ class _CaptainAvailabilityViewState
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    tripAlertStopEvent.removeListener(_onTripAlertStopEvent);
+    unawaited(tripAlertLoop.stopAll(reason: TripAlertStopReason.leftScreen));
     _pollTimer?.cancel();
     _heartbeatTimer?.cancel();
     _sheetController.dispose();
     super.dispose();
+  }
+
+  /// Stops the repeating alert as soon as the server reports that this offer
+  /// is no longer available (cancel or accepted by another captain).
+  void _onTripAlertStopEvent() {
+    final event = tripAlertStopEvent.value;
+    if (event == null) return;
+    unawaited(tripAlertLoop.stop(orderId: event.orderId, reason: event.reason));
   }
 
   /// Location updates stop while the app is in the background, matching the
@@ -195,6 +205,7 @@ class _CaptainAvailabilityViewState
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive ||
         state == AppLifecycleState.detached) {
+      unawaited(tripAlertLoop.stopAll(reason: TripAlertStopReason.background));
       _heartbeatTimer?.cancel();
       _heartbeatTimer = null;
       _pollTimer?.cancel();
@@ -329,6 +340,11 @@ class _CaptainAvailabilityViewState
     for (var index = _orders.length - 1; index >= 0; index--) {
       final id = _orders[index]['id'] as String;
       if (incomingIds.contains(id)) continue;
+      // The offer was accepted by another captain, cancelled, or expired on
+      // the server: silence its alert before the card slides out.
+      unawaited(
+        tripAlertLoop.stop(orderId: id, reason: TripAlertStopReason.cancelled),
+      );
       final removed = _orders[index];
       setState(() => _orders.removeAt(index));
       listState?.removeItem(
@@ -374,8 +390,23 @@ class _CaptainAvailabilityViewState
         offset,
         duration: const Duration(milliseconds: 280),
       );
-      _cardFeedback();
+      _startOfferAlert(order['id'] as String);
     }
+  }
+
+  /// Repeats the ride-alert sound/vibration for this offer, bounded by the
+  /// same window the card countdown shows.
+  void _startOfferAlert(String id) {
+    if (!mounted) return;
+    // Never ring while another route (e.g. an active trip) covers the feed.
+    final route = ModalRoute.of(context);
+    if (route != null && !route.isCurrent) return;
+    unawaited(
+      tripAlertLoop.start(
+        orderId: id,
+        duration: Duration(seconds: widget.countdownSeconds),
+      ),
+    );
   }
 
   /// Removes a card and (unless it was accepted) marks the order as passed for
@@ -384,8 +415,12 @@ class _CaptainAvailabilityViewState
     Map<String, dynamic> order, {
     required bool notifyServer,
     String? toast,
+    TripAlertStopReason reason = TripAlertStopReason.dismissed,
   }) async {
     final id = order['id'] as String;
+    // Skip, expiry and "taken by another captain" all end the offer now, so
+    // the loop must be silenced before the card animates away.
+    unawaited(tripAlertLoop.stop(orderId: id, reason: reason));
     _dismissed.add(id);
     _removeCard(id);
     if (toast != null && mounted) _toast(toast);
@@ -437,7 +472,10 @@ class _CaptainAvailabilityViewState
     try {
       await ref.read(apiClientProvider).post('/orders/$id/accept');
       if (!mounted) return null;
-      _cardFeedback();
+      // Stop the repeating alert the moment the server accepts the offer.
+      unawaited(
+        tripAlertLoop.stop(orderId: id, reason: TripAlertStopReason.accepted),
+      );
       _dismissed.add(id);
       _removeCard(id);
       _toast('تم قبول الطلب، بالتوفيق!');
@@ -457,6 +495,7 @@ class _CaptainAvailabilityViewState
       await _dismiss(
         order,
         notifyServer: false,
+        reason: TripAlertStopReason.cancelled,
         toast: 'عذرًا، لم يعد هذا الطلب متاحًا — تم قبوله من مندوب آخر.',
       );
     } else {
@@ -1207,6 +1246,7 @@ class _CaptainAvailabilityViewState
             onExpired: () => _dismiss(
               order,
               notifyServer: false,
+              reason: TripAlertStopReason.expired,
               toast: 'انتهى وقت هذا الطلب',
             ),
           ),
@@ -1518,15 +1558,4 @@ class _CaptainMarker extends StatelessWidget {
       child: Icon(Icons.navigation, size: 20, color: Color(0xFF1D6FE0)),
     ),
   );
-}
-
-/// Light haptics + click on a new offer; web has neither, so it is skipped.
-void _cardFeedback() {
-  if (kIsWeb) return;
-  try {
-    HapticFeedback.mediumImpact();
-    SystemSound.play(SystemSoundType.alert);
-  } catch (_) {
-    // Feedback is a nice-to-have; never let it break the feed.
-  }
 }

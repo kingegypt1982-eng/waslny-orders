@@ -113,7 +113,10 @@ describe('FcmService.notifyEligibleCaptains', () => {
           ),
       },
     };
-    firebaseMock = { sendNotification: jest.fn().mockResolvedValue(undefined) };
+    firebaseMock = {
+      sendNotification: jest.fn().mockResolvedValue(undefined),
+      sendDataMessage: jest.fn().mockResolvedValue(undefined),
+    };
     service = new FcmService(
       prismaMock as PrismaService,
       firebaseMock as FirebaseService,
@@ -139,17 +142,20 @@ describe('FcmService.notifyEligibleCaptains', () => {
     const notified = await service.notifyEligibleCaptains('o1');
 
     expect(notified).toBe(1);
-    expect(firebaseMock.sendNotification).toHaveBeenCalledTimes(1);
-    expect(firebaseMock.sendNotification).toHaveBeenCalledWith(
+    expect(firebaseMock.sendDataMessage).toHaveBeenCalledTimes(1);
+    expect(firebaseMock.sendNotification).not.toHaveBeenCalled();
+    expect(firebaseMock.sendDataMessage).toHaveBeenCalledWith(
       'TOKEN-READY',
-      expect.any(String),
-      expect.any(String),
       expect.objectContaining({
         type: 'trip_alert',
         orderId: 'o1',
         status: 'SEARCHING_CAPTAIN',
         assigned: 'false',
+        offerDurationSeconds: '30',
+        title: expect.any(String),
+        body: expect.any(String),
       }),
+      { ttlSeconds: 30 },
     );
 
     const logs = logSpy.mock.calls.map((call) => String(call[0])).join(' ');
@@ -161,7 +167,7 @@ describe('FcmService.notifyEligibleCaptains', () => {
   });
 
   it('does not fail the whole dispatch when one FCM send rejects', async () => {
-    firebaseMock.sendNotification.mockRejectedValueOnce(
+    firebaseMock.sendDataMessage.mockRejectedValueOnce(
       new Error('fcm unavailable'),
     );
 
@@ -184,7 +190,10 @@ describe('FcmService.sendTestTripAlert', () => {
         findUnique: jest.fn().mockResolvedValue({ fcmToken: 'TOKEN-READY' }),
       },
     };
-    firebaseMock = { sendNotification: jest.fn().mockResolvedValue(undefined) };
+    firebaseMock = {
+      sendNotification: jest.fn().mockResolvedValue(undefined),
+      sendDataMessage: jest.fn().mockResolvedValue(undefined),
+    };
     service = new FcmService(
       prismaMock as PrismaService,
       firebaseMock as FirebaseService,
@@ -203,16 +212,16 @@ describe('FcmService.sendTestTripAlert', () => {
     await expect(service.sendTestTripAlert('captain-1')).resolves.toEqual({
       sent: true,
     });
-    expect(firebaseMock.sendNotification).toHaveBeenCalledWith(
+    expect(firebaseMock.sendDataMessage).toHaveBeenCalledWith(
       'TOKEN-READY',
-      'اختبار تنبيه الرحلة',
-      expect.any(String),
       expect.objectContaining({
         type: 'trip_alert',
         status: 'SEARCHING_CAPTAIN',
         assigned: 'false',
         test: 'true',
+        offerDurationSeconds: '30',
       }),
+      { ttlSeconds: 30 },
     );
   });
 
@@ -224,6 +233,71 @@ describe('FcmService.sendTestTripAlert', () => {
       reason: 'NO_TOKEN',
     });
     expect(firebaseMock.sendNotification).not.toHaveBeenCalled();
+  });
+});
+
+describe('FcmService.cancelTripAlert', () => {
+  let service: FcmService;
+  let prismaMock: any;
+  let firebaseMock: any;
+
+  beforeEach(() => {
+    prismaMock = {
+      order: {
+        findUnique: jest
+          .fn()
+          .mockResolvedValue({ captainId: 'captain-1', reference: 'WS-1' }),
+      },
+      captainProfile: {
+        findUnique: jest.fn().mockResolvedValue({ fcmToken: 'TOKEN-READY' }),
+      },
+    };
+    firebaseMock = {
+      sendNotification: jest.fn().mockResolvedValue(undefined),
+      sendDataMessage: jest.fn().mockResolvedValue(undefined),
+    };
+    service = new FcmService(
+      prismaMock as PrismaService,
+      firebaseMock as FirebaseService,
+    );
+    jest
+      .spyOn((service as any).logger, 'log')
+      .mockImplementation(() => undefined);
+    jest
+      .spyOn((service as any).logger, 'debug')
+      .mockImplementation(() => undefined);
+    jest
+      .spyOn((service as any).logger, 'error')
+      .mockImplementation(() => undefined);
+  });
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it('sends a data-only cancel so the app can remove the offer notification', async () => {
+    await service.cancelTripAlert('o1');
+
+    expect(firebaseMock.sendDataMessage).toHaveBeenCalledWith(
+      'TOKEN-READY',
+      expect.objectContaining({
+        type: 'trip_cancel',
+        orderId: 'o1',
+        status: 'CANCELLED',
+        assigned: 'true',
+      }),
+      { ttlSeconds: 30 },
+    );
+    expect(firebaseMock.sendNotification).not.toHaveBeenCalled();
+  });
+
+  it('does nothing when no captain is assigned', async () => {
+    prismaMock.order.findUnique.mockResolvedValue({
+      captainId: null,
+      reference: 'WS-1',
+    });
+
+    await service.cancelTripAlert('o1');
+
+    expect(firebaseMock.sendDataMessage).not.toHaveBeenCalled();
   });
 });
 

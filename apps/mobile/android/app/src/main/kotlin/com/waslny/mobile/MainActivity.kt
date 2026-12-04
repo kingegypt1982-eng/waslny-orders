@@ -25,6 +25,8 @@ class MainActivity : FlutterActivity() {
 					"openAppSettings" -> result.success(openSettings(appSettingsIntent()))
 					"openNotificationSettings" -> result.success(openNotificationSettings())
 					"playTripAlertSound" -> result.success(playTripAlertSound())
+					"startTripAlertLoop" -> result.success(startTripAlertLoop())
+					"stopTripAlertSound" -> result.success(stopTripAlertSound())
 					else -> result.notImplemented()
 				}
 			}
@@ -49,6 +51,39 @@ class MainActivity : FlutterActivity() {
 			}
 			alertPlayer?.start()
 			alertPlayer != null
+		} catch (_: Exception) {
+			false
+		}
+	}
+
+	/// Repeats the ride-alert tone while an offer card is on screen. Dart owns
+	/// the offer deadline and calls stopTripAlertSound, so this player can never
+	/// outlive the offer.
+	private fun startTripAlertLoop(): Boolean {
+		return try {
+			alertPlayer?.release()
+			alertPlayer = MediaPlayer.create(this, R.raw.trip_alert_sound)?.apply {
+				isLooping = true
+			}
+			alertPlayer?.start()
+			alertPlayer != null
+		} catch (_: Exception) {
+			false
+		}
+	}
+
+	/// Stops and releases the looping player. Safe to call when nothing plays.
+	private fun stopTripAlertSound(): Boolean {
+		val player = alertPlayer ?: return true
+		alertPlayer = null
+		return try {
+			try {
+				player.stop()
+			} catch (_: Exception) {
+				// Not started yet; release is still required.
+			}
+			player.release()
+			true
 		} catch (_: Exception) {
 			false
 		}

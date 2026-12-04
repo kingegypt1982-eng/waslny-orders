@@ -3,6 +3,14 @@ import { PrismaService } from '../prisma/prisma.service';
 import { FirebaseService } from './firebase.service';
 import { CaptainStatus, OrderStatus, ShipmentCategory } from '@prisma/client';
 
+/**
+ * How long a new-order alert is valid, in seconds. The app shows the same
+ * window on the offer countdown and uses it to bound in-app sound repetition
+ * and the background notification timeout. Keep in sync with
+ * `kOfferCountdownSeconds` in the mobile availability screen.
+ */
+export const TRIP_ALERT_TTL_SECONDS = 30;
+
 @Injectable()
 export class FcmService {
   private readonly logger = new Logger(FcmService.name);
@@ -60,6 +68,9 @@ export class FcmService {
         type: 'trip_alert',
         orderId,
         reference: orderData.reference,
+        // Data-only pushes carry the copy the app shows locally.
+        title,
+        body,
         pickupLabel: orderData.pickupLabel,
         deliveryLabel: orderData.deliveryLabel,
         category: orderData.category,
@@ -71,9 +82,12 @@ export class FcmService {
         // opens the home feed instead of a trip screen the server would 403.
         status: 'SEARCHING_CAPTAIN',
         assigned: 'false',
+        offerDurationSeconds: String(TRIP_ALERT_TTL_SECONDS),
       };
 
-      await this.firebase.sendNotification(captain.fcmToken, title, body, data);
+      await this.firebase.sendDataMessage(captain.fcmToken, data, {
+        ttlSeconds: TRIP_ALERT_TTL_SECONDS,
+      });
       this.logger.log(
         `Trip alert sent to captain ${captainId} for order ${orderId}`,
       );
@@ -203,18 +217,23 @@ export class FcmService {
     if (!captain?.fcmToken) return { sent: false, reason: 'NO_TOKEN' };
 
     try {
-      await this.firebase.sendNotification(
+      const title = 'اختبار تنبيه الرحلة';
+      const body =
+        'هذا تنبيه تجريبي للتأكد من الصوت والاهتزاز. لا حاجة لقبول أي طلب.';
+      await this.firebase.sendDataMessage(
         captain.fcmToken,
-        'اختبار تنبيه الرحلة',
-        'هذا تنبيه تجريبي للتأكد من الصوت والاهتزاز. لا حاجة لقبول أي طلب.',
         {
           type: 'trip_alert',
           orderId: 'test-alert',
           reference: 'TEST',
+          title,
+          body,
           status: 'SEARCHING_CAPTAIN',
           assigned: 'false',
           test: 'true',
+          offerDurationSeconds: String(TRIP_ALERT_TTL_SECONDS),
         },
+        { ttlSeconds: TRIP_ALERT_TTL_SECONDS },
       );
       this.logger.log(`Test trip alert sent to captain ${userId}`);
       return { sent: true };
@@ -399,14 +418,16 @@ export class FcmService {
         reference,
         status: 'CANCELLED',
         assigned: 'true',
+        title: 'طلب أُلغي',
+        body: 'الطلب $reference تم إلغاؤه أو حُجز من قبل مندوب آخر',
       };
 
-      await this.firebase.sendNotification(
-        captain.fcmToken,
-        'طلب أُلغي',
-        'الطلب $reference تم إلغاؤه أو حلل من قبل مندوب آخر',
-        data,
-      );
+      // Data-only so the background isolate runs and can remove the insistent
+      // offer notification. A `notification` block would be rendered by the OS
+      // and would not reliably wake `onBackgroundMessage` to cancel it.
+      await this.firebase.sendDataMessage(captain.fcmToken, data, {
+        ttlSeconds: TRIP_ALERT_TTL_SECONDS,
+      });
     } catch (error) {
       throw error;
     }

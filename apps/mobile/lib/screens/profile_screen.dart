@@ -365,7 +365,14 @@ class _NotificationDiagnosticsState
         ).showSnackBar(SnackBar(content: Text(ApiClient.errorMessage(error))));
       }
     }
-    if (!sent) await playTripAlertFeedback();
+    if (!sent) {
+      // Exercise the same repeating loop the offer card drives, for the same
+      // offer window, so the diagnostics button verifies repetition too.
+      await tripAlertLoop.start(
+        orderId: kTripAlertTestOrderId,
+        duration: const Duration(seconds: 30),
+      );
+    }
     if (!mounted) return;
     setState(() => _testingAlert = false);
     ScaffoldMessenger.of(context).showSnackBar(

@@ -12,6 +12,13 @@ class AppSettingsService {
   /// (firebase_messaging shows no system notification there).
   static Future<bool> playTripAlertSound() => _invoke('playTripAlertSound');
 
+  /// Starts the bundled ride-alert tone in a loop. Returns false on platforms
+  /// without the native loop so the caller can fall back to system pulses.
+  static Future<bool> startTripAlertLoop() => _invoke('startTripAlertLoop');
+
+  /// Stops and releases the looping ride-alert player.
+  static Future<bool> stopTripAlertSound() => _invoke('stopTripAlertSound');
+
   static Future<bool> _invoke(String method) async {
     try {
       return await _channel.invokeMethod<bool>(method) ?? false;

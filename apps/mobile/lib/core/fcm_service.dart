@@ -9,7 +9,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'api_client.dart';
 import 'firebase_options.dart';
+import 'trip_alert_feedback.dart';
+import 'trip_local_notifications.dart';
 import 'trip_notification_route.dart';
+import 'trip_offer_focus.dart';
+
+export 'trip_offer_focus.dart' show initialTripOfferId;
 
 final fcmServiceProvider = Provider<FcmService>((ref) => FcmService(ref));
 
@@ -43,17 +48,27 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
     );
   }
   debugPrint('[FCM] Background message received: ${message.messageId}');
-  // The system shows the notification; no Riverpod is available here.
+  // Data-only trip offers do not produce a system notification, so build one
+  // here. Cancels remove the matching offer notification. Other message types
+  // keep their `notification+data` payload and are shown by the OS.
+  try {
+    final type = message.data['type'];
+    if (type == 'trip_alert') {
+      await TripLocalNotifications.showTripOffer(message);
+    } else if (type == 'trip_cancel') {
+      final orderId = message.data['orderId']?.toString();
+      if (orderId != null && orderId.isNotEmpty) {
+        await TripLocalNotifications.cancelTripOffer(orderId);
+      }
+    }
+  } catch (error) {
+    debugPrint('[FCM] Background local notification failed: $error');
+  }
 }
 
 /// Order id from a notification tapped while the app was terminated. It is
 /// retained until a captain is signed in, then consumed exactly once.
 final ValueNotifier<String?> initialTripOrderId = ValueNotifier<String?>(null);
-
-/// Order id of a *new offer* (not yet accepted) tapped while the app was
-/// terminated. It routes to the home feed so the captain can accept the card
-/// instead of opening a trip screen the server would reject with 403.
-final ValueNotifier<String?> initialTripOfferId = ValueNotifier<String?>(null);
 
 /// Support ticket id from a support-reply tap that launched a terminated app.
 final ValueNotifier<String?> initialSupportTicketId = ValueNotifier<String?>(
@@ -91,6 +106,11 @@ Future<void> readInitialTripMessageOnStartup() async {
         options: DefaultFirebaseOptions.currentPlatform,
       );
     }
+    // Data-only offers are shown by our own local notification. Read a tap
+    // that launched the app before clearing the stale alerts.
+    await TripLocalNotifications.initialize();
+    await TripLocalNotifications.handleLaunchDetails();
+    await TripLocalNotifications.cancelAllTripAlerts();
     final message = await FirebaseMessaging.instance.getInitialMessage();
     final type = message?.data['type'];
     if (type == 'app_update') {
@@ -290,6 +310,21 @@ class FcmService {
             initialTripOrderId.value = orderId;
           }
         }
+      }
+    }
+
+    // A cancel (or a status update that cancels) must silence any offer alert
+    // immediately, even before the next feed poll removes the card.
+    if (data['type'] == 'trip_cancel' ||
+        (data['type'] == 'trip_update' &&
+            data['status']?.toString().toUpperCase() == 'CANCELLED')) {
+      final orderId = data['orderId']?.toString();
+      if (orderId != null && orderId.isNotEmpty) {
+        tripAlertStopEvent.value = TripAlertStopEvent(
+          orderId,
+          TripAlertStopReason.cancelled,
+        );
+        unawaited(TripLocalNotifications.cancelTripOffer(orderId));
       }
     }
 
