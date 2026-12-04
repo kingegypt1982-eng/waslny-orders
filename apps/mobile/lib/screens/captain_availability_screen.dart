@@ -126,6 +126,9 @@ class _CaptainAvailabilityViewState
 
   bool _loading = true;
   bool _saving = false;
+  /// Guards against a second refresh overlapping the first one (poll tick,
+  /// resume, manual tap and the initial locate can all fire at once).
+  bool _refreshing = false;
   String? _error;
   bool _isOnline = false;
   double _radiusKm = 10;
@@ -265,12 +268,17 @@ class _CaptainAvailabilityViewState
   }
 
   Future<void> _refresh({bool silent = false}) async {
-    if (!mounted) return;
+    if (!mounted || _refreshing) return;
+    _refreshing = true;
     final api = ref.read(apiClientProvider);
     if (!silent) setState(() => _loading = true);
     try {
       final profile = await api.getMap('/captains/me');
       if (!mounted) return;
+      final status = profile['status']?.toString().toUpperCase();
+      // A missing status (older server) keeps the previous behaviour; only an
+      // explicit non-ACTIVE status blocks the feed.
+      final active = status == null || status == 'ACTIVE';
       setState(() {
         _isOnline = asBool(profile['isOnline']);
         _radiusKm = asDouble(profile['serviceRadiusKm'], fallback: _radiusKm);
@@ -293,6 +301,26 @@ class _CaptainAvailabilityViewState
         });
       } catch (_) {
         // Keep the last known balance; the wallet screen shows the error.
+      }
+
+      // A pending/rejected/suspended captain is not allowed to see the feed;
+      // the server answers 403 by design, so never ask for it.
+      if (!active) {
+        if (!mounted) return;
+        for (final order in _orders) {
+          unawaited(
+            tripAlertLoop.stop(
+              orderId: order['id'] as String,
+              reason: TripAlertStopReason.cancelled,
+            ),
+          );
+        }
+        setState(() {
+          _orders.clear();
+          _loading = false;
+          _error = null;
+        });
+        return;
       }
 
       final point = _point;
@@ -322,11 +350,16 @@ class _CaptainAvailabilityViewState
       }
     } catch (error) {
       if (!mounted) return;
-      if (silent) return; // keep the last good feed while polling
+      final message = ApiClient.errorMessage(error);
+      debugPrint('[availability] refresh failed: $message');
       setState(() {
+        // Always end the loading state. A silent poll keeps the last good feed
+        // on screen but still records why the refresh failed.
         _loading = false;
-        _error = ApiClient.errorMessage(error);
+        if (!silent || _orders.isEmpty) _error = message;
       });
+    } finally {
+      _refreshing = false;
     }
   }
 

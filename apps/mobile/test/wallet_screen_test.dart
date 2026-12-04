@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
@@ -788,6 +789,34 @@ void main() {
     expect(api.postedAmount, 95);
     expect(find.text('Top-up summary'), findsOneWidget);
   });
+
+  testWidgets('advance limits and request history load in parallel', (
+    tester,
+  ) async {
+    final api = _WalletApi(await _preferences())
+      ..profile = {'status': 'ACTIVE'}
+      ..advances = _limits(availableNow: 100, openTotal: 0);
+    final gate = Completer<void>();
+    api.advanceGate = gate;
+
+    await tester.pumpWidget(_app(api));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    // The history request starts while the limits response is still pending.
+    expect(api.advanceCalls, 1);
+    expect(api.advanceRequestCalls, 1);
+    expect(api.requestsCalledWhileAdvancesPending, isTrue);
+
+    gate.complete();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(
+      find.text('Available advance limit now: EGP 100.00'),
+      findsOneWidget,
+    );
+  });
 }
 
 /// The "Request advance" outline button in the green balance card.
@@ -896,6 +925,10 @@ class _WalletApi extends ApiClient {
   Object? advanceRequestError;
   double? postedAdvanceAmount;
   String? postedReason;
+  Completer<void>? advanceGate;
+  int advanceCalls = 0;
+  int advanceRequestCalls = 0;
+  bool requestsCalledWhileAdvancesPending = false;
 
   @override
   Future<Map<String, dynamic>> getMap(
@@ -925,6 +958,9 @@ class _WalletApi extends ApiClient {
     }
     if (path == '/wallet/advances') {
       if (advances == null) throw UnimplementedError('getMap $path');
+      advanceCalls++;
+      final gate = advanceGate;
+      if (gate != null) await gate.future;
       return advances!;
     }
     if (path == '/captains/me') {
@@ -944,7 +980,12 @@ class _WalletApi extends ApiClient {
     if (path == '/wallet/topups') {
       throw UnimplementedError('getList $path should not be called');
     }
-    if (path == '/wallet/advance-requests') return advanceRequests;
+    if (path == '/wallet/advance-requests') {
+      advanceRequestCalls++;
+      requestsCalledWhileAdvancesPending =
+          advanceGate != null && !advanceGate!.isCompleted;
+      return advanceRequests;
+    }
     throw UnimplementedError('getList $path');
   }
 

@@ -115,6 +115,56 @@ class ApiClient {
         },
       ),
     );
+    // Debug-only request timing. Never logs the token, body, query string or
+    // concrete ids: the path is reduced to its route template.
+    if (kDebugMode) {
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            options.extra[_timingKey] = DateTime.now().microsecondsSinceEpoch;
+            handler.next(options);
+          },
+          onResponse: (response, handler) {
+            _logTiming(response.requestOptions, response.statusCode);
+            handler.next(response);
+          },
+          onError: (error, handler) {
+            _logTiming(error.requestOptions, error.response?.statusCode);
+            handler.next(error);
+          },
+        ),
+      );
+    }
+  }
+
+  static const _timingKey = '__wasalnyApiStartedAt';
+
+  static void _logTiming(RequestOptions options, int? status) {
+    final started = options.extra[_timingKey];
+    final elapsed = started is int
+        ? ((DateTime.now().microsecondsSinceEpoch - started) / 1000).round()
+        : 0;
+    debugPrint(
+      '[API] ${options.method} ${_routeTemplate(options.path)} -> '
+      '${status ?? 'ERR'}, ${elapsed}ms',
+    );
+  }
+
+  /// Replaces concrete ids with `:id` so the debug log cannot leak an order,
+  /// user or ticket identifier (or a query string).
+  static String _routeTemplate(String path) {
+    final withoutQuery = path.split('?').first;
+    return withoutQuery
+        .split('/')
+        .map((segment) {
+          if (segment.isEmpty) return segment;
+          final looksLikeId =
+              RegExp(r'\d').hasMatch(segment) ||
+              RegExp(r'^[0-9a-fA-F-]{8,}$').hasMatch(segment) ||
+              RegExp(r'^[A-Za-z0-9_-]{20,}$').hasMatch(segment);
+          return looksLikeId ? ':id' : segment;
+        })
+        .join('/');
   }
 
   static String _resolveBaseUrl() => resolveApiBaseUrl(
@@ -218,6 +268,21 @@ class ApiClient {
   static bool isUnavailable(Object error) {
     final status = statusCodeOf(error);
     return status == 403 || status == 404;
+  }
+
+  /// Network failures and 5xx responses are worth one automatic retry; a 4xx
+  /// answer will not change by asking again.
+  static bool isRetryable(Object error) {
+    if (error is! DioException) return false;
+    final status = error.response?.statusCode;
+    if (status != null) return status >= 500;
+    return switch (error.type) {
+      DioExceptionType.connectionError ||
+      DioExceptionType.connectionTimeout ||
+      DioExceptionType.sendTimeout ||
+      DioExceptionType.receiveTimeout => true,
+      _ => false,
+    };
   }
 
   static bool _hasArabic(String text) =>

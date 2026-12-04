@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
@@ -473,6 +474,51 @@ void main() {
       isNotEmpty,
     );
   });
+
+  testWidgets('overlapping refreshes share a single in-flight request', (
+    tester,
+  ) async {
+    final api = _FakeApi(await _preferences())
+      ..orders = [_order(id: 'o1', distance: 0.6)];
+    final gate = Completer<void>();
+    api.listGate = gate;
+    await _pumpAvailability(tester, api);
+
+    // The first refresh is still waiting on the server.
+    expect(api.listCalls, 1);
+
+    await tester.tap(find.byTooltip('تحديث'));
+    await tester.pump();
+    expect(api.listCalls, 1);
+
+    gate.complete();
+    api.listGate = null;
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+
+    expect(api.listCalls, 1);
+    expect(find.textContaining('الطلبات القريبة (1)'), findsOneWidget);
+  });
+
+  testWidgets('a non-ACTIVE captain never requests the offer feed', (
+    tester,
+  ) async {
+    final api = _FakeApi(await _preferences())
+      ..profile = {
+        'status': 'PENDING',
+        'isOnline': true,
+        'serviceRadiusKm': 10,
+        'radiusBand': {'min': 0.5, 'max': 15},
+      }
+      ..orders = [_order(id: 'o1', distance: 0.6)];
+    await _pumpAvailability(tester, api);
+
+    // The server answers 403 for a non-ACTIVE captain, so the client must not
+    // ask at all.
+    expect(api.listCalls, 0);
+    expect(find.text('قبول الطلب'), findsNothing);
+    expect(find.textContaining('الطلبات القريبة (0)'), findsOneWidget);
+  });
 }
 
 Future<SharedPreferences> _preferences() async {
@@ -579,6 +625,7 @@ class _FakeApi extends ApiClient {
   final postBodies = <Map<String, dynamic>>[];
   final patchBodies = <Map<String, dynamic>>[];
   int listCalls = 0;
+  Completer<void>? listGate;
   bool conflictAccept = false;
   bool ackRequiredAccept = false;
   bool lowBalanceAccept = false;
@@ -614,6 +661,8 @@ class _FakeApi extends ApiClient {
   }) async {
     if (path != '/orders/available') return <dynamic>[];
     listCalls += 1;
+    final gate = listGate;
+    if (gate != null) await gate.future;
     return orders.map((order) => Map<String, dynamic>.from(order)).toList();
   }
 

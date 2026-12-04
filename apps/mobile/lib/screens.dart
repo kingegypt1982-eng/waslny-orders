@@ -275,16 +275,8 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
               '/auth/login',
               data: {'email': _email.text.trim(), 'password': _password.text},
             );
-      await api.saveSession(payload);
-      final user = Map<String, dynamic>.from(payload['user'] as Map);
-      ref.read(sessionProvider.notifier).state = user;
       if (mounted) {
-        await goToLandingRoute(
-          context,
-          ref,
-          user,
-          freshCaptainRegistration: _register && user['role'] == 'CAPTAIN',
-        );
+        await finishLogin(context, ref, payload, register: _register);
       }
     } catch (error) {
       if (mounted) _showMessage(context, ApiClient.errorMessage(error));
@@ -324,17 +316,8 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
             'vehiclePlate': _plate.text.trim(),
         },
       );
-      await api.saveSession(payload);
-      final user = Map<String, dynamic>.from(payload['user'] as Map);
-      ref.read(sessionProvider.notifier).state = user;
-      // Existing users keep their stored role; server is the source of truth.
       if (mounted) {
-        await goToLandingRoute(
-          context,
-          ref,
-          user,
-          freshCaptainRegistration: _register && user['role'] == 'CAPTAIN',
-        );
+        await finishLogin(context, ref, payload, register: _register);
       }
     } catch (error) {
       if (mounted) {
@@ -1361,7 +1344,13 @@ class _CaptainDocumentsScreenState
     return 2;
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool allowAutoRetry = true}) async {
+    if (mounted && (!_loading || _loadError != null)) {
+      setState(() {
+        _loading = true;
+        _loadError = null;
+      });
+    }
     try {
       final profile = await ref.read(apiClientProvider).getMap('/captains/me');
       if (!mounted) return;
@@ -1407,11 +1396,30 @@ class _CaptainDocumentsScreenState
       setState(() => _loading = false);
     } catch (error) {
       if (!mounted) return;
+      // One silent retry after a second for network/5xx failures; a 4xx answer
+      // will not change by asking again.
+      if (allowAutoRetry && ApiClient.isRetryable(error)) {
+        await Future<void>.delayed(const Duration(seconds: 1));
+        if (!mounted) return;
+        return _load(allowAutoRetry: false);
+      }
       setState(() {
-        _loadError = ApiClient.errorMessage(error);
+        _loadError = _documentLoadMessage(error);
         _loading = false;
       });
     }
+  }
+
+  /// A clear Arabic message for the common "could not reach the server"
+  /// failure; other errors keep the API's own translation.
+  String _documentLoadMessage(Object error) {
+    if (ApiClient.isRetryable(error)) {
+      return _t(
+        'Could not load your account. Check your connection and try again.',
+        'تعذر تحميل بيانات حسابك. تحقق من اتصالك بالإنترنت وحاول مجددًا.',
+      );
+    }
+    return ApiClient.errorMessage(error);
   }
 
   bool _validPhone(String value) {
@@ -1903,7 +1911,18 @@ class _CaptainDocumentsScreenState
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(20),
-          child: _ErrorBox(message: _loadError!),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _ErrorBox(message: _loadError!),
+              const SizedBox(height: 12),
+              _PrimaryButton(
+                label: _t('Retry', 'إعادة المحاولة'),
+                icon: Icons.refresh,
+                onPressed: () => _load(),
+              ),
+            ],
+          ),
         ),
       );
     }
@@ -2369,12 +2388,23 @@ class _CaptainDocumentsScreenState
   }
 }
 
-final clientOrdersProvider = FutureProvider<List<dynamic>>(
-  (ref) => ref.watch(apiClientProvider).getList('/orders'),
+/// Account data is keyed by the signed-in user id: switching accounts (or
+/// logging out) invalidates the cached profile/orders instead of showing the
+/// previous user's data.
+final _sessionUserIdProvider = Provider<String?>(
+  (ref) => ref.watch(sessionProvider.select((user) => user?['id']?.toString())),
 );
-final captainProfileProvider = FutureProvider<Map<String, dynamic>>(
-  (ref) => ref.watch(apiClientProvider).getMap('/captains/me'),
-);
+
+final clientOrdersProvider = FutureProvider<List<dynamic>>((ref) {
+  final userId = ref.watch(_sessionUserIdProvider);
+  if (userId == null) return const <dynamic>[];
+  return ref.watch(apiClientProvider).getList('/orders');
+});
+final captainProfileProvider = FutureProvider<Map<String, dynamic>>((ref) {
+  final userId = ref.watch(_sessionUserIdProvider);
+  if (userId == null) return const <String, dynamic>{};
+  return ref.watch(apiClientProvider).getMap('/captains/me');
+});
 
 class CreateOrderScreen extends ConsumerStatefulWidget {
   const CreateOrderScreen({super.key, this.initialCategory});
@@ -3201,32 +3231,44 @@ class _WalletScreenState extends ConsumerState<WalletScreen>
   Future<Map<String, dynamic>> _loadWallet() =>
       ref.read(apiClientProvider).getMap('/captains/wallet');
 
-  /// Loads the advance limits and the request history. Fields are written
-  /// directly (this also runs from `initState`, where `setState` is not allowed)
-  /// and published with a single `setState` once both calls settle.
+  /// Loads the advance limits and the request history in parallel. Fields are
+  /// written directly (this also runs from `initState`, where `setState` is
+  /// not allowed) and published with a single `setState` once both settle.
+  /// Each call fails independently: a missing history must not hide the limit
+  /// (and vice versa).
   Future<void> _loadAdvanceData() async {
     final api = ref.read(apiClientProvider);
     _advanceLoading = true;
     _limits = null;
     _requests = const [];
-    Map<String, dynamic>? limits;
-    List<dynamic> history = const [];
-    try {
-      limits = await api.getMap('/wallet/advances');
-    } catch (_) {
-      limits = null;
-    }
-    try {
-      history = await api.getList('/wallet/advance-requests');
-    } catch (_) {
-      history = const [];
-    }
+    final results = await Future.wait<Object?>([
+      _tryMap(api.getMap('/wallet/advances')),
+      _tryList(api.getList('/wallet/advance-requests')),
+    ]);
     if (!mounted) return;
     setState(() {
-      _limits = limits;
-      _requests = history;
+      _limits = results[0] as Map<String, dynamic>?;
+      _requests = (results[1] as List<dynamic>?) ?? const <dynamic>[];
       _advanceLoading = false;
     });
+  }
+
+  Future<Map<String, dynamic>?> _tryMap(
+    Future<Map<String, dynamic>> future,
+  ) async {
+    try {
+      return await future;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<List<dynamic>> _tryList(Future<List<dynamic>> future) async {
+    try {
+      return await future;
+    } catch (_) {
+      return const <dynamic>[];
+    }
   }
 
   void _reload() {

@@ -48,21 +48,13 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
     Timer(const Duration(seconds: 6), () async {
       if (!mounted) return;
 
-      /// A saved session is restored through the same resolver used after
-      /// login. Refresh from the server so role is always the DB source of truth.
+      /// A saved session is restored through the same single resolver used by
+      /// login/registration: refresh `/auth/me` once, then route once. This
+      /// avoids racing a stale session against a refreshed one (and the
+      /// duplicate profile/order requests that caused).
       final session = ref.read(sessionProvider);
       if (session != null) {
-        final api = ref.read(apiClientProvider);
-        final sessionController = ref.read(sessionProvider.notifier);
-        final router = GoRouter.of(context);
-        unawaited(
-          _refreshSavedSession(
-            api,
-            router,
-            (user) => sessionController.state = user,
-          ),
-        );
-        await goToRelaunchRoute(context, ref, session);
+        await completeRelaunch(context, ref, session);
         return;
       }
       context.go('/');
@@ -189,23 +181,5 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
         ],
       ),
     );
-  }
-}
-
-Future<void> _refreshSavedSession(
-  ApiClient api,
-  GoRouter router,
-  void Function(Map<String, dynamic>?) updateSession,
-) async {
-  final hadAccessToken = api.preferences.getString('access_token') != null;
-  final fresh = await api.refreshSessionFromServer();
-  if (fresh != null) {
-    updateSession(fresh);
-    router.go(await resolveRelaunchRoute(api, fresh));
-    return;
-  }
-  if (hadAccessToken && api.preferences.getString('access_token') == null) {
-    updateSession(null);
-    router.go('/');
   }
 }

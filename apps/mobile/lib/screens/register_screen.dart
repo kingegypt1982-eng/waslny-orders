@@ -178,18 +178,13 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
           },
         },
       );
-      await api.saveSession(payload);
-      ref.read(sessionProvider.notifier).state = Map<String, dynamic>.from(
-        payload['user'] as Map,
-      );
-      await _acknowledgeTerms();
-
       if (mounted) {
-        await goToLandingRoute(
+        await finishLogin(
           context,
           ref,
-          Map<String, dynamic>.from(payload['user'] as Map),
-          freshCaptainRegistration: _accountType == AccountType.captain,
+          payload,
+          register: true,
+          afterSave: _acknowledgeTerms,
         );
       }
     } catch (error) {
@@ -243,18 +238,13 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
             'vehiclePlate': _vehiclePlateController.text.trim(),
         },
       );
-      await api.saveSession(payload);
-      final user = Map<String, dynamic>.from(payload['user'] as Map);
-      ref.read(sessionProvider.notifier).state = user;
-      if (_termsAccepted) await _acknowledgeTerms();
       if (mounted) {
-        // New captains still complete the documents wizard; existing users
-        // use the shared role/status resolver.
-        await goToLandingRoute(
+        await finishLogin(
           context,
           ref,
-          user,
-          freshCaptainRegistration: user['role'] == 'CAPTAIN',
+          payload,
+          register: true,
+          afterSave: _termsAccepted ? _acknowledgeTerms : null,
         );
       }
     } catch (error) {

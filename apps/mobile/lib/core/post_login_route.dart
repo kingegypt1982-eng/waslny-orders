@@ -108,6 +108,120 @@ Future<String> resolveRelaunchRoute(
   return '/';
 }
 
+/// The session and destination produced by [resolveSessionRoute].
+class ResolvedSession {
+  const ResolvedSession({required this.user, required this.route});
+
+  final Map<String, dynamic> user;
+  final String route;
+}
+
+/// Single entry point for both a cold start and a fresh sign-in.
+///
+/// [refresh] re-reads `/auth/me` so the session always carries the server's
+/// role/status. A transient refresh failure keeps the caller's user; only a
+/// cleared token (401) signs the user out. [relaunch] selects the cold-start
+/// destination (client active order), otherwise the post-login destination.
+Future<ResolvedSession?> resolveSessionRoute(
+  ApiClient api,
+  Map<String, dynamic> user, {
+  bool refresh = false,
+  bool relaunch = false,
+  bool freshCaptainRegistration = false,
+}) async {
+  var current = user;
+  if (refresh) {
+    final fresh = await api.refreshSessionFromServer();
+    if (fresh != null) {
+      current = fresh;
+    } else if (api.preferences.getString('access_token') == null) {
+      // A 401 clears the token; a transient failure leaves it in place.
+      return null;
+    }
+  }
+  final route = relaunch
+      ? await resolveRelaunchRoute(api, current)
+      : await resolveLandingRoute(
+          api,
+          current,
+          freshCaptainRegistration: freshCaptainRegistration,
+        );
+  return ResolvedSession(user: current, route: route);
+}
+
+/// Resolves once, updates the Riverpod session, then navigates once. Both the
+/// splash screen and the login/registration screens use this path so they can
+/// never run two resolvers (and duplicate requests) in parallel.
+Future<void> _routeWithSession(
+  BuildContext context,
+  WidgetRef ref,
+  ApiClient api,
+  Map<String, dynamic> user, {
+  bool refresh = false,
+  bool relaunch = false,
+  bool freshCaptainRegistration = false,
+}) async {
+  final resolved = await resolveSessionRoute(
+    api,
+    user,
+    refresh: refresh,
+    relaunch: relaunch,
+    freshCaptainRegistration: freshCaptainRegistration,
+  );
+  if (!context.mounted) return;
+  if (resolved == null) {
+    ref.read(sessionProvider.notifier).state = null;
+    context.go('/auth');
+    return;
+  }
+  ref.read(sessionProvider.notifier).state = resolved.user;
+  context.go(resolved.route);
+}
+
+/// Persists a login/registration payload and routes through the shared
+/// resolver. Captain registration refreshes `/auth/me` first, exactly like a
+/// cold start, so the documents wizard reads the server's real profile state.
+Future<void> finishLogin(
+  BuildContext context,
+  WidgetRef ref,
+  Map<String, dynamic> payload, {
+  required bool register,
+  Future<void> Function()? afterSave,
+}) async {
+  final api = ref.read(apiClientProvider);
+  await api.saveSession(payload);
+  // Terms acknowledgement needs the token that `saveSession` just stored.
+  await afterSave?.call();
+  if (!context.mounted) return;
+  final user = Map<String, dynamic>.from(payload['user'] as Map);
+  final captain = user['role']?.toString().toUpperCase() == 'CAPTAIN';
+  await _routeWithSession(
+    context,
+    ref,
+    api,
+    user,
+    refresh: register && captain,
+    freshCaptainRegistration: register && captain,
+  );
+}
+
+/// Cold-start restore: refresh `/auth/me` once and resolve the relaunch route
+/// once, instead of racing a stale session against a refreshed one.
+Future<void> completeRelaunch(
+  BuildContext context,
+  WidgetRef ref,
+  Map<String, dynamic> user,
+) async {
+  await _routeWithSession(
+    context,
+    ref,
+    ref.read(apiClientProvider),
+    user,
+    refresh: true,
+    relaunch: true,
+  );
+}
+
 /// Navigates using [resolveRelaunchRoute], ignoring results after disposal.
 Future<void> goToRelaunchRoute(
   BuildContext context,

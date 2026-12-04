@@ -119,10 +119,11 @@ void main() {
       ),
     );
     await tester.pump(const Duration(seconds: 6));
-    await tester.pumpAndSettle();
+    await tester.pump();
 
+    // The unified cold-start path waits for /auth/me before resolving once.
     expect(api.authRefreshRequested, isTrue);
-    expect(find.text('trip live-4'), findsOneWidget);
+    expect(find.text('trip live-4'), findsNothing);
 
     authRefreshGate.complete();
     await tester.pumpAndSettle();
