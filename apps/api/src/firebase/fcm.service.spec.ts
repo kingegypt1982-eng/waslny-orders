@@ -163,7 +163,49 @@ describe('FcmService.notifyEligibleCaptains', () => {
       'Trip alert summary order=o1 totalCandidates=6 skippedInactive=1 skippedNoToken=1 ' +
         'skippedOffline=1 skippedWallet=1 skippedRadius=1 notified=1',
     );
+    // Every active captain that was not notified gets its own reason. Inactive
+    // accounts are only a debug line because they are not partially eligible.
+    expect(logs).toContain('reason=NO_DEVICE_TOKEN');
+    expect(logs).toContain('reason=OFFLINE');
+    expect(logs).toContain('reason=WALLET_BELOW_MINIMUM');
+    expect(logs).toContain('reason=OUTSIDE_SERVICE_RADIUS');
+    expect(logs).not.toContain('reason=ACCOUNT_SUSPENDED');
     for (const token of allTokens) expect(logs).not.toContain(token);
+  });
+
+  it('uses the same admin radius band as the live feed', async () => {
+    // 0.1 degrees of longitude at the equator is ~11.1 km: beyond the
+    // captain's own 9 km but inside the admin minimum of 12 km, so the feed
+    // would show it and the push must not be suppressed.
+    prismaMock.pricingSettings.findUnique.mockResolvedValue({
+      minimumWalletBalance: '0',
+      minRadiusKm: '12',
+      maxRadiusKm: '15',
+    });
+    prismaMock.captainProfile.findMany.mockResolvedValue([
+      {
+        userId: 'band',
+        fcmToken: 'TOKEN-BAND',
+        status: 'ACTIVE',
+        isOnline: true,
+        serviceRadiusKm: '9',
+        lastLat: 0,
+        lastLng: 0.1,
+      },
+    ]);
+    prismaMock.captainProfile.findUnique.mockResolvedValue({
+      fcmToken: 'TOKEN-BAND',
+      isOnline: true,
+      status: 'ACTIVE',
+      serviceRadiusKm: '9',
+    });
+
+    await expect(service.notifyEligibleCaptains('o1')).resolves.toBe(1);
+    expect(firebaseMock.sendDataMessage).toHaveBeenCalledWith(
+      'TOKEN-BAND',
+      expect.objectContaining({ type: 'trip_alert', orderId: 'o1' }),
+      { ttlSeconds: 30 },
+    );
   });
 
   it('does not fail the whole dispatch when one FCM send rejects', async () => {

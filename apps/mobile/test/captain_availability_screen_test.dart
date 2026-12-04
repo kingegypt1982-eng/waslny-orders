@@ -379,6 +379,46 @@ void main() {
     expect(find.textContaining('الطلبات القريبة (2)'), findsOneWidget);
   });
 
+  testWidgets('an offer already waiting on first load rings once', (
+    tester,
+  ) async {
+    final api = _FakeApi(await _preferences())
+      ..orders = [_order(id: 'waiting', distance: 0.6)];
+    final alerts = <String>[];
+
+    await _pumpAvailability(
+      tester,
+      api,
+      onOfferAlert: (id, _) async => alerts.add(id),
+    );
+
+    expect(alerts, ['waiting']);
+  });
+
+  testWidgets('an offer first discovered by polling rings exactly once', (
+    tester,
+  ) async {
+    final api = _FakeApi(await _preferences());
+    final alerts = <String>[];
+
+    await _pumpAvailability(
+      tester,
+      api,
+      onOfferAlert: (id, _) async => alerts.add(id),
+    );
+    expect(alerts, isEmpty);
+
+    api.orders = [_order(id: 'polled', distance: 0.6)];
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(alerts, ['polled']);
+
+    // The same order on the next poll must not restart the alert.
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(alerts, ['polled']);
+  });
+
   testWidgets('a fresh offer slides in at the top and one taken away leaves', (
     tester,
   ) async {
@@ -553,6 +593,7 @@ Future<void> _pumpAvailability(
   int countdownSeconds = kOfferCountdownSeconds,
   _FakeLocation? location,
   Size size = const Size(800, 1600),
+  TripOfferAlertStart? onOfferAlert,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -565,6 +606,7 @@ Future<void> _pumpAvailability(
         path: '/captain/availability',
         builder: (context, state) => CaptainAvailabilityScreen(
           countdownSeconds: countdownSeconds,
+          onOfferAlert: onOfferAlert ?? (_, _) async {},
         ),
       ),
       GoRoute(

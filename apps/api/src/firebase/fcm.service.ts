@@ -2,6 +2,10 @@ import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { FirebaseService } from './firebase.service';
 import { CaptainStatus, OrderStatus, ShipmentCategory } from '@prisma/client';
+import {
+  DEFAULT_MAX_RADIUS_KM,
+  DEFAULT_MIN_RADIUS_KM,
+} from '../orders/orders.constants';
 
 /**
  * How long a new-order alert is valid, in seconds. The app shows the same
@@ -273,6 +277,10 @@ export class FcmService {
       where: { id: 'default' },
     });
     const minWalletBalance = Number(settings?.minimumWalletBalance ?? 0);
+    const minRadiusKm = Number(settings?.minRadiusKm ?? DEFAULT_MIN_RADIUS_KM);
+    const maxRadiusLimitKm = Number(
+      settings?.maxRadiusKm ?? DEFAULT_MAX_RADIUS_KM,
+    );
 
     // Load every profile and apply the same eligibility rules in code so each
     // skip reason can be counted. No FCM token is ever included in the logs.
@@ -298,16 +306,31 @@ export class FcmService {
     let notified = 0;
 
     for (const captain of captains) {
+      // The captain reference is a stable hash: it correlates every order for
+      // the same captain without logging a user id, device token or location.
+      const captainRef = this.captainLogRef(captain.userId);
       if (captain.status !== CaptainStatus.ACTIVE) {
         skipped.inactive++;
+        this.logger.debug(
+          `Trip alert skip order=${orderId} captain=${captainRef} ` +
+            `reason=ACCOUNT_${captain.status}`,
+        );
         continue;
       }
       if (!captain.fcmToken) {
         skipped.noToken++;
+        this.logger.log(
+          `Trip alert skip order=${orderId} captain=${captainRef} ` +
+            'reason=NO_DEVICE_TOKEN',
+        );
         continue;
       }
       if (!captain.isOnline) {
         skipped.offline++;
+        this.logger.log(
+          `Trip alert skip order=${orderId} captain=${captainRef} ` +
+            'reason=OFFLINE',
+        );
         continue;
       }
 
@@ -318,6 +341,10 @@ export class FcmService {
       });
       if (!wallet || Number(wallet.balance) < minWalletBalance) {
         skipped.wallet++;
+        this.logger.log(
+          `Trip alert skip order=${orderId} captain=${captainRef} ` +
+            `reason=WALLET_BELOW_MINIMUM minimum=${minWalletBalance}`,
+        );
         continue;
       }
 
@@ -329,9 +356,21 @@ export class FcmService {
           order.pickupLatitude,
           order.pickupLongitude,
         );
-        const maxRadius = Number(captain.serviceRadiusKm) || 10;
+        // Use the same clamp as `GET /orders/available`, so an order that the
+        // feed shows can never be excluded from the push by the admin radius
+        // band (or vice versa).
+        const ownRadiusKm = Number(captain.serviceRadiusKm) || maxRadiusLimitKm;
+        const maxRadius = Math.max(
+          minRadiusKm,
+          Math.min(ownRadiusKm, maxRadiusLimitKm),
+        );
         if (distance > maxRadius) {
           skipped.radius++;
+          this.logger.log(
+            `Trip alert skip order=${orderId} captain=${captainRef} ` +
+              `reason=OUTSIDE_SERVICE_RADIUS ` +
+              `distanceKm=${distance.toFixed(2)} radiusKm=${maxRadius}`,
+          );
           continue;
         }
       }
@@ -431,6 +470,20 @@ export class FcmService {
     } catch (error) {
       throw error;
     }
+  }
+
+  /**
+   * Stable, non-reversible reference for eligibility logs. It lets support
+   * correlate several skipped orders for the same captain without exposing a
+   * user id or any device credential.
+   */
+  private captainLogRef(userId: string): string {
+    let hash = 0x811c9dc5;
+    for (let index = 0; index < userId.length; index++) {
+      hash ^= userId.charCodeAt(index);
+      hash = Math.imul(hash, 0x01000193) >>> 0;
+    }
+    return `#${hash.toString(36).padStart(7, '0')}`;
   }
 
   private distanceKm(

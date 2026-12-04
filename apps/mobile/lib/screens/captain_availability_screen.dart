@@ -37,6 +37,14 @@ const kOfferCountdownSeconds = 30;
 /// The order feed is refreshed from the server on this cadence.
 const _pollInterval = Duration(seconds: 5);
 
+/// Starts the repeating offer alert for one order. Injectable so widget tests
+/// can assert the alert was requested without touching platform audio.
+typedef TripOfferAlertStart =
+    Future<void> Function(String orderId, Duration duration);
+
+Future<void> startTripOfferAlert(String orderId, Duration duration) =>
+    tripAlertLoop.start(orderId: orderId, duration: duration);
+
 /// The captain's position is re-sent to the server on this cadence while she
 /// is online (the backend stores it as her last known location).
 const _heartbeatInterval = Duration(seconds: 20);
@@ -53,10 +61,14 @@ class CaptainAvailabilityScreen extends StatelessWidget {
   const CaptainAvailabilityScreen({
     super.key,
     this.countdownSeconds = kOfferCountdownSeconds,
+    this.onOfferAlert = startTripOfferAlert,
   });
 
   /// Offer window per card, forwarded to [CaptainAvailabilityView].
   final int countdownSeconds;
+
+  /// Alert launcher, forwarded to [CaptainAvailabilityView] for tests.
+  final TripOfferAlertStart onOfferAlert;
 
   @override
   Widget build(BuildContext context) => Directionality(
@@ -69,7 +81,10 @@ class CaptainAvailabilityScreen extends StatelessWidget {
         foregroundColor: _ink,
       ),
       body: SafeArea(
-        child: CaptainAvailabilityView(countdownSeconds: countdownSeconds),
+        child: CaptainAvailabilityView(
+          countdownSeconds: countdownSeconds,
+          onOfferAlert: onOfferAlert,
+        ),
       ),
     ),
   );
@@ -91,12 +106,14 @@ class CaptainAvailabilityView extends ConsumerStatefulWidget {
     this.countdownSeconds = kOfferCountdownSeconds,
     this.pollInterval = _pollInterval,
     this.heartbeatInterval = _heartbeatInterval,
+    this.onOfferAlert = startTripOfferAlert,
   });
 
   /// Offer window per card (injectable so tests can use a short one).
   final int countdownSeconds;
   final Duration pollInterval;
   final Duration heartbeatInterval;
+  final TripOfferAlertStart onOfferAlert;
 
   @override
   ConsumerState<CaptainAvailabilityView> createState() =>
@@ -406,12 +423,18 @@ class _CaptainAvailabilityViewState
           );
     if (fresh.isEmpty) return;
 
-    // The first paint seeds the list instead of animating every card in.
+    // The first paint seeds the list instead of animating every card in. It
+    // must still ring: an offer created while this captain was offline (or
+    // outside the push filters) is discovered here by polling, and would
+    // otherwise appear silently. `_everSeen` guarantees one alert per order.
     if (_orders.isEmpty && listState == null) {
       for (final order in fresh) {
         _everSeen.add(order['id'] as String);
       }
       setState(() => _orders = fresh);
+      for (final order in fresh) {
+        _startOfferAlert(order['id'] as String);
+      }
       return;
     }
 
@@ -435,10 +458,7 @@ class _CaptainAvailabilityViewState
     final route = ModalRoute.of(context);
     if (route != null && !route.isCurrent) return;
     unawaited(
-      tripAlertLoop.start(
-        orderId: id,
-        duration: Duration(seconds: widget.countdownSeconds),
-      ),
+      widget.onOfferAlert(id, Duration(seconds: widget.countdownSeconds)),
     );
   }
 

@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:firebase_messaging/firebase_messaging.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -379,6 +379,31 @@ void _consumeTripOfferNavigation(WidgetRef ref, GoRouter router) {
   router.go('/');
 }
 
+/// Starts the app-wide offer alert for a foreground FCM message.
+///
+/// Real offers and the diagnostics test both ring here with the same player,
+/// duration and `trip_alerts_v2` notification window. Returns the order id when
+/// a loop was requested, or null for a non-offer/assigned trip payload.
+@visibleForTesting
+Future<String?> startForegroundOfferAlert(
+  RemoteMessage message, {
+  TripAlertLoop? loop,
+}) async {
+  final route = resolveTripNotification(message.data);
+  if (route.target != TripNotificationTarget.offer) return null;
+  final isTestAlert = message.data['test']?.toString() == 'true';
+  final orderId = isTestAlert ? kTripAlertTestOrderId : route.orderId;
+  if (orderId == null || orderId.isEmpty) return null;
+  final seconds =
+      int.tryParse(message.data['offerDurationSeconds']?.toString() ?? '') ??
+      30;
+  await (loop ?? tripAlertLoop).start(
+    orderId: orderId,
+    duration: Duration(seconds: seconds.clamp(1, 300)),
+  );
+  return orderId;
+}
+
 /// Opens a support ticket when the user taps a "support reply" notification.
 /// The ticket id is kept until sign-in, exactly like trip taps.
 void _consumeSupportNavigation(WidgetRef ref, GoRouter router) {
@@ -520,28 +545,18 @@ class _WasalnyAppState extends ConsumerState<WasalnyApp>
         _foregroundTitle(type);
     final body =
         message.notification?.body ?? message.data['body']?.toString() ?? '';
-    final messenger = _fcmMessengerKey.currentState;
-    if (messenger == null) return;
-
     final tripRoute = resolveTripNotification(message.data);
     final isTestAlert = message.data['test']?.toString() == 'true';
-    if (tripRoute.target == TripNotificationTarget.offer && isTestAlert) {
-      // The diagnostics action has no offer card to drive the loop, so run the
-      // repeating alert here for the same window the card would use.
-      final seconds =
-          int.tryParse(
-            message.data['offerDurationSeconds']?.toString() ?? '',
-          ) ??
-          30;
-      unawaited(
-        tripAlertLoop.start(
-          orderId: kTripAlertTestOrderId,
-          duration: Duration(seconds: seconds.clamp(1, 300)),
-        ),
-      );
-    }
-    // A real offer is made audible by CaptainAvailabilityView only while its
-    // card is on screen; the banner is the fallback on other screens.
+    // Ring for every foreground offer, test or real, so the diagnostics action
+    // and a live order use the same player and offer window. The availability
+    // card starts the same loop when polling discovers the order;
+    // TripAlertLoop ignores a duplicate start for the same order. This runs
+    // before the snackbar guard so a not-yet-mounted messenger cannot silence
+    // the alert.
+    unawaited(startForegroundOfferAlert(message));
+    // The banner remains the fallback on screens without an offer card.
+    final messenger = _fcmMessengerKey.currentState;
+    if (messenger == null) return;
 
     SnackBarAction? action;
     if (tripRoute.target == TripNotificationTarget.offer && !isTestAlert) {
