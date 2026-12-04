@@ -19,11 +19,12 @@ class _RecordingLoop extends TripAlertLoop {
   final started = <(String, Duration)>[];
 
   @override
-  Future<void> start({
+  Future<bool> start({
     required String orderId,
     required Duration duration,
   }) async {
     started.add((orderId, duration));
+    return true;
   }
 }
 
@@ -31,7 +32,7 @@ void main() {
   test('a real foreground offer starts the shared alert loop', () async {
     final loop = _RecordingLoop();
 
-    final orderId = await startForegroundOfferAlert(
+    final result = await startForegroundOfferAlert(
       const RemoteMessage(
         data: {
           'type': 'trip_alert',
@@ -44,14 +45,16 @@ void main() {
       loop: loop,
     );
 
-    expect(orderId, 'o1');
+    expect(result?.orderId, 'o1');
+    expect(result?.soundStarted, isTrue);
+    expect(result?.failure, isNull);
     expect(loop.started, [('o1', const Duration(seconds: 30))]);
   });
 
   test('the diagnostics test uses the same loop with its test id', () async {
     final loop = _RecordingLoop();
 
-    final orderId = await startForegroundOfferAlert(
+    final result = await startForegroundOfferAlert(
       const RemoteMessage(
         data: {
           'type': 'trip_alert',
@@ -65,7 +68,7 @@ void main() {
       loop: loop,
     );
 
-    expect(orderId, kTripAlertTestOrderId);
+    expect(result?.orderId, kTripAlertTestOrderId);
     expect(loop.started, [
       (kTripAlertTestOrderId, const Duration(seconds: 30)),
     ]);
@@ -74,7 +77,7 @@ void main() {
   test('an already-assigned trip never rings a new-offer alert', () async {
     final loop = _RecordingLoop();
 
-    final orderId = await startForegroundOfferAlert(
+    final result = await startForegroundOfferAlert(
       const RemoteMessage(
         data: {
           'type': 'trip_alert',
@@ -86,7 +89,7 @@ void main() {
       loop: loop,
     );
 
-    expect(orderId, isNull);
+    expect(result, isNull);
     expect(loop.started, isEmpty);
   });
 }

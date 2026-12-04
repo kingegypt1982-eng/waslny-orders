@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'api_client.dart';
 import 'firebase_options.dart';
+import 'trip_alert_event_log.dart';
 import 'trip_alert_feedback.dart';
 import 'trip_local_notifications.dart';
 import 'trip_notification_route.dart';
@@ -51,10 +52,14 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   // Data-only trip offers do not produce a system notification, so build one
   // here. Cancels remove the matching offer notification. Other message types
   // keep their `notification+data` payload and are shown by the OS.
+  final type = message.data['type']?.toString() ?? 'unknown';
+  var localNotificationShown = false;
+  Object? failure;
   try {
-    final type = message.data['type'];
     if (type == 'trip_alert') {
-      await TripLocalNotifications.showTripOffer(message);
+      localNotificationShown = await TripLocalNotifications.showTripOffer(
+        message,
+      );
     } else if (type == 'trip_cancel') {
       final orderId = message.data['orderId']?.toString();
       if (orderId != null && orderId.isNotEmpty) {
@@ -62,8 +67,20 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
       }
     }
   } catch (error) {
+    failure = error;
     debugPrint('[FCM] Background local notification failed: $error');
   }
+  await TripAlertEventLog.record(
+    type: type,
+    context: 'background',
+    localNotificationShown: type == 'trip_alert'
+        ? localNotificationShown
+        : null,
+    // The background alert sound is produced by the notification channel; it
+    // starts exactly when the local notification is shown.
+    soundStarted: type == 'trip_alert' ? localNotificationShown : null,
+    failure: failure,
+  );
 }
 
 /// Order id from a notification tapped while the app was terminated. It is
@@ -112,7 +129,16 @@ Future<void> readInitialTripMessageOnStartup() async {
     await TripLocalNotifications.handleLaunchDetails();
     await TripLocalNotifications.cancelAllTripAlerts();
     final message = await FirebaseMessaging.instance.getInitialMessage();
-    final type = message?.data['type'];
+    final type = message?.data['type']?.toString();
+    if (message != null && type != null && type.isNotEmpty) {
+      await TripAlertEventLog.record(
+        type: type,
+        context: 'terminated',
+        // A tap that launched the app means the OS rendered this message.
+        localNotificationShown: type == 'trip_alert' ? true : null,
+        soundStarted: type == 'trip_alert' ? true : null,
+      );
+    }
     if (type == 'app_update') {
       initialAppUpdatePayload.value = _appUpdatePayloadFrom(message!.data);
       initialAppUpdateTap.value = true;

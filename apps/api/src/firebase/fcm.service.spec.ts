@@ -103,7 +103,11 @@ describe('FcmService.notifyEligibleCaptains', () => {
               }
             : null;
         }),
-        update: jest.fn().mockResolvedValue({}),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+      deviceToken: {
+        findMany: jest.fn().mockResolvedValue([]),
+        deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
       wallet: {
         findUnique: jest
@@ -208,6 +212,98 @@ describe('FcmService.notifyEligibleCaptains', () => {
     );
   });
 
+  it('sends to every unique DeviceToken and ignores the legacy token', async () => {
+    prismaMock.captainProfile.findMany.mockResolvedValue([
+      {
+        userId: 'ready',
+        fcmToken: 'LEGACY-TOKEN',
+        status: 'ACTIVE',
+        isOnline: true,
+        serviceRadiusKm: '10',
+        lastLat: 0,
+        lastLng: 0,
+      },
+    ]);
+    prismaMock.deviceToken.findMany.mockResolvedValue([
+      { userId: 'ready', token: 'DEVICE-A' },
+      { userId: 'ready', token: 'DEVICE-B' },
+      { userId: 'ready', token: 'DEVICE-A' },
+    ]);
+
+    await expect(service.notifyEligibleCaptains('o1')).resolves.toBe(1);
+
+    const sentTokens = firebaseMock.sendDataMessage.mock.calls.map(
+      (call: any[]) => call[0],
+    );
+    expect(sentTokens.sort()).toEqual(['DEVICE-A', 'DEVICE-B']);
+    expect(sentTokens).not.toContain('LEGACY-TOKEN');
+  });
+
+  it('treats a captain with only DeviceToken rows as reachable', async () => {
+    prismaMock.captainProfile.findMany.mockResolvedValue([
+      {
+        userId: 'ready',
+        fcmToken: null,
+        status: 'ACTIVE',
+        isOnline: true,
+        serviceRadiusKm: '10',
+        lastLat: 0,
+        lastLng: 0,
+      },
+    ]);
+    prismaMock.deviceToken.findMany.mockResolvedValue([
+      { userId: 'ready', token: 'DEVICE-ONLY' },
+    ]);
+
+    await expect(service.notifyEligibleCaptains('o1')).resolves.toBe(1);
+
+    expect(firebaseMock.sendDataMessage).toHaveBeenCalledWith(
+      'DEVICE-ONLY',
+      expect.objectContaining({ type: 'trip_alert' }),
+      { ttlSeconds: 30 },
+    );
+    const logs = logSpy.mock.calls.map((call) => String(call[0])).join(' ');
+    expect(logs).not.toContain('reason=NO_DEVICE_TOKEN');
+  });
+
+  it('deletes only the invalid device token and still reaches the others', async () => {
+    prismaMock.captainProfile.findMany.mockResolvedValue([
+      {
+        userId: 'ready',
+        fcmToken: 'LEGACY-TOKEN',
+        status: 'ACTIVE',
+        isOnline: true,
+        serviceRadiusKm: '10',
+        lastLat: 0,
+        lastLng: 0,
+      },
+    ]);
+    prismaMock.deviceToken.findMany.mockResolvedValue([
+      { userId: 'ready', token: 'BAD-TOKEN' },
+      { userId: 'ready', token: 'GOOD-TOKEN' },
+    ]);
+    firebaseMock.sendDataMessage.mockImplementation(async (token: string) => {
+      if (token === 'BAD-TOKEN') {
+        throw new Error('UNREGISTERED');
+      }
+    });
+
+    await expect(service.notifyEligibleCaptains('o1')).resolves.toBe(1);
+
+    expect(prismaMock.deviceToken.deleteMany).toHaveBeenCalledWith({
+      where: { token: 'BAD-TOKEN' },
+    });
+    expect(prismaMock.captainProfile.updateMany).toHaveBeenCalledWith({
+      where: { userId: 'ready', fcmToken: 'BAD-TOKEN' },
+      data: { fcmToken: null },
+    });
+    expect(firebaseMock.sendDataMessage).toHaveBeenCalledWith(
+      'GOOD-TOKEN',
+      expect.objectContaining({ type: 'trip_alert' }),
+      { ttlSeconds: 30 },
+    );
+  });
+
   it('does not fail the whole dispatch when one FCM send rejects', async () => {
     firebaseMock.sendDataMessage.mockRejectedValueOnce(
       new Error('fcm unavailable'),
@@ -292,6 +388,11 @@ describe('FcmService.cancelTripAlert', () => {
       },
       captainProfile: {
         findUnique: jest.fn().mockResolvedValue({ fcmToken: 'TOKEN-READY' }),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+      deviceToken: {
+        findMany: jest.fn().mockResolvedValue([]),
+        deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
     };
     firebaseMock = {
@@ -311,6 +412,9 @@ describe('FcmService.cancelTripAlert', () => {
     jest
       .spyOn((service as any).logger, 'error')
       .mockImplementation(() => undefined);
+    jest
+      .spyOn((service as any).logger, 'warn')
+      .mockImplementation(() => undefined);
   });
 
   afterEach(() => jest.restoreAllMocks());
@@ -329,6 +433,21 @@ describe('FcmService.cancelTripAlert', () => {
       { ttlSeconds: 30 },
     );
     expect(firebaseMock.sendNotification).not.toHaveBeenCalled();
+  });
+
+  it('sends the cancel to every unique registered device', async () => {
+    prismaMock.deviceToken.findMany.mockResolvedValue([
+      { userId: 'captain-1', token: 'DEVICE-A' },
+      { userId: 'captain-1', token: 'DEVICE-B' },
+      { userId: 'captain-1', token: 'DEVICE-A' },
+    ]);
+
+    await service.cancelTripAlert('o1');
+
+    const sentTokens = firebaseMock.sendDataMessage.mock.calls.map(
+      (call: any[]) => call[0],
+    );
+    expect(sentTokens.sort()).toEqual(['DEVICE-A', 'DEVICE-B']);
   });
 
   it('does nothing when no captain is assigned', async () => {

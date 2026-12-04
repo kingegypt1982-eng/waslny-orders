@@ -70,6 +70,14 @@ npm run wallets:backfill-captains
 - **سبب التلف:** أدّى انقطاع التيار الكهربائي (حدث Windows Kernel-Power 41 بتاريخ 2026-10-17 08:32:50) إلى عدم تفريغ المخازن المؤقتة للملفات، فتحوّل محتوى `apps/mobile/lib/screens.dart` (92935 بايت) و `apps/mobile/test/captain_documents_test.dart` (7236 بايت) إلى أصفار (NUL) بالكامل. تمّت الاستعادة بنجاح من لقطات opencode المخزّنة في مستودع snapshot كـ git blob.
 - **الوقاية:** تفعيل الحفظ التلقائي للمحرر، وتكرار عمل `git commit` على فرع feature بدل ترك تغييرات كبيرة غير مثبّتة، والتحقّق من `git status` قبل إغلاق الجهاز.
 
+### Multi-device delivery
+
+إرسال تنبيه الطلب الجديد و`trip_cancel` يقرأ الآن كل صفوف `DeviceToken` الخاصة بالكابتن (توكنات فريدة بعد trim وdedupe)، ويرسل لكل جهاز على حدة. لا يُستخدم `CaptainProfile.fcmToken` إلا عند عدم وجود أي صف `DeviceToken` لهذا الكابتن، وسبب `NO_DEVICE_TOKEN` يُحسب من المصدرين معًا. إذا رفض FCM توكنًا (`UNREGISTERED`/`INVALID_ARGUMENT`/`registration-token-not-registered`) يُحذف ذلك التوكن فقط من `DeviceToken` ومن الحقل القديم إن كان مطابقًا، بينما تكمل بقية الأجهزة. لا تُطبع التوكنات في اللوج.
+
+### Captain notification diagnostics
+
+بطاقة «تشخيص الإشعارات» في الملف الشخصي تجمع إذن الإشعارات، تسجيل الرمز على الخادم، وحالة النظام الأصلية (`notificationHealth`: وجود قناة `trip_alerts_v2` وأهميتها وصوتها، وضع عدم الإزعاج، تقييد البطارية) في حالة واحدة «تعمل/لا تعمل مع السبب». زر الاختبار يشغّل نفس `TripAlertLoop` الحقيقي ويظهر «تم تشغيل الصوت» أو «فشل: السبب». آخر 10 أحداث تُخزَّن محليًا في `SharedPreferences` عبر `TripAlertEventLog` (الوقت، نوع الرسالة، foreground/background/terminated، هل ظهر إشعار محلي، هل بدأ الصوت، سبب الفشل) دون order id أو user id أو device token؛ أي نص يشبه توكنًا يُحجب قبل التخزين.
+
 ## تأجيل: دخول جوجل
 
 إعداد دخول Google مؤجل. عند استئناف العمل:

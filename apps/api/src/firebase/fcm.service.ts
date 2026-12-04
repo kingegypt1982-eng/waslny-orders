@@ -42,86 +42,147 @@ export class FcmService {
       pickupLongitude: number;
     },
   ): Promise<boolean> {
-    let fcmToken: string | null = null;
-    try {
-      const captain = await this.prisma.captainProfile.findUnique({
-        where: { userId: captainId },
-        select: {
-          fcmToken: true,
-          isOnline: true,
-          status: true,
-          serviceRadiusKm: true,
-        },
-      });
+    const captain = await this.prisma.captainProfile.findUnique({
+      where: { userId: captainId },
+      select: {
+        fcmToken: true,
+        isOnline: true,
+        status: true,
+        serviceRadiusKm: true,
+      },
+    });
 
-      if (!captain || !captain.fcmToken) {
-        this.logger.debug(`Captain ${captainId} has no FCM token or not found`);
-        return false;
-      }
-      fcmToken = captain.fcmToken;
-
-      if (!captain.isOnline || captain.status !== 'ACTIVE') {
-        this.logger.debug(`Captain ${captainId} is not online or not active`);
-        return false;
-      }
-
-      const title = 'طلب جديد متاح';
-      const body = `طلب ${orderData.reference}: ${orderData.pickupLabel} → ${orderData.deliveryLabel} (${orderData.price} ج.م)`;
-
-      const data = {
-        type: 'trip_alert',
-        orderId,
-        reference: orderData.reference,
-        // Data-only pushes carry the copy the app shows locally.
-        title,
-        body,
-        pickupLabel: orderData.pickupLabel,
-        deliveryLabel: orderData.deliveryLabel,
-        category: orderData.category,
-        price: orderData.price.toString(),
-        distanceKm: orderData.distanceKm.toString(),
-        pickupLatitude: orderData.pickupLatitude.toString(),
-        pickupLongitude: orderData.pickupLongitude.toString(),
-        // Explicit routing hints: this push is an unassigned offer, so the app
-        // opens the home feed instead of a trip screen the server would 403.
-        status: 'SEARCHING_CAPTAIN',
-        assigned: 'false',
-        offerDurationSeconds: String(TRIP_ALERT_TTL_SECONDS),
-      };
-
-      await this.firebase.sendDataMessage(captain.fcmToken, data, {
-        ttlSeconds: TRIP_ALERT_TTL_SECONDS,
-      });
-      this.logger.log(
-        `Trip alert sent to captain ${captainId} for order ${orderId}`,
-      );
-      return true;
-    } catch (error) {
-      this.logger.error(
-        `Failed to send trip alert to captain ${captainId}:`,
-        error,
-      );
-      // Check if token is invalid/unregistered
-      if (
-        error instanceof Error &&
-        (error.message.includes('registration-token-not-registered') ||
-          error.message.includes('invalid-argument') ||
-          error.message.includes('UNREGISTERED'))
-      ) {
-        // Clear the invalid token from both the legacy column and DeviceToken.
-        if (fcmToken) {
-          await this.prisma.deviceToken.deleteMany({
-            where: { token: fcmToken },
-          });
-        }
-        await this.prisma.captainProfile.update({
-          where: { userId: captainId },
-          data: { fcmToken: null },
-        });
-        this.logger.warn(`Cleared invalid FCM token for captain ${captainId}`);
-      }
+    if (!captain) {
+      this.logger.debug(`Captain ${captainId} not found for trip alert`);
       return false;
     }
+    if (!captain.isOnline || captain.status !== 'ACTIVE') {
+      this.logger.debug(`Captain ${captainId} is not online or not active`);
+      return false;
+    }
+
+    const tokens = await this.captainTokens(captainId, captain.fcmToken);
+    if (tokens.length === 0) {
+      this.logger.debug(`Captain ${captainId} has no FCM token`);
+      return false;
+    }
+    return this.sendTripAlertToTokens(captainId, tokens, orderId, orderData);
+  }
+
+  /**
+   * All device tokens for a captain, de-duplicated. DeviceToken is the source
+   * of truth (a captain may be signed in on several phones); the legacy
+   * CaptainProfile.fcmToken is only used when the table has no rows for them.
+   */
+  private async captainTokens(
+    captainId: string,
+    legacyToken?: string | null,
+  ): Promise<string[]> {
+    const devices = await this.prisma.deviceToken.findMany({
+      where: { userId: captainId },
+      select: { token: true },
+    });
+    const tokens = this.uniqueTokens(devices.map((device) => device.token));
+    if (tokens.length > 0) return tokens;
+    const legacy = legacyToken?.trim();
+    return legacy ? [legacy] : [];
+  }
+
+  private uniqueTokens(tokens: Array<string | null | undefined>): string[] {
+    const seen = new Set<string>();
+    const unique: string[] = [];
+    for (const token of tokens) {
+      const normalized = token?.trim();
+      if (!normalized || seen.has(normalized)) continue;
+      seen.add(normalized);
+      unique.push(normalized);
+    }
+    return unique;
+  }
+
+  private async sendTripAlertToTokens(
+    captainId: string,
+    tokens: string[],
+    orderId: string,
+    orderData: {
+      reference: string;
+      pickupLabel: string;
+      deliveryLabel: string;
+      category: ShipmentCategory;
+      price: number;
+      distanceKm: number;
+      pickupLatitude: number;
+      pickupLongitude: number;
+    },
+  ): Promise<boolean> {
+    const title = 'طلب جديد متاح';
+    const body = `طلب ${orderData.reference}: ${orderData.pickupLabel} → ${orderData.deliveryLabel} (${orderData.price} ج.م)`;
+    const data = {
+      type: 'trip_alert',
+      orderId,
+      reference: orderData.reference,
+      // Data-only pushes carry the copy the app shows locally.
+      title,
+      body,
+      pickupLabel: orderData.pickupLabel,
+      deliveryLabel: orderData.deliveryLabel,
+      category: orderData.category,
+      price: orderData.price.toString(),
+      distanceKm: orderData.distanceKm.toString(),
+      pickupLatitude: orderData.pickupLatitude.toString(),
+      pickupLongitude: orderData.pickupLongitude.toString(),
+      // Explicit routing hints: this push is an unassigned offer, so the app
+      // opens the home feed instead of a trip screen the server would 403.
+      status: 'SEARCHING_CAPTAIN',
+      assigned: 'false',
+      offerDurationSeconds: String(TRIP_ALERT_TTL_SECONDS),
+    };
+
+    let delivered = 0;
+    for (const token of tokens) {
+      try {
+        await this.firebase.sendDataMessage(token, data, {
+          ttlSeconds: TRIP_ALERT_TTL_SECONDS,
+        });
+        delivered++;
+      } catch (error) {
+        this.logger.error(
+          `Failed to send trip alert to captain ${captainId}:`,
+          error,
+        );
+        if (this.isInvalidTokenError(error)) {
+          await this.deleteInvalidToken(captainId, token);
+        }
+      }
+    }
+
+    if (delivered === 0) return false;
+    this.logger.log(
+      `Trip alert sent to captain ${captainId} for order ${orderId} devices=${delivered}`,
+    );
+    return true;
+  }
+
+  private isInvalidTokenError(error: unknown): boolean {
+    const message = error instanceof Error ? error.message : String(error);
+    return /UNREGISTERED|INVALID_ARGUMENT|registration-token-not-registered|invalid-argument/i.test(
+      message,
+    );
+  }
+
+  /** Drops a token FCM rejected, from both storage locations. */
+  private async deleteInvalidToken(
+    captainId: string,
+    token: string,
+  ): Promise<void> {
+    await this.prisma.deviceToken.deleteMany({ where: { token } });
+    await this.prisma.captainProfile.updateMany({
+      where: { userId: captainId, fcmToken: token },
+      data: { fcmToken: null },
+    });
+    this.logger.warn(
+      `Cleared invalid FCM device token for captain ${this.captainLogRef(captainId)}`,
+    );
   }
 
   /**
@@ -296,6 +357,19 @@ export class FcmService {
       },
     });
 
+    // One query for every candidate's registered devices instead of one per
+    // captain. The legacy single-token column stays as a fallback.
+    const deviceTokens = await this.prisma.deviceToken.findMany({
+      where: { userId: { in: captains.map((captain) => captain.userId) } },
+      select: { userId: true, token: true },
+    });
+    const tokensByCaptain = new Map<string, string[]>();
+    for (const device of deviceTokens) {
+      const list = tokensByCaptain.get(device.userId) ?? [];
+      list.push(device.token);
+      tokensByCaptain.set(device.userId, list);
+    }
+
     const skipped = {
       inactive: 0,
       noToken: 0,
@@ -317,7 +391,14 @@ export class FcmService {
         );
         continue;
       }
-      if (!captain.fcmToken) {
+      const deviceTokensForCaptain = this.uniqueTokens(
+        tokensByCaptain.get(captain.userId) ?? [],
+      );
+      const tokens =
+        deviceTokensForCaptain.length > 0
+          ? deviceTokensForCaptain
+          : this.uniqueTokens([captain.fcmToken]);
+      if (tokens.length === 0) {
         skipped.noToken++;
         this.logger.log(
           `Trip alert skip order=${orderId} captain=${captainRef} ` +
@@ -375,16 +456,21 @@ export class FcmService {
         }
       }
 
-      const sent = await this.sendTripAlert(captain.userId, orderId, {
-        reference: order.reference,
-        pickupLabel: order.pickupLabel,
-        deliveryLabel: order.deliveryLabel,
-        category: order.category,
-        price: Number(order.price),
-        distanceKm: Number(order.distanceKm),
-        pickupLatitude: order.pickupLatitude,
-        pickupLongitude: order.pickupLongitude,
-      });
+      const sent = await this.sendTripAlertToTokens(
+        captain.userId,
+        tokens,
+        orderId,
+        {
+          reference: order.reference,
+          pickupLabel: order.pickupLabel,
+          deliveryLabel: order.deliveryLabel,
+          category: order.category,
+          price: Number(order.price),
+          distanceKm: Number(order.distanceKm),
+          pickupLatitude: order.pickupLatitude,
+          pickupLongitude: order.pickupLongitude,
+        },
+      );
       if (sent) notified++;
     }
 
@@ -440,35 +526,43 @@ export class FcmService {
     orderId: string,
     reference: string,
   ): Promise<void> {
-    try {
-      const captain = await this.prisma.captainProfile.findUnique({
-        where: { userId: captainId },
-        select: { fcmToken: true },
-      });
+    const captain = await this.prisma.captainProfile.findUnique({
+      where: { userId: captainId },
+      select: { fcmToken: true },
+    });
+    const tokens = await this.captainTokens(captainId, captain?.fcmToken);
+    if (tokens.length === 0) {
+      this.logger.debug(`Captain ${captainId} has no FCM token for cancel`);
+      return;
+    }
 
-      if (!captain?.fcmToken) {
-        this.logger.debug(`Captain ${captainId} has no FCM token for cancel`);
-        return;
+    const data = {
+      type: 'trip_cancel',
+      orderId,
+      reference,
+      status: 'CANCELLED',
+      assigned: 'true',
+      title: 'طلب أُلغي',
+      body: 'الطلب $reference تم إلغاؤه أو حُجز من قبل مندوب آخر',
+    };
+
+    // Data-only so the background isolate runs and can remove the insistent
+    // offer notification. A `notification` block would be rendered by the OS
+    // and would not reliably wake `onBackgroundMessage` to cancel it.
+    for (const token of tokens) {
+      try {
+        await this.firebase.sendDataMessage(token, data, {
+          ttlSeconds: TRIP_ALERT_TTL_SECONDS,
+        });
+      } catch (error) {
+        this.logger.error(
+          `Failed to send cancel alert to captain ${captainId}:`,
+          error,
+        );
+        if (this.isInvalidTokenError(error)) {
+          await this.deleteInvalidToken(captainId, token);
+        }
       }
-
-      const data = {
-        type: 'trip_cancel',
-        orderId,
-        reference,
-        status: 'CANCELLED',
-        assigned: 'true',
-        title: 'طلب أُلغي',
-        body: 'الطلب $reference تم إلغاؤه أو حُجز من قبل مندوب آخر',
-      };
-
-      // Data-only so the background isolate runs and can remove the insistent
-      // offer notification. A `notification` block would be rendered by the OS
-      // and would not reliably wake `onBackgroundMessage` to cancel it.
-      await this.firebase.sendDataMessage(captain.fcmToken, data, {
-        ttlSeconds: TRIP_ALERT_TTL_SECONDS,
-      });
-    } catch (error) {
-      throw error;
     }
   }
 

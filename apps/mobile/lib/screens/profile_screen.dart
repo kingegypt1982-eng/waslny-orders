@@ -11,6 +11,7 @@ import '../core/api_client.dart';
 import '../core/app_settings_service.dart';
 import '../core/fcm_service.dart';
 import '../core/texts.dart';
+import '../core/trip_alert_event_log.dart';
 import '../core/trip_alert_feedback.dart';
 import 'set_password.dart';
 
@@ -314,8 +315,12 @@ class _NotificationDiagnosticsState
     extends ConsumerState<_NotificationDiagnostics> {
   AuthorizationStatus? _permission;
   bool? _registered;
+  NotificationHealth? _health;
+  List<TripAlertEvent> _events = const [];
   bool _loading = true;
   bool _testingAlert = false;
+  bool? _testSucceeded;
+  String? _testResult;
 
   @override
   void initState() {
@@ -332,12 +337,20 @@ class _NotificationDiagnosticsState
     final fcm = ref.read(fcmServiceProvider);
     final permission = await fcm.notificationPermissionStatus();
     final registered = await fcm.isTokenRegisteredOnServer();
+    final events = await TripAlertEventLog.recent();
     if (!mounted) return;
+    // Stop the spinner before the native probe: a test binding with no platform
+    // handler never answers the method channel, and the card must still settle
+    // with the checks it already has.
     setState(() {
       _permission = permission;
       _registered = registered;
+      _events = events;
       _loading = false;
     });
+    final health = await AppSettingsService.notificationHealth();
+    if (!mounted) return;
+    setState(() => _health = health);
   }
 
   Future<void> _retryRegistration() async {
@@ -346,48 +359,107 @@ class _NotificationDiagnosticsState
     await _load();
   }
 
-  /// Sends a real test push through the API so the captain can verify the
-  /// trip-alert channel/sound. If the server cannot send (no token, FCM off),
-  /// the in-app sound and vibration still run as a local check.
+  /// Runs the exact in-app loop a real offer uses and reports whether the
+  /// sound actually started. A server test push is also attempted so the full
+  /// FCM → channel path is exercised; it uses the same test order id, so the
+  /// loop ignores the duplicate and never rings twice.
   Future<void> _testTripAlert() async {
     if (_testingAlert) return;
-    setState(() => _testingAlert = true);
-    var sent = false;
+    setState(() {
+      _testingAlert = true;
+      _testResult = null;
+      _testSucceeded = null;
+    });
+    final soundStarted = await tripAlertLoop.start(
+      orderId: kTripAlertTestOrderId,
+      duration: const Duration(seconds: 30),
+    );
     try {
-      final result = await ref
-          .read(apiClientProvider)
-          .post('/notifications/test-trip-alert');
-      sent = result['sent'] == true;
-    } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(ApiClient.errorMessage(error))));
-      }
+      await ref.read(apiClientProvider).post('/notifications/test-trip-alert');
+    } catch (_) {
+      // The server push is best-effort; the local loop already verified sound.
     }
-    if (!sent) {
-      // Exercise the same repeating loop the offer card drives, for the same
-      // offer window, so the diagnostics button verifies repetition too.
-      await tripAlertLoop.start(
-        orderId: kTripAlertTestOrderId,
-        duration: const Duration(seconds: 30),
+    await TripAlertEventLog.record(
+      type: 'test',
+      context: 'foreground',
+      localNotificationShown: false,
+      soundStarted: soundStarted,
+      failure: soundStarted ? null : 'test_sound_failed',
+    );
+    final events = await TripAlertEventLog.recent();
+    if (!mounted) return;
+    setState(() {
+      _testingAlert = false;
+      _testSucceeded = soundStarted;
+      _testResult = soundStarted
+          ? tr(ar: 'تم تشغيل الصوت', en: 'Sound started')
+          : '${tr(ar: 'فشل', en: 'Failed')}: '
+                '${tr(ar: 'تعذر تشغيل الصوت', en: 'could not start sound')}';
+      _events = events;
+    });
+  }
+
+  Future<void> _clearEvents() async {
+    await TripAlertEventLog.clear();
+    if (!mounted) return;
+    setState(() => _events = const []);
+  }
+
+  Widget _buildEventRow(TripAlertEvent event) {
+    final details = <String>[
+      '${_eventTypeLabel(event.type)} · ${_eventContextLabel(event.context)}',
+    ];
+    if (event.localNotificationShown != null) {
+      details.add(
+        event.localNotificationShown!
+            ? tr(ar: 'إشعار محلي: ظهر', en: 'Local notification: shown')
+            : tr(ar: 'إشعار محلي: لم يظهر', en: 'Local notification: none'),
       );
     }
-    if (!mounted) return;
-    setState(() => _testingAlert = false);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          sent
-              ? tr(
-                  ar: 'تم إرسال تنبيه تجريبي. تحقق من الصوت والاهتزاز.',
-                  en: 'Test alert sent. Check sound and vibration.',
-                )
-              : tr(
-                  ar: 'تعذر إرسال إشعار تجريبي؛ شغّلنا التنبيه داخل التطبيق فقط.',
-                  en: 'Could not send a test push; the in-app alert was played.',
+    if (event.soundStarted != null) {
+      details.add(
+        event.soundStarted!
+            ? tr(ar: 'الصوت: بدأ', en: 'Sound: started')
+            : tr(ar: 'الصوت: فشل', en: 'Sound: failed'),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 84,
+            child: Text(
+              _formatEventTime(event.at),
+              style: const TextStyle(color: _pMuted, fontSize: 10),
+            ),
+          ),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  details.join(' • '),
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 11,
+                    height: 1.4,
+                  ),
                 ),
-        ),
+                if (event.failure != null)
+                  Text(
+                    event.failure!,
+                    style: const TextStyle(
+                      color: Color(0xFFFF6B6B),
+                      fontSize: 10,
+                      height: 1.4,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -435,6 +507,180 @@ class _NotificationDiagnosticsState
       _permission == AuthorizationStatus.denied ||
       _permission == AuthorizationStatus.notDetermined;
 
+  /// First reason the alert would not reach the captain, or null when every
+  /// check passes. Permission and registration are the hard blockers; the OS
+  /// checks (channel, DND, battery) are read natively.
+  String? get _blockingReason {
+    if (_permission == null) return null;
+    if (_permission != AuthorizationStatus.authorized &&
+        _permission != AuthorizationStatus.provisional) {
+      return _permission == AuthorizationStatus.denied
+          ? 'permission_denied'
+          : 'permission_not_requested';
+    }
+    if (_registered == false) return 'token_not_registered';
+    final health = _health;
+    if (health == null) return null;
+    return health.blockingReason;
+  }
+
+  bool get _healthy =>
+      _permission != null && _blockingReason == null && !_loading;
+
+  String get _overallLabel {
+    if (_loading) return tr(ar: 'جارٍ الفحص', en: 'Checking');
+    if (_permission == null) return tr(ar: 'تعذر الفحص', en: 'Could not check');
+    if (_healthy) return tr(ar: 'تعمل', en: 'Working');
+    return '${tr(ar: 'لا تعمل', en: 'Not working')}: ${_reasonLabel(_blockingReason)}';
+  }
+
+  Color get _overallColor {
+    if (_loading || _permission == null) return _pMuted;
+    return _healthy ? _pGreen : const Color(0xFFFF6B6B);
+  }
+
+  IconData get _overallIcon {
+    if (_loading) return Icons.hourglass_empty_rounded;
+    return _healthy ? Icons.check_circle_rounded : Icons.error_outline_rounded;
+  }
+
+  String _reasonLabel(String? reason) {
+    switch (reason) {
+      case 'permission_denied':
+        return tr(
+          ar: 'إذن الإشعارات مرفوض',
+          en: 'notification permission denied',
+        );
+      case 'permission_not_requested':
+        return tr(
+          ar: 'إذن الإشعارات لم يُطلب بعد',
+          en: 'notification permission not requested',
+        );
+      case 'token_not_registered':
+        return tr(
+          ar: 'الرمز غير مسجَّل على الخادم',
+          en: 'token not registered on the server',
+        );
+      case 'notifications_disabled':
+        return tr(
+          ar: 'الإشعارات معطلة من إعدادات الهاتف',
+          en: 'notifications disabled in phone settings',
+        );
+      case 'channel_missing':
+        return tr(
+          ar: 'قناة تنبيهات الرحلات غير موجودة',
+          en: 'trip alert channel missing',
+        );
+      case 'channel_blocked':
+        return tr(
+          ar: 'قناة تنبيهات الرحلات محظورة',
+          en: 'trip alert channel blocked',
+        );
+      case 'channel_sound_off':
+        return tr(
+          ar: 'صوت قناة تنبيهات الرحلات مغلق',
+          en: 'trip alert channel sound off',
+        );
+      case 'dnd_on':
+        return tr(ar: 'وضع عدم الإزعاج مفعّل', en: 'Do Not Disturb is on');
+      case 'battery_optimization':
+        return tr(
+          ar: 'تحسين البطارية قد يوقف الإشعارات',
+          en: 'battery optimization may stop notifications',
+        );
+      default:
+        return tr(ar: 'سبب غير معروف', en: 'unknown reason');
+    }
+  }
+
+  String get _channelLabel {
+    final health = _health;
+    if (health == null) return tr(ar: 'غير متاح', en: 'Unavailable');
+    if (!health.channelExists) return tr(ar: 'غير موجودة', en: 'Missing');
+    if (health.channelImportance <= 0) {
+      return tr(ar: 'محظورة', en: 'Blocked');
+    }
+    if (!health.channelSound) return tr(ar: 'بلا صوت', en: 'No sound');
+    return tr(ar: 'جاهزة', en: 'Ready');
+  }
+
+  Color get _channelColor {
+    final health = _health;
+    if (health == null) return _pMuted;
+    return health.channelExists &&
+            health.channelImportance > 0 &&
+            health.channelSound
+        ? _pGreen
+        : const Color(0xFFFF6B6B);
+  }
+
+  String get _dndLabel {
+    final health = _health;
+    if (health == null) return tr(ar: 'غير متاح', en: 'Unavailable');
+    return health.dnd ? tr(ar: 'مفعّل', en: 'On') : tr(ar: 'متوقف', en: 'Off');
+  }
+
+  Color get _dndColor {
+    final health = _health;
+    if (health == null) return _pMuted;
+    return health.dnd ? const Color(0xFFFFB020) : _pGreen;
+  }
+
+  String get _batteryLabel {
+    final health = _health;
+    if (health == null) return tr(ar: 'غير متاح', en: 'Unavailable');
+    return health.batteryOptimizationsIgnored
+        ? tr(ar: 'غير مقيّد', en: 'Unrestricted')
+        : tr(ar: 'قد يوقف الإشعارات', en: 'May stop alerts');
+  }
+
+  Color get _batteryColor {
+    final health = _health;
+    if (health == null) return _pMuted;
+    return health.batteryOptimizationsIgnored
+        ? _pGreen
+        : const Color(0xFFFFB020);
+  }
+
+  String _eventTypeLabel(String type) {
+    switch (type) {
+      case 'trip_alert':
+        return tr(ar: 'طلب جديد', en: 'New order');
+      case 'trip_cancel':
+        return tr(ar: 'إلغاء طلب', en: 'Order cancelled');
+      case 'test':
+        return tr(ar: 'اختبار', en: 'Test');
+      case 'app_update':
+        return tr(ar: 'تحديث التطبيق', en: 'App update');
+      case 'support_reply':
+        return tr(ar: 'رد الدعم', en: 'Support reply');
+      case 'captain_status':
+        return tr(ar: 'حالة الحساب', en: 'Account status');
+      default:
+        return type;
+    }
+  }
+
+  String _eventContextLabel(String context) {
+    switch (context) {
+      case 'foreground':
+        return tr(ar: 'أمام التطبيق', en: 'Foreground');
+      case 'background':
+        return tr(ar: 'في الخلفية', en: 'Background');
+      case 'terminated':
+        return tr(ar: 'التطبيق مغلق', en: 'Terminated');
+      default:
+        return context;
+    }
+  }
+
+  String _formatEventTime(DateTime at) {
+    final local = at.toLocal();
+    String two(int value) => value.toString().padLeft(2, '0');
+    return '${two(local.day)}/${two(local.month)} '
+        '${two(local.hour)}:${two(local.minute)}';
+  }
+
   @override
   Widget build(BuildContext context) {
     if (!kFcmEnabled || kIsWeb) return const SizedBox.shrink();
@@ -480,7 +726,24 @@ class _NotificationDiagnosticsState
                 ),
             ],
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Icon(_overallIcon, color: _overallColor, size: 18),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  _overallLabel,
+                  style: TextStyle(
+                    color: _overallColor,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
           _DiagnosticRow(
             label: tr(ar: 'إذن الإشعارات', en: 'Notification permission'),
             value: _permissionLabel,
@@ -492,6 +755,26 @@ class _NotificationDiagnosticsState
             value: _registeredLabel,
             color: _registeredColor,
           ),
+          if (_health != null) ...[
+            const SizedBox(height: 6),
+            _DiagnosticRow(
+              label: tr(ar: 'قناة تنبيهات الرحلات', en: 'Trip alert channel'),
+              value: _channelLabel,
+              color: _channelColor,
+            ),
+            const SizedBox(height: 6),
+            _DiagnosticRow(
+              label: tr(ar: 'وضع عدم الإزعاج', en: 'Do Not Disturb'),
+              value: _dndLabel,
+              color: _dndColor,
+            ),
+            const SizedBox(height: 6),
+            _DiagnosticRow(
+              label: tr(ar: 'تحسين البطارية', en: 'Battery optimization'),
+              value: _batteryLabel,
+              color: _batteryColor,
+            ),
+          ],
           if (_canOpenSettings) ...[
             const SizedBox(height: 4),
             TextButton.icon(
@@ -526,7 +809,59 @@ class _NotificationDiagnosticsState
                   : const Icon(Icons.notifications_active_rounded, size: 18),
               label: Text(tr(ar: 'اختبار تنبيه الرحلة', en: 'Test trip alert')),
             ),
+            if (_testResult != null) ...[
+              const SizedBox(height: 6),
+              Text(
+                _testResult!,
+                style: TextStyle(
+                  color: _testSucceeded == true
+                      ? _pGreen
+                      : const Color(0xFFFF6B6B),
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
           ],
+          const SizedBox(height: 12),
+          const Divider(color: _pBorder, height: 1),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  tr(ar: 'آخر أحداث الإشعارات', en: 'Recent alert events'),
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              if (_events.isNotEmpty)
+                TextButton(
+                  onPressed: _clearEvents,
+                  style: TextButton.styleFrom(
+                    foregroundColor: _pMuted,
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  child: Text(
+                    tr(ar: 'مسح', en: 'Clear'),
+                    style: const TextStyle(fontSize: 11),
+                  ),
+                ),
+            ],
+          ),
+          if (_events.isEmpty)
+            Text(
+              tr(
+                ar: 'لا توجد أحداث بعد. سيظهر هنا آخر ١٠ تنبيهات.',
+                en: 'No events yet. The last 10 alerts will appear here.',
+              ),
+              style: const TextStyle(color: _pMuted, fontSize: 11, height: 1.5),
+            )
+          else
+            ..._events.map(_buildEventRow),
           const SizedBox(height: 8),
           Text(
             tr(

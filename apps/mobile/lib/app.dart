@@ -16,6 +16,7 @@ import 'core/firebase_bootstrap.dart';
 import 'core/route_payload.dart';
 import 'core/sos_service.dart';
 import 'core/texts.dart';
+import 'core/trip_alert_event_log.dart';
 import 'core/trip_alert_feedback.dart';
 import 'core/trip_local_notifications.dart';
 import 'core/trip_notification_route.dart';
@@ -379,13 +380,26 @@ void _consumeTripOfferNavigation(WidgetRef ref, GoRouter router) {
   router.go('/');
 }
 
+/// Result of starting the app-wide offer alert for a foreground message.
+class ForegroundOfferAlertResult {
+  const ForegroundOfferAlertResult({
+    required this.orderId,
+    required this.soundStarted,
+    this.failure,
+  });
+
+  final String orderId;
+  final bool soundStarted;
+  final String? failure;
+}
+
 /// Starts the app-wide offer alert for a foreground FCM message.
 ///
 /// Real offers and the diagnostics test both ring here with the same player,
-/// duration and `trip_alerts_v2` notification window. Returns the order id when
-/// a loop was requested, or null for a non-offer/assigned trip payload.
+/// duration and `trip_alerts_v2` notification window. Returns null for a
+/// payload that is not an unassigned offer.
 @visibleForTesting
-Future<String?> startForegroundOfferAlert(
+Future<ForegroundOfferAlertResult?> startForegroundOfferAlert(
   RemoteMessage message, {
   TripAlertLoop? loop,
 }) async {
@@ -397,11 +411,15 @@ Future<String?> startForegroundOfferAlert(
   final seconds =
       int.tryParse(message.data['offerDurationSeconds']?.toString() ?? '') ??
       30;
-  await (loop ?? tripAlertLoop).start(
+  final soundStarted = await (loop ?? tripAlertLoop).start(
     orderId: orderId,
     duration: Duration(seconds: seconds.clamp(1, 300)),
   );
-  return orderId;
+  return ForegroundOfferAlertResult(
+    orderId: orderId,
+    soundStarted: soundStarted,
+    failure: soundStarted ? null : 'sound_start_failed',
+  );
 }
 
 /// Opens a support ticket when the user taps a "support reply" notification.
@@ -529,9 +547,10 @@ class _WasalnyAppState extends ConsumerState<WasalnyApp>
   }
 
   /// firebase_messaging does not display a system notification while the app
-  /// is foregrounded. Show a tappable Arabic banner instead; tapping it uses
-  /// the same routing as a background notification tap.
-  void _showForegroundBanner(RemoteMessage message) {
+  /// is foregrounded. New offers deliberately show no SnackBar: the app-wide
+  /// sound plus the highlighted offer card (with its countdown) are the alert.
+  /// Other notification types keep their tappable Arabic banner.
+  Future<void> _showForegroundBanner(RemoteMessage message) async {
     final type = message.data['type']?.toString() ?? '';
     if (type == 'app_update') return; // handled by the update dialog
     if (type == 'captain_status') {
@@ -539,35 +558,42 @@ class _WasalnyAppState extends ConsumerState<WasalnyApp>
       // the home screen swaps without waiting for the next poll.
       unawaited(ref.read(captainProfileProvider.notifier).refresh());
     }
+    final tripRoute = resolveTripNotification(message.data);
+
+    if (tripRoute.target == TripNotificationTarget.offer) {
+      // Ring for every foreground offer, test or real, so the diagnostics
+      // action and a live order use the same player and offer window. The
+      // availability card starts the same loop when polling discovers the
+      // order; TripAlertLoop ignores a duplicate start for the same order.
+      final alert = await startForegroundOfferAlert(message);
+      await TripAlertEventLog.record(
+        type: type.isEmpty ? 'trip_alert' : type,
+        context: 'foreground',
+        localNotificationShown: false,
+        soundStarted: alert?.soundStarted ?? false,
+        failure: alert?.failure ?? 'offer_alert_not_started',
+      );
+      return;
+    }
+
     final title =
         message.notification?.title ??
         message.data['title']?.toString() ??
         _foregroundTitle(type);
     final body =
         message.notification?.body ?? message.data['body']?.toString() ?? '';
-    final tripRoute = resolveTripNotification(message.data);
-    final isTestAlert = message.data['test']?.toString() == 'true';
-    // Ring for every foreground offer, test or real, so the diagnostics action
-    // and a live order use the same player and offer window. The availability
-    // card starts the same loop when polling discovers the order;
-    // TripAlertLoop ignores a duplicate start for the same order. This runs
-    // before the snackbar guard so a not-yet-mounted messenger cannot silence
-    // the alert.
-    unawaited(startForegroundOfferAlert(message));
-    // The banner remains the fallback on screens without an offer card.
+    unawaited(
+      TripAlertEventLog.record(
+        type: type.isEmpty ? 'unknown' : type,
+        context: 'foreground',
+        localNotificationShown: false,
+      ),
+    );
     final messenger = _fcmMessengerKey.currentState;
     if (messenger == null) return;
 
     SnackBarAction? action;
-    if (tripRoute.target == TripNotificationTarget.offer && !isTestAlert) {
-      final orderId = tripRoute.orderId;
-      if (orderId != null && orderId.isNotEmpty) {
-        action = SnackBarAction(
-          label: tr(ar: 'عرض الطلب', en: 'View offer'),
-          onPressed: () => initialTripOfferId.value = orderId,
-        );
-      }
-    } else if (tripRoute.target == TripNotificationTarget.trip) {
+    if (tripRoute.target == TripNotificationTarget.trip) {
       final orderId = tripRoute.orderId;
       if (orderId != null && orderId.isNotEmpty) {
         action = SnackBarAction(
@@ -685,7 +711,7 @@ class _WasalnyAppState extends ConsumerState<WasalnyApp>
               builder: (context, message, child) {
                 if (kFcmEnabled && message != null) {
                   WidgetsBinding.instance.addPostFrameCallback((_) {
-                    _showForegroundBanner(message);
+                    unawaited(_showForegroundBanner(message));
                     // Clear so a later rebuild cannot reshow the same alert.
                     ref.read(fcmServiceProvider).foregroundMessage.value = null;
                   });
