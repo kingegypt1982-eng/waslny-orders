@@ -80,13 +80,14 @@ class TripAlertLoop {
   /// Starts (or restarts) the loop for [orderId] for at most [duration].
   ///
   /// A duplicate start for the order already playing is ignored so two pushes
-  /// for the same offer cannot stack two players.
-  Future<void> start({
+  /// for the same offer cannot stack two players. Returns true when an alert
+  /// is active for the order (native loop or fallback pulses).
+  Future<bool> start({
     required String orderId,
     required Duration duration,
   }) async {
-    if (orderId.isEmpty || duration <= Duration.zero) return;
-    if (_orderId == orderId) return;
+    if (orderId.isEmpty || duration <= Duration.zero) return false;
+    if (_orderId == orderId) return true;
 
     if (_orderId != null) {
       await _stopInternal(
@@ -109,7 +110,7 @@ class TripAlertLoop {
     if (generation != _generation || _orderId != orderId) {
       // The offer ended while the platform was starting the player.
       if (nativeLoop) await _safeStopSound();
-      return;
+      return false;
     }
 
     if (!nativeLoop) {
@@ -123,6 +124,7 @@ class TripAlertLoop {
       vibrationInterval,
       (_) => unawaited(_safeVibrate()),
     );
+    return true;
   }
 
   /// Stops the loop when [orderId] matches (or for every order when omitted).

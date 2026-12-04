@@ -145,6 +145,26 @@ void main() {
     },
   );
 
+  test('start reports when an alert is actually running', () async {
+    final loop = buildLoop();
+
+    expect(
+      await loop.start(orderId: 'o12', duration: const Duration(minutes: 1)),
+      isTrue,
+    );
+    // A duplicate start is still an active alert, not a failure.
+    expect(
+      await loop.start(orderId: 'o12', duration: const Duration(minutes: 1)),
+      isTrue,
+    );
+    expect(
+      await loop.start(orderId: '', duration: const Duration(minutes: 1)),
+      isFalse,
+    );
+
+    await loop.stopAll(reason: TripAlertStopReason.leftScreen);
+  });
+
   test('zero or negative durations never start an alert', () async {
     final loop = buildLoop();
 

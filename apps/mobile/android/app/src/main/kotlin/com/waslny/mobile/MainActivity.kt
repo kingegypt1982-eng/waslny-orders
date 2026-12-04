@@ -9,6 +9,7 @@ import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -27,6 +28,7 @@ class MainActivity : FlutterActivity() {
 					"playTripAlertSound" -> result.success(playTripAlertSound())
 					"startTripAlertLoop" -> result.success(startTripAlertLoop())
 					"stopTripAlertSound" -> result.success(stopTripAlertSound())
+					"notificationHealth" -> result.success(notificationHealth())
 					else -> result.notImplemented()
 				}
 			}
@@ -38,13 +40,43 @@ class MainActivity : FlutterActivity() {
 		super.onDestroy()
 	}
 
+	/// Builds an alert player with notification/ringtone audio attributes so the
+	/// tone uses the notification volume and can override the media stream. A
+	/// plain MediaPlayer.create() would use USAGE_MEDIA and be silenced by a
+	/// phone in silent/ringer mode.
+	private fun createAlertPlayer(looping: Boolean): MediaPlayer? {
+		return try {
+			val attributes = AudioAttributes.Builder()
+				.setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+				.setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+				.build()
+			val player = MediaPlayer()
+			player.setAudioAttributes(attributes)
+			resources.openRawResourceFd(R.raw.trip_alert_sound)?.use { descriptor ->
+				player.setDataSource(
+					descriptor.fileDescriptor,
+					descriptor.startOffset,
+					descriptor.length,
+				)
+			} ?: run {
+				player.release()
+				return null
+			}
+			player.isLooping = looping
+			player.prepare()
+			player
+		} catch (_: Exception) {
+			null
+		}
+	}
+
 	/// Plays res/raw/trip_alert_sound.mp3 while the app is in the foreground.
 	/// The system notification itself is handled by the FCM channel; this is
 	/// only the in-app sound firebase_messaging cannot produce.
 	private fun playTripAlertSound(): Boolean {
 		return try {
 			alertPlayer?.release()
-			alertPlayer = MediaPlayer.create(this, R.raw.trip_alert_sound)
+			alertPlayer = createAlertPlayer(looping = false)
 			alertPlayer?.setOnCompletionListener { player ->
 				player.release()
 				if (alertPlayer === player) alertPlayer = null
@@ -62,14 +94,45 @@ class MainActivity : FlutterActivity() {
 	private fun startTripAlertLoop(): Boolean {
 		return try {
 			alertPlayer?.release()
-			alertPlayer = MediaPlayer.create(this, R.raw.trip_alert_sound)?.apply {
-				isLooping = true
-			}
+			alertPlayer = createAlertPlayer(looping = true)
 			alertPlayer?.start()
 			alertPlayer != null
 		} catch (_: Exception) {
 			false
 		}
+	}
+
+	/// Snapshot used by the profile diagnostics card: whether the OS allows
+	/// notifications, whether the trip-alert channel is enabled and audible,
+	/// whether Do Not Disturb is on, and whether this app is exempt from battery
+	/// optimization.
+	private fun notificationHealth(): Map<String, Any?> {
+		val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+		val channelId = getString(R.string.channel_id_trip_alerts)
+		val channel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+			manager.getNotificationChannel(channelId)
+		} else {
+			null
+		}
+		val dndActive = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+			manager.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL
+		} else {
+			false
+		}
+		val batteryIgnored = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+			(getSystemService(Context.POWER_SERVICE) as PowerManager)
+				.isIgnoringBatteryOptimizations(packageName)
+		} else {
+			true
+		}
+		return mapOf(
+			"notificationsEnabled" to manager.areNotificationsEnabled(),
+			"channelExists" to (channel != null),
+			"channelImportance" to (channel?.importance ?: -1),
+			"channelSound" to (channel?.sound != null),
+			"dnd" to dndActive,
+			"batteryOptimizationsIgnored" to batteryIgnored,
+		)
 	}
 
 	/// Stops and releases the looping player. Safe to call when nothing plays.

@@ -81,12 +81,14 @@ class TripLocalNotifications {
   }
 
   /// Shows the repeating offer notification for a data-only FCM message.
-  static Future<void> showTripOffer(RemoteMessage message) async {
-    if (kIsWeb) return;
+  /// Returns true only when a new notification was shown (false for a
+  /// duplicate or a non-offer payload).
+  static Future<bool> showTripOffer(RemoteMessage message) async {
+    if (kIsWeb) return false;
     final route = resolveTripNotification(message.data);
     final orderId = route.orderId;
     if (route.target != TripNotificationTarget.offer || orderId == null) {
-      return;
+      return false;
     }
 
     await initialize();
@@ -94,7 +96,7 @@ class TripLocalNotifications {
     if (await _wasShown(orderId, durationSeconds)) {
       // A duplicate push for the same offer must not restart the insistent
       // alert; the first notification is still within its window.
-      return;
+      return false;
     }
 
     final data = message.data;
@@ -144,8 +146,10 @@ class TripLocalNotifications {
         payload: jsonEncode(data),
       );
       await _markShown(orderId);
+      return true;
     } catch (error) {
       debugPrint('[TripAlert] Could not show local notification: $error');
+      return false;
     }
   }
 

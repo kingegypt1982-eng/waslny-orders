@@ -46,6 +46,32 @@ void main() {
     expect(activity, contains('enableVibration(true)'));
   });
 
+  test('the in-app alert uses notification/ringtone audio attributes', () {
+    final activity = File(
+      'android/app/src/main/kotlin/com/waslny/mobile/MainActivity.kt',
+    ).readAsStringSync();
+
+    expect(
+      activity,
+      contains('AudioAttributes.USAGE_NOTIFICATION_RINGTONE'),
+      reason: 'USAGE_MEDIA is silenced by silent/ringer mode.',
+    );
+    expect(activity, contains('AudioAttributes.CONTENT_TYPE_SONIFICATION'));
+    expect(activity, contains('player.setAudioAttributes(attributes)'));
+  });
+
+  test('the diagnostics probe reports channel, DND and battery state', () {
+    final activity = File(
+      'android/app/src/main/kotlin/com/waslny/mobile/MainActivity.kt',
+    ).readAsStringSync();
+
+    expect(activity, contains('"notificationHealth"'));
+    expect(activity, contains('areNotificationsEnabled()'));
+    expect(activity, contains('getNotificationChannel(channelId)'));
+    expect(activity, contains('currentInterruptionFilter'));
+    expect(activity, contains('isIgnoringBatteryOptimizations'));
+  });
+
   test('channels are created once and never reset user preferences', () {
     final activity = File(
       'android/app/src/main/kotlin/com/waslny/mobile/MainActivity.kt',

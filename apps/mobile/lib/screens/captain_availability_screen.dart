@@ -42,8 +42,9 @@ const _pollInterval = Duration(seconds: 5);
 typedef TripOfferAlertStart =
     Future<void> Function(String orderId, Duration duration);
 
-Future<void> startTripOfferAlert(String orderId, Duration duration) =>
-    tripAlertLoop.start(orderId: orderId, duration: duration);
+Future<void> startTripOfferAlert(String orderId, Duration duration) async {
+  await tripAlertLoop.start(orderId: orderId, duration: duration);
+}
 
 /// The captain's position is re-sent to the server on this cadence while she
 /// is online (the backend stores it as her last known location).
