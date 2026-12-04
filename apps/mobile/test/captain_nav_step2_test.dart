@@ -28,8 +28,8 @@ void main() {
   PackageInfo.setMockInitialValues(
     appName: 'Wasalny Orders',
     packageName: 'com.wasalny.orders',
-    version: '1.0.3',
-    buildNumber: '5',
+    version: '1.0.4',
+    buildNumber: '6',
     buildSignature: '',
   );
   setUp(() => appLanguage.value = 'ar');
@@ -105,7 +105,13 @@ void main() {
         apiClientProvider.overrideWithValue(api),
       ],
     );
-    addTearDown(container.dispose);
+    var disposed = false;
+    void disposeContainer() {
+      if (disposed) return;
+      disposed = true;
+      container.dispose();
+    }
+    addTearDown(disposeContainer);
     final router = container.read(routerProvider);
     router.go('/');
     // Simulates FCM's `onMessageOpenedApp` queueing an order id while the
@@ -131,6 +137,9 @@ void main() {
     );
     expect(find.byType(CaptainTripScreen), findsOneWidget);
     expect(tester.takeException(), isNull);
+    // Cancel CaptainHome's profile poll before the binding checks timers.
+    await tester.pumpWidget(const SizedBox());
+    disposeContainer();
   });
 
   testWidgets('a queued new-offer alert opens home with the offer focused', (
@@ -151,7 +160,13 @@ void main() {
         unauthorizedProvider.overrideWith((ref) => UnauthorizedBus()),
       ],
     );
-    addTearDown(container.dispose);
+    var disposed = false;
+    void disposeContainer() {
+      if (disposed) return;
+      disposed = true;
+      container.dispose();
+    }
+    addTearDown(disposeContainer);
     final router = container.read(routerProvider);
     router.go('/');
     // A new offer is not assigned to this captain: it must never open
@@ -172,6 +187,11 @@ void main() {
     expect(router.routeInformationProvider.value.uri.path, '/');
     expect(container.read(tripOfferFocusProvider), 'offer-1');
     expect(tester.takeException(), isNull);
+    // Unmount before disposing: CaptainHome owns the 30s profile poll, and a
+    // pending timer fails the widget test even if the container is disposed in
+    // a tear-down callback.
+    await tester.pumpWidget(const SizedBox());
+    disposeContainer();
   });
 
   testWidgets('captain profile opens the trip history from the new tile', (

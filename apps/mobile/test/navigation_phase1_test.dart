@@ -21,8 +21,8 @@ void main() {
   PackageInfo.setMockInitialValues(
     appName: 'Wasalny Orders',
     packageName: 'com.wasalny.orders',
-    version: '1.0.3',
-    buildNumber: '5',
+    version: '1.0.4',
+    buildNumber: '6',
     buildSignature: '',
   );
   setUp(() => appLanguage.value = 'ar');
