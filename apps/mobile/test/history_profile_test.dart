@@ -84,6 +84,25 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('تتبع الطلب o-way'), findsOneWidget);
     });
+
+    testWidgets('load more appends the next cursor page', (tester) async {
+      final api = _HPApiClient(await _preferences())
+        ..live = _HPApiClient.all.take(2).toList()
+        ..nextPage = _HPApiClient.all.skip(2).toList();
+      await _pumpHistory(tester, api);
+
+      expect(find.text('REF-SEARCHING'), findsOneWidget);
+      expect(find.text('REF-DONE'), findsNothing);
+      expect(find.text('تحميل المزيد'), findsOneWidget);
+
+      await tester.tap(find.text('تحميل المزيد'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('REF-DONE'), findsOneWidget);
+      expect(find.text('REF-CANCELLED'), findsOneWidget);
+      expect(find.text('تحميل المزيد'), findsNothing);
+      expect(api.orderPageCalls, 2);
+    });
   });
 
   group('ClientHome feed', () {
@@ -378,6 +397,8 @@ class _HPApiClient extends ApiClient {
   ];
 
   List<Map<String, dynamic>> live = _HPApiClient.all;
+  List<Map<String, dynamic>>? nextPage;
+  int orderPageCalls = 0;
   Object? error;
 
   @override
@@ -394,6 +415,22 @@ class _HPApiClient extends ApiClient {
     String path, {
     Map<String, dynamic>? query,
   }) async {
+      if (path == '/orders') {
+        orderPageCalls++;
+        if (error != null) throw error!;
+        if (query?['cursor'] != null) {
+          return {
+            'items': (nextPage ?? const <Map<String, dynamic>>[])
+                .map((e) => Map<String, dynamic>.from(e))
+                .toList(),
+            'nextCursor': null,
+          };
+        }
+        return {
+          'items': live.map((e) => Map<String, dynamic>.from(e)).toList(),
+          'nextCursor': nextPage == null ? null : 'next-page',
+        };
+      }
       if (path == '/policies/TERMS_CLIENT') {
         return {
           'type': 'TERMS_CLIENT',

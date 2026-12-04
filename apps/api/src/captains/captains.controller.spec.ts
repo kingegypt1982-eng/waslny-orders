@@ -84,6 +84,55 @@ describe('CaptainsController profile', () => {
     });
   });
 
+  it('keeps the legacy wallet shape while projecting light transactions', async () => {
+    prisma.wallet.findUnique.mockResolvedValue({
+      id: 'w1',
+      userId: 'u1',
+      balance: 40,
+      currency: 'EGP',
+      updatedAt: new Date('2026-01-01T00:00:00.000Z'),
+      user: {
+        id: 'u1',
+        walletTransactions: [
+          {
+            id: 't1',
+            type: 'TOP_UP',
+            amount: '-10.00',
+            currency: 'EGP',
+            note: 'Wallet top-up',
+            createdAt: new Date('2026-01-01T00:00:00.000Z'),
+          },
+        ],
+      },
+    });
+
+    await expect(controller.wallet({ id: 'u1' })).resolves.toMatchObject({
+      balance: 40,
+      minimumWalletBalance: 75,
+      advanceDebt: 0,
+      user: {
+        walletTransactions: [
+          expect.objectContaining({ id: 't1', type: 'TOP_UP', amount: '-10.00' }),
+        ],
+      },
+    });
+
+    const call = prisma.wallet.findUnique.mock.calls[0][0];
+    expect(call.select).toBeDefined();
+    expect(call.include).toBeUndefined();
+    const txSelect = call.select.user.select.walletTransactions.select;
+    expect(txSelect).toMatchObject({
+      id: true,
+      type: true,
+      amount: true,
+      createdAt: true,
+    });
+    // Relational ids the wallet screen never renders are no longer shipped.
+    expect(txSelect.userId).toBeUndefined();
+    expect(txSelect.advanceId).toBeUndefined();
+    expect(txSelect.topUpId).toBeUndefined();
+  });
+
   it('rejects a duplicate national ID with 409 and does not reveal the other account', async () => {
     prisma.captainProfile.findFirst.mockResolvedValue({ userId: 'someone-else' });
     let caught: any;

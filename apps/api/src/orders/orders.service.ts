@@ -14,6 +14,7 @@ import { SubmitInvoiceDto } from './dto/submit-invoice.dto';
 import { RespondInvoiceDto } from './dto/respond-invoice.dto';
 import { QuoteOrderDto } from './dto/quote-order.dto';
 import { RateOrderDto } from './dto/rate-order.dto';
+import { ListOrdersQueryDto } from './dto/list-orders-query.dto';
 import { DEFAULT_MAX_RADIUS_KM, DEFAULT_MIN_RADIUS_KM, ORDER_SEARCH_EXPIRY_MINUTES } from './orders.constants';
 import { ProofPhotoInput, resolveUploadPath, saveProofPhoto, toPosixPath } from './proof-upload';
 
@@ -37,6 +38,40 @@ export const ACTIVE_TRIP_STATUSES: OrderStatus[] = [
   OrderStatus.PICKED_UP,
   OrderStatus.ON_THE_WAY,
 ];
+
+/**
+ * Fields the order lists need. `select` keeps the response leaner than the
+ * previous `include: { client, captain }`, which returned every user column
+ * (including sensitive ones) for each row.
+ */
+const ORDER_LIST_SELECT = {
+  id: true,
+  reference: true,
+  clientId: true,
+  captainId: true,
+  status: true,
+  pickupLabel: true,
+  pickupLatitude: true,
+  pickupLongitude: true,
+  deliveryLabel: true,
+  deliveryLatitude: true,
+  deliveryLongitude: true,
+  category: true,
+  description: true,
+  recipientName: true,
+  recipientPhone: true,
+  distanceKm: true,
+  price: true,
+  commission: true,
+  createdAt: true,
+  updatedAt: true,
+  acceptedAt: true,
+  deliveredAt: true,
+  completedAt: true,
+  estimatedBudget: true,
+  client: { select: { id: true, name: true, phone: true } },
+  captain: { select: { id: true, name: true, phone: true } },
+} satisfies Prisma.OrderSelect;
 
 @Injectable()
 export class OrdersService {
@@ -393,12 +428,68 @@ export class OrdersService {
     });
   }
 
-  listForUser(user: { id: string; role: UserRole }) {
-    return this.prisma.order.findMany({
-      where: user.role === UserRole.CLIENT ? { clientId: user.id } : { captainId: user.id },
-      include: { client: { select: { id: true, name: true, phone: true } }, captain: { select: { id: true, name: true, phone: true } } },
-      orderBy: { createdAt: 'desc' }, take: 100,
+  /**
+   * Orders visible to the signed-in user.
+   *
+   * Backwards compatible: with neither `limit` nor `cursor` it returns the
+   * same plain array as before (newest first, at most 100 rows). With either
+   * one it returns `{ items, nextCursor }`, where `nextCursor` is the id to
+   * pass as `cursor` for the next page (null on the last page).
+   */
+  async listForUser(
+    user: { id: string; role: UserRole },
+    query: ListOrdersQueryDto = {},
+  ) {
+    const scope: Prisma.OrderWhereInput =
+      user.role === UserRole.CLIENT
+        ? { clientId: user.id }
+        : { captainId: user.id };
+    const where: Prisma.OrderWhereInput = {
+      ...scope,
+      ...(query.status ? { status: query.status } : {}),
+    };
+
+    const paginated = query.limit !== undefined || query.cursor !== undefined;
+    if (!paginated) {
+      return this.prisma.order.findMany({
+        where,
+        select: ORDER_LIST_SELECT,
+        orderBy: { createdAt: 'desc' },
+        take: 100,
+      });
+    }
+
+    const limit = query.limit ?? 20;
+    if (query.cursor) {
+      // Anchor the keyset on the cursor row, scoped to this user so a cursor
+      // from another account cannot be used to probe their timestamps.
+      const anchor = await this.prisma.order.findFirst({
+        where: { ...where, id: query.cursor },
+        select: { createdAt: true },
+      });
+      if (!anchor) return { items: [], nextCursor: null };
+      where.AND = [
+        {
+          OR: [
+            { createdAt: { lt: anchor.createdAt } },
+            { createdAt: anchor.createdAt, id: { lt: query.cursor } },
+          ],
+        },
+      ];
+    }
+
+    const rows = await this.prisma.order.findMany({
+      where,
+      select: ORDER_LIST_SELECT,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: limit + 1,
     });
+    const hasMore = rows.length > limit;
+    const items = hasMore ? rows.slice(0, limit) : rows;
+    return {
+      items,
+      nextCursor: hasMore ? items[items.length - 1].id : null,
+    };
   }
 
   async getForUser(id: string, user: { id: string; role: UserRole }) {

@@ -549,6 +549,8 @@ model Order {
   @@index([status, createdAt])
   @@index([clientId, createdAt])
   @@index([captainId, status])
+  @@index([captainId, createdAt])
+  @@index([captainId, status, completedAt])
 }
 
 model OrderRating {

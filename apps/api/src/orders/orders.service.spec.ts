@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
-import { PolicyAcknowledgementType, PurchaseInvoiceStatus, ShipmentCategory } from '@prisma/client';
+import { OrderStatus, PolicyAcknowledgementType, PurchaseInvoiceStatus, ShipmentCategory, UserRole } from '@prisma/client';
 import * as fs from 'fs';
 import { NotificationsService } from '../notifications/notifications.service';
 import { OrderEventsService } from '../order-events/order-events.service';
@@ -25,7 +25,7 @@ describe('OrdersService wallet rules', () => {
   };
   const prisma = {
     $transaction: jest.fn(async (callback: any) => callback(tx)),
-    order: { findUnique: jest.fn(), updateMany: jest.fn(), update: jest.fn(), findMany: jest.fn() },
+    order: { findUnique: jest.fn(), findFirst: jest.fn(), updateMany: jest.fn(), update: jest.fn(), findMany: jest.fn() },
     orderEvent: { findMany: jest.fn() },
     orderProof: { findFirst: jest.fn(), create: jest.fn(), findUnique: jest.fn(), findMany: jest.fn() },
     orderSkip: { upsert: jest.fn() },
@@ -1052,6 +1052,135 @@ describe('OrdersService wallet rules', () => {
         where: { status: 'PROCESSING', updatedAt: { lt: expect.any(Date) } },
         data: { status: 'PENDING' },
       });
+    });
+  });
+
+  describe('listForUser', () => {
+    const captain = { id: 'cap1', role: UserRole.CAPTAIN };
+    const rows = [
+      { id: 'o2', createdAt: new Date('2026-02-02T00:00:00.000Z') },
+      { id: 'o1', createdAt: new Date('2026-02-01T00:00:00.000Z') },
+    ];
+
+    it('returns a plain array capped at 100 when no pagination is requested', async () => {
+      prisma.order.findMany.mockResolvedValue(rows);
+
+      await expect(service.listForUser(captain)).resolves.toEqual(rows);
+      expect(prisma.order.findMany).toHaveBeenCalledWith({
+        where: { captainId: 'cap1' },
+        select: expect.objectContaining({ id: true, reference: true }),
+        orderBy: { createdAt: 'desc' },
+        take: 100,
+      });
+      expect(prisma.order.findFirst).not.toHaveBeenCalled();
+    });
+
+    it('returns an envelope and a cursor when a limit is supplied', async () => {
+      prisma.order.findMany.mockResolvedValue([
+        ...rows,
+        { id: 'o0', createdAt: new Date('2026-01-31T00:00:00.000Z') },
+      ]);
+
+      await expect(service.listForUser(captain, { limit: 2 })).resolves.toEqual({
+        items: rows,
+        nextCursor: 'o1',
+      });
+      expect(prisma.order.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          take: 3,
+        }),
+      );
+    });
+
+    it('returns a null nextCursor on the last page', async () => {
+      prisma.order.findMany.mockResolvedValue([rows[0]]);
+
+      await expect(service.listForUser(captain, { limit: 20 })).resolves.toEqual({
+        items: [rows[0]],
+        nextCursor: null,
+      });
+    });
+
+    it('anchors the next page on the cursor row within the same user scope', async () => {
+      const anchor = new Date('2026-02-01T00:00:00.000Z');
+      prisma.order.findFirst.mockResolvedValue({ createdAt: anchor });
+      prisma.order.findMany.mockResolvedValue([
+        { id: 'o0', createdAt: new Date('2026-01-31T00:00:00.000Z') },
+      ]);
+
+      const result = await service.listForUser(captain, {
+        cursor: 'o1',
+        limit: 1,
+      });
+
+      expect(prisma.order.findFirst).toHaveBeenCalledWith({
+        where: { captainId: 'cap1', id: 'o1' },
+        select: { createdAt: true },
+      });
+      expect(prisma.order.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            captainId: 'cap1',
+            AND: [
+              {
+                OR: [
+                  { createdAt: { lt: anchor } },
+                  { createdAt: anchor, id: { lt: 'o1' } },
+                ],
+              },
+            ],
+          },
+        }),
+      );
+      expect(result).toEqual({
+        items: [{ id: 'o0', createdAt: new Date('2026-01-31T00:00:00.000Z') }],
+        nextCursor: null,
+      });
+    });
+
+    it('refuses a cursor that belongs to another user', async () => {
+      prisma.order.findFirst.mockResolvedValue(null);
+
+      await expect(
+        service.listForUser(captain, { cursor: 'other-order', limit: 20 }),
+      ).resolves.toEqual({ items: [], nextCursor: null });
+      expect(prisma.order.findFirst).toHaveBeenCalledWith({
+        where: { captainId: 'cap1', id: 'other-order' },
+        select: { createdAt: true },
+      });
+      expect(prisma.order.findMany).not.toHaveBeenCalled();
+    });
+
+    it('applies the status filter and scopes clients to their own orders', async () => {
+      prisma.order.findMany.mockResolvedValue([]);
+
+      await service.listForUser(
+        { id: 'client1', role: UserRole.CLIENT },
+        { status: OrderStatus.COMPLETED, limit: 20 },
+      );
+
+      expect(prisma.order.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { clientId: 'client1', status: OrderStatus.COMPLETED },
+        }),
+      );
+    });
+
+    it('selects only public profile fields for the embedded client and captain', async () => {
+      prisma.order.findMany.mockResolvedValue([]);
+
+      await service.listForUser(captain);
+
+      const select = prisma.order.findMany.mock.calls[0][0].select;
+      expect(select.client).toEqual({
+        select: { id: true, name: true, phone: true },
+      });
+      expect(select.captain).toEqual({
+        select: { id: true, name: true, phone: true },
+      });
+      expect(select.client.select.email).toBeUndefined();
+      expect(select.client.select.wallet).toBeUndefined();
     });
   });
 });

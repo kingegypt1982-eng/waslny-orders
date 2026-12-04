@@ -35,9 +35,13 @@ class HistoryScreen extends ConsumerStatefulWidget {
 }
 
 class _HistoryScreenState extends ConsumerState<HistoryScreen> {
+  static const _pageSize = 20;
+
   _HFilter _filter = _HFilter.all;
   List<dynamic>? _orders;
   String? _error;
+  String? _nextCursor;
+  bool _loadingMore = false;
 
   @override
   void initState() {
@@ -45,17 +49,50 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
     _load();
   }
 
+  /// Loads the first page (`GET /orders?limit=…` returns
+  /// `{items, nextCursor}`). Pull-to-refresh restarts from the newest page.
   Future<void> _load() async {
     try {
-      final orders = await ref.read(apiClientProvider).getList('/orders');
+      final page = await ref
+          .read(apiClientProvider)
+          .getMap('/orders', query: {'limit': _pageSize});
       if (mounted) {
         setState(() {
-          _orders = orders;
+          _orders = (page['items'] as List?) ?? const <dynamic>[];
+          _nextCursor = page['nextCursor']?.toString();
           _error = null;
         });
       }
     } catch (error) {
       if (mounted) setState(() => _error = ApiClient.errorMessage(error));
+    }
+  }
+
+  /// Appends the next cursor page without losing the orders already shown.
+  Future<void> _loadMore() async {
+    final cursor = _nextCursor;
+    if (cursor == null || _loadingMore) return;
+    setState(() => _loadingMore = true);
+    try {
+      final page = await ref.read(apiClientProvider).getMap(
+        '/orders',
+        query: {'limit': _pageSize, 'cursor': cursor},
+      );
+      if (!mounted) return;
+      setState(() {
+        _orders = [
+          ...?_orders,
+          ...((page['items'] as List?) ?? const <dynamic>[]),
+        ];
+        _nextCursor = page['nextCursor']?.toString();
+        _loadingMore = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _loadingMore = false;
+        _error = ApiClient.errorMessage(error);
+      });
     }
   }
 
@@ -185,7 +222,7 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
       return const Center(child: CircularProgressIndicator(color: _hGreen));
     }
     final visible = _visible;
-    if (visible.isEmpty) {
+    if (visible.isEmpty && _nextCursor == null) {
       return Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -204,15 +241,52 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
         ),
       );
     }
+    final showMore = _nextCursor != null;
     return RefreshIndicator(
       color: _hGreen,
       backgroundColor: _hCard,
       onRefresh: _load,
       child: ListView.separated(
         padding: const EdgeInsets.fromLTRB(16, 6, 16, 20),
-        itemCount: visible.length,
+        itemCount: visible.length + (showMore ? 1 : 0),
         separatorBuilder: (_, _) => const SizedBox(height: 10),
-        itemBuilder: (context, index) => _HOrderCard(order: visible[index]),
+        itemBuilder: (context, index) {
+          if (index == visible.length) {
+            if (visible.isEmpty) {
+              return Padding(
+                padding: const EdgeInsets.only(top: 40),
+                child: Text(
+                  _emptyText,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              );
+            }
+            return Center(
+              child: TextButton(
+                onPressed: _loadingMore ? null : _loadMore,
+                child: _loadingMore
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Text(
+                        'تحميل المزيد',
+                        style: TextStyle(
+                          color: _hGreen,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+              ),
+            );
+          }
+          return _HOrderCard(order: visible[index]);
+        },
       ),
     );
   }

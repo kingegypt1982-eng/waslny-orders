@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'core/api_client.dart';
 import 'core/app_update.dart';
 import 'core/app_settings_service.dart';
+import 'core/captain_profile.dart';
 import 'core/chat_config.dart';
 import 'core/fcm_service.dart';
 import 'core/firebase_bootstrap.dart';
@@ -450,6 +451,10 @@ class _WasalnyAppState extends ConsumerState<WasalnyApp>
       ref.read(appUpdateServiceProvider).checkAndPrompt(_dialogContext),
     );
     unawaited(ref.read(fcmServiceProvider).registerTokenOnAppOpen());
+    // An admin may have approved, suspended or rejected the account while the
+    // app was in the background; re-read it so the home screen switches
+    // between the approval panel and the offer feed without a restart.
+    unawaited(ref.read(captainProfileProvider.notifier).refresh());
     // A queued SOS may have been waiting for connectivity; retry quietly.
     unawaited(ref.read(sosServiceProvider).retryPending());
   }
@@ -504,6 +509,11 @@ class _WasalnyAppState extends ConsumerState<WasalnyApp>
   void _showForegroundBanner(RemoteMessage message) {
     final type = message.data['type']?.toString() ?? '';
     if (type == 'app_update') return; // handled by the update dialog
+    if (type == 'captain_status') {
+      // Account approval/suspension push: re-read the profile immediately so
+      // the home screen swaps without waiting for the next poll.
+      unawaited(ref.read(captainProfileProvider.notifier).refresh());
+    }
     final title =
         message.notification?.title ??
         message.data['title']?.toString() ??

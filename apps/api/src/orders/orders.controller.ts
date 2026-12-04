@@ -14,6 +14,7 @@ import { ProofNoteDto } from './dto/proof-note.dto';
 import { SubmitInvoiceDto } from './dto/submit-invoice.dto';
 import { RespondInvoiceDto } from './dto/respond-invoice.dto';
 import { QuoteOrderDto } from './dto/quote-order.dto';
+import { ListOrdersQueryDto } from './dto/list-orders-query.dto';
 import { UpdateStatusDto } from './dto/update-status.dto';
 import { LocationDto } from './dto/order-location.dto';
 import { RateOrderDto } from './dto/rate-order.dto';
@@ -29,7 +30,7 @@ export class OrdersController {
 
   @Post('quote') @Roles('CLIENT') quote(@Body() body: QuoteOrderDto) { return this.orders.quote(body); }
   @Post() @Roles('CLIENT') create(@CurrentUser() user: { id: string }, @Body() body: CreateOrderDto) { return this.orders.create(user.id, body); }
-  @Get() list(@CurrentUser() user: { id: string; role: 'CLIENT' | 'CAPTAIN' | 'ADMIN' }) { return this.orders.listForUser(user); }
+  @Get() list(@CurrentUser() user: { id: string; role: 'CLIENT' | 'CAPTAIN' | 'ADMIN' }, @Query() query: ListOrdersQueryDto) { return this.orders.listForUser(user, query); }
   @Get('available') @Roles('CAPTAIN') available(@CurrentUser() user: { id: string }, @Query() query: AvailableOrdersQueryDto) {
     return this.orders.available(user.id, query.latitude, query.longitude);
   }

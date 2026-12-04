@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:wasalny_orders/core/api_client.dart';
+import 'package:wasalny_orders/core/captain_profile.dart';
 import 'package:wasalny_orders/core/post_login_route.dart';
 import 'package:wasalny_orders/core/texts.dart';
 import 'package:wasalny_orders/screens.dart';

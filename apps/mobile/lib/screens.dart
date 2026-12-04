@@ -9,6 +9,7 @@ import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:latlong2/latlong.dart';
 import 'core/api_client.dart';
+import 'core/captain_profile.dart';
 import 'core/google_auth.dart';
 import 'core/vehicle_catalog.dart';
 import 'core/post_login_route.dart';
@@ -876,7 +877,8 @@ class CaptainHome extends ConsumerWidget {
     return Scaffold(
       body: SafeArea(
         child: RefreshIndicator(
-          onRefresh: () async => ref.invalidate(captainProfileProvider),
+          onRefresh: () =>
+              ref.read(captainProfileProvider.notifier).refresh(),
           child: ListView(
             padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
             children: [
@@ -894,37 +896,14 @@ class CaptainHome extends ConsumerWidget {
   }
 }
 
-/// Shows the approval panel and polls lightly until the captain is approved,
-/// so the screen swaps to the delivery view without a manual refresh.
-class _CaptainStatusSection extends ConsumerStatefulWidget {
+/// Shows the approval panel. The shared captain profile provider polls in the
+/// background, so the screen swaps to the delivery view as soon as the admin
+/// approval is observed — without restarting the app.
+class _CaptainStatusSection extends ConsumerWidget {
   const _CaptainStatusSection();
-  @override
-  ConsumerState<_CaptainStatusSection> createState() =>
-      _CaptainStatusSectionState();
-}
-
-class _CaptainStatusSectionState extends ConsumerState<_CaptainStatusSection> {
-  Timer? _timer;
 
   @override
-  void initState() {
-    super.initState();
-    _timer = Timer.periodic(const Duration(seconds: 30), (_) {
-      if (!mounted) return;
-      final async = ref.read(captainProfileProvider);
-      final status = async.valueOrNull?['status'] as String? ?? 'PENDING';
-      if (status != 'ACTIVE') ref.invalidate(captainProfileProvider);
-    });
-  }
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final profile = ref.watch(captainProfileProvider);
     return profile.when(
       loading: () => const Padding(
@@ -2400,11 +2379,6 @@ final clientOrdersProvider = FutureProvider<List<dynamic>>((ref) {
   if (userId == null) return const <dynamic>[];
   return ref.watch(apiClientProvider).getList('/orders');
 });
-final captainProfileProvider = FutureProvider<Map<String, dynamic>>((ref) {
-  final userId = ref.watch(_sessionUserIdProvider);
-  if (userId == null) return const <String, dynamic>{};
-  return ref.watch(apiClientProvider).getMap('/captains/me');
-});
 
 class CreateOrderScreen extends ConsumerStatefulWidget {
   const CreateOrderScreen({super.key, this.initialCategory});
@@ -3219,6 +3193,9 @@ class _WalletScreenState extends ConsumerState<WalletScreen>
     WidgetsBinding.instance.addObserver(this);
     _wallet = _loadWallet();
     _loadAdvanceData();
+    // Opening the wallet is a good moment to re-check the account status: an
+    // approval or suspension may have happened since the last poll.
+    unawaited(ref.read(captainProfileProvider.notifier).refresh());
   }
 
   /// A payment can settle in the background (webhook) while the app is away,

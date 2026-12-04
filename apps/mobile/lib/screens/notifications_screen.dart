@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 
 import '../core/api_client.dart';
 import '../core/app_update.dart';
+import '../core/captain_profile.dart';
 
 const _nBg = Color(0xFF03151D);
 const _nCard = Color(0xFF092630);
@@ -42,6 +43,20 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
           _items = items;
           _error = null;
         });
+        // A captain-review notification means the account status just changed;
+        // refresh the cached profile so the home screen reflects it.
+        final isCaptain =
+            ref.read(sessionProvider)?['role']?.toString().toUpperCase() ==
+            'CAPTAIN';
+        final reviewArrived = items.any((item) {
+          if (item is! Map) return false;
+          final metadata = item['metadata'];
+          return metadata is Map &&
+              metadata['screen']?.toString().toUpperCase() == 'CAPTAIN_REVIEW';
+        });
+        if (isCaptain && reviewArrived) {
+          unawaited(ref.read(captainProfileProvider.notifier).refresh());
+        }
       }
     } catch (error) {
       if (mounted) setState(() => _error = ApiClient.errorMessage(error));

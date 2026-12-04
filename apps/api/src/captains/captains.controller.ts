@@ -374,7 +374,33 @@ export class CaptainsController {
     const [wallet, pricing, openAdvances] = await Promise.all([
       this.prisma.wallet.findUnique({
         where: { userId: user.id },
-        include: { user: { select: { walletTransactions: { orderBy: { createdAt: 'desc' }, take: 50 } } } },
+        // Keep the `user.walletTransactions` envelope older app builds read,
+        // but project only the columns the wallet screen renders instead of
+        // returning every scalar on the last 50 transactions.
+        select: {
+          id: true,
+          userId: true,
+          balance: true,
+          currency: true,
+          updatedAt: true,
+          user: {
+            select: {
+              id: true,
+              walletTransactions: {
+                orderBy: { createdAt: 'desc' },
+                take: 50,
+                select: {
+                  id: true,
+                  type: true,
+                  amount: true,
+                  currency: true,
+                  note: true,
+                  createdAt: true,
+                },
+              },
+            },
+          },
+        },
       }),
       this.prisma.pricingSettings.findUnique({ where: { id: 'default' } }),
       this.prisma.captainAdvance.aggregate({
