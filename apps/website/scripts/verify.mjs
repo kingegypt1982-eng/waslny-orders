@@ -4,11 +4,25 @@
  * from an external origin (the site must stay fully self-hosted).
  */
 import fs from 'node:fs';
+import http from 'node:http';
+import net from 'node:net';
 import path from 'node:path';
+import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import QRCode from 'qrcode';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const PLACEHOLDER = 'https://waslny-orders.up.railway.app';
+const SITE_URL = (process.env.SITE_URL || PLACEHOLDER).replace(/\/+$/, '');
+const QR_PATH = path.join(ROOT, 'assets', 'qr-download.svg');
+
+fs.mkdirSync(path.dirname(QR_PATH), { recursive: true });
+fs.writeFileSync(QR_PATH, await QRCode.toString(`${SITE_URL}/download`, {
+  type: 'svg',
+  errorCorrectionLevel: 'Q',
+  margin: 2,
+  color: { dark: '#071B2D', light: '#FFFFFF' },
+}));
 
 const REQUIRED = [
   'index.html', 'privacy.html', 'terms.html', 'delete-account.html', '404.html',
@@ -16,6 +30,7 @@ const REQUIRED = [
   'robots.txt', 'sitemap.xml', 'site.webmanifest',
   'assets/img/logo.png', 'assets/img/hero-480.jpg', 'assets/img/hero-916.jpg',
   'assets/img/og-image.jpg', 'assets/img/favicon.ico', 'assets/img/favicon-32.png',
+  'assets/qr-download.svg',
   'assets/img/apple-touch.png', 'assets/img/icon-192.png', 'assets/img/icon-512.png'
 ];
 
@@ -31,9 +46,39 @@ for (const file of REQUIRED) {
 /* ---------------------------- i18n coverage ----------------------------- */
 const dictSource = fs.readFileSync(path.join(ROOT, 'main.js'), 'utf8');
 const dictKeys = new Set();
+const languageKeys = { ar: new Set(), en: new Set() };
 for (const line of dictSource.split('\n')) {
   const m = line.match(/^ {6}'([a-zA-Z0-9._]+)':\s*'/);
   if (m) dictKeys.add(m[1]);
+}
+for (const language of ['ar', 'en']) {
+  const block = dictSource.match(new RegExp(`${language}: \\{([\\s\\S]*?)\\n    \\}${language === 'ar' ? ',\\n\\n    en:' : '\\n  };'}`));
+  if (!block) {
+    errors.push(`missing ${language} translation dictionary`);
+    continue;
+  }
+  for (const match of block[1].matchAll(/^\s{6}'([a-zA-Z0-9._]+)':\s*'/gm)) {
+    languageKeys[language].add(match[1]);
+  }
+}
+const runtimeKeys = [
+  'download.errorTitle', 'download.errorDesc', 'download.errorHome',
+  'screens.eyebrow', 'screens.title', 'screens.imageAlt',
+];
+for (const language of ['ar', 'en']) {
+  for (const key of runtimeKeys) {
+    if (!languageKeys[language].has(key)) errors.push(`${language}: missing runtime translation ${key}`);
+  }
+}
+const faqKeys = [
+  'faq.eyebrow', 'faq.title', 'faq.desc',
+  ...Array.from({ length: 7 }, (_, index) => [`faq.q${index + 1}`, `faq.a${index + 1}`]).flat(),
+  'faq.deleteLink',
+];
+for (const language of ['ar', 'en']) {
+  for (const key of faqKeys) {
+    if (!languageKeys[language].has(key)) errors.push(`${language}: missing FAQ translation ${key}`);
+  }
 }
 
 const usedKeys = new Set();
@@ -55,7 +100,7 @@ for (const key of usedKeys) {
   if (!dictKeys.has(key)) errors.push(`i18n key used in markup but missing from main.js: ${key}`);
 }
 for (const key of dictKeys) {
-  if (!usedKeys.has(key) && key !== 'a11y.closeMenu' && key !== 'toast.coming') {
+  if (!usedKeys.has(key) && key !== 'a11y.closeMenu' && key !== 'toast.coming' && !runtimeKeys.includes(key)) {
     warnings.push(`i18n key defined but never used: ${key}`);
   }
 }
@@ -77,28 +122,60 @@ for (const [page, html] of htmlSources) {
     if (!ids.has(m[1])) errors.push(`${page}: missing anchor #${m[1]}`);
   }
   for (const m of html.matchAll(/\shref="([^"#]+\.html)(?:#[^"]*)?"/g)) {
-    if (/^https?:\/\//i.test(m[1])) continue;
+    if (/^https?:\/\//i.test(m[1]) || m[1].startsWith('{{SITE_URL}}')) continue;
     if (!fs.existsSync(path.join(ROOT, m[1]))) {
       errors.push(`${page}: missing internal page ${m[1]}`);
     }
   }
+  if (/\sstyle\s*=/.test(html)) errors.push(`${page}: inline style attribute prevents strict CSP`);
 }
 
+const homeHtml = htmlSources.get('index.html') || '';
+if (!homeHtml.includes('id="faq"')) errors.push('index.html is missing the FAQ section');
+if (/<script(?![^>]*\bsrc=)(?![^>]*type="application\/ld\+json")/i.test(homeHtml)) {
+  errors.push('index.html contains an executable inline script');
+}
+const jsonLdBlocks = [];
+for (const match of homeHtml.matchAll(/<script[^>]*type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/gi)) {
+  try {
+    jsonLdBlocks.push(JSON.parse(match[1].trim()));
+  } catch {
+    errors.push('index.html contains invalid JSON-LD');
+  }
+}
+const mobileJsonLd = jsonLdBlocks.find((schema) => schema['@type'] === 'MobileApplication');
+if (!mobileJsonLd) errors.push('index.html is missing MobileApplication JSON-LD');
+else if (mobileJsonLd.operatingSystem !== 'Android' || !mobileJsonLd.downloadUrl?.endsWith('/download')) {
+  errors.push('MobileApplication JSON-LD must target Android and /download');
+} else if ('offers' in mobileJsonLd || 'aggregateRating' in mobileJsonLd || 'review' in mobileJsonLd) {
+  errors.push('MobileApplication JSON-LD contains unverified offer or review data');
+}
+const faqJsonLd = jsonLdBlocks.find((schema) => schema['@type'] === 'FAQPage');
+if (!faqJsonLd || faqJsonLd.mainEntity?.length !== 7) errors.push('FAQPage JSON-LD must contain seven questions');
+const qrSvg = fs.readFileSync(QR_PATH, 'utf8');
+if (!qrSvg.includes('<svg')) errors.push('download QR is not a valid SVG');
+
 /* -------------------- secret and database URI scan ---------------------- */
-for (const file of fs.readdirSync(ROOT, { withFileTypes: true })) {
-  if (file.isDirectory()) continue;
-  const full = path.join(ROOT, file.name);
-  if (!fs.existsSync(full)) continue;
+function walkFiles(directory) {
+  return fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+    if (entry.name === 'node_modules' || entry.name === '.git') return [];
+    const full = path.join(directory, entry.name);
+    return entry.isDirectory() ? walkFiles(full) : [full];
+  });
+}
+for (const full of walkFiles(ROOT)) {
+  if (!/\.(?:html|css|js|mjs|json|xml|txt|md|svg|example)$/.test(full)) continue;
+  const file = path.relative(ROOT, full).replaceAll(path.sep, '/');
   let text;
   try { text = fs.readFileSync(full, 'utf8'); } catch { continue; }
   if (/postgres(?:ql)?:\/\/[^\s"']+/i.test(text) || /mongodb(?:\+srv)?:\/\/[^\s"']+/i.test(text)) {
-    errors.push(`${file.name}: database URI found`);
+    errors.push(`${file}: database URI found`);
   }
   if (/-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/.test(text)) {
-    errors.push(`${file.name}: private key found`);
+    errors.push(`${file}: private key found`);
   }
   if (/(?:api[_-]?key|client[_-]?secret|access[_-]?token)\s*[:=]\s*['"]?[A-Za-z0-9_-]{16,}/i.test(text)) {
-    errors.push(`${file.name}: possible secret found`);
+    errors.push(`${file}: possible secret found`);
   }
 }
 
@@ -106,10 +183,163 @@ for (const file of fs.readdirSync(ROOT, { withFileTypes: true })) {
 const sitemap = fs.readFileSync(path.join(ROOT, 'sitemap.xml'), 'utf8');
 for (const page of ['index.html', 'privacy.html', 'terms.html', 'delete-account.html']) {
   const loc = page === 'index.html' ? '/' : `/${page}`;
-  if (!sitemap.includes(`${PLACEHOLDER}${loc}`)) {
+  if (!sitemap.includes(`{{SITE_URL}}${loc}`)) {
     errors.push(`sitemap.xml is missing ${loc}`);
   }
 }
+
+/* ---------------------------- local HTTP tests -------------------------- */
+function request(port, requestPath, headers = {}) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ hostname: '127.0.0.1', port, path: requestPath, headers }, (res) => {
+      const chunks = [];
+      res.on('data', (chunk) => chunks.push(chunk));
+      res.on('end', () => resolve({
+        status: res.statusCode,
+        headers: res.headers,
+        body: Buffer.concat(chunks).toString('utf8'),
+      }));
+    });
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+async function freePort() {
+  const listener = net.createServer();
+  await new Promise((resolve, reject) => listener.once('error', reject).listen(0, '127.0.0.1', resolve));
+  const { port } = listener.address();
+  await new Promise((resolve) => listener.close(resolve));
+  return port;
+}
+
+async function startMockApi(status, downloadUrl) {
+  const server = http.createServer((req, res) => {
+    if (status !== 200) {
+      res.writeHead(status).end();
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ downloadUrl }));
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  return { server, url: `http://127.0.0.1:${server.address().port}` };
+}
+
+async function startWebsite(mockApi) {
+  const port = await freePort();
+  const child = spawn(process.execPath, ['server.mjs'], {
+    cwd: ROOT,
+    stdio: 'ignore',
+    env: {
+      ...process.env,
+      HOST: '127.0.0.1',
+      PORT: String(port),
+      SITE_URL: 'https://website-check.example',
+      API_BASE_URL: mockApi.url,
+      DOWNLOAD_ALLOWED_HOSTS: 'downloads.example.test',
+    },
+  });
+  for (let attempt = 0; attempt < 60; attempt += 1) {
+    if (child.exitCode !== null) throw new Error('website server exited before becoming ready');
+    try {
+      const health = await request(port, '/healthz');
+      if (health.status === 200) return { child, port };
+    } catch { /* wait for listen */ }
+    await new Promise((resolve) => setTimeout(resolve, 75));
+  }
+  child.kill();
+  throw new Error('website server did not start for HTTP verification');
+}
+
+function assertSecurityHeaders(response, label) {
+  const required = [
+    ['x-content-type-options', 'nosniff'],
+    ['referrer-policy', 'strict-origin-when-cross-origin'],
+    ['x-frame-options', 'DENY'],
+    ['permissions-policy', 'camera=()'],
+  ];
+  for (const [name, value] of required) {
+    if (!String(response.headers[name] || '').includes(value)) errors.push(`${label}: missing ${name}`);
+  }
+  const csp = response.headers['content-security-policy'] || '';
+  if (!csp.includes("frame-ancestors 'none'") || csp.includes('unsafe-inline')) {
+    errors.push(`${label}: CSP is missing strict frame policy or allows unsafe-inline`);
+  }
+  if ('server' in response.headers || 'x-powered-by' in response.headers) errors.push(`${label}: server-identifying header found`);
+}
+
+async function stopChild(child) {
+  if (child.exitCode !== null) return;
+  const exited = new Promise((resolve) => child.once('exit', resolve));
+  child.kill();
+  await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 1500))]);
+}
+
+async function runHttpTests() {
+  let mock;
+  let website;
+  let failingMock;
+  let failingWebsite;
+  try {
+    mock = await startMockApi(200, 'https://downloads.example.test/waslny.apk');
+    website = await startWebsite(mock);
+    const home = await request(website.port, '/', { 'accept-encoding': 'br' });
+    if (home.status !== 200 || home.headers['cache-control'] !== 'no-cache') errors.push('GET /: expected 200 and no-cache');
+    if (home.headers['content-encoding'] !== 'br') errors.push('GET /: Brotli compression missing');
+    assertSecurityHeaders(home, 'GET /');
+
+    const homePlain = await request(website.port, '/');
+    if (!homePlain.body.includes('https://website-check.example/')) errors.push('SITE_URL was not substituted in HTML');
+    const robots = await request(website.port, '/robots.txt');
+    const sitemapResponse = await request(website.port, '/sitemap.xml');
+    if (!robots.body.includes('https://website-check.example/sitemap.xml')) errors.push('SITE_URL was not substituted in robots.txt');
+    if (!sitemapResponse.body.includes('https://website-check.example/')) errors.push('SITE_URL was not substituted in sitemap.xml');
+
+    const asset = await request(website.port, '/assets/img/logo.png');
+    if (!String(asset.headers['cache-control']).includes('immutable')) errors.push('fixed image asset is not immutable-cached');
+    const health = await request(website.port, '/healthz');
+    if (health.status !== 200) errors.push('/healthz did not return 200');
+    assertSecurityHeaders(health, '/healthz');
+
+    const redirect = await request(website.port, '/download', { 'x-forwarded-proto': 'https' });
+    if (redirect.status !== 302 || redirect.headers.location !== 'https://downloads.example.test/waslny.apk') errors.push('/download valid URL did not return the expected 302');
+    if (redirect.headers['cache-control'] !== 'no-store') errors.push('/download redirect is not no-store');
+    if (!redirect.headers['strict-transport-security']) errors.push('HTTPS proxy request is missing HSTS');
+    assertSecurityHeaders(redirect, '/download 302');
+
+    const notFound = await request(website.port, '/no-such-page');
+    if (notFound.status !== 404 || !notFound.body.includes('class="error-page"')) errors.push('unknown path did not serve 404.html with 404 status');
+    assertSecurityHeaders(notFound, '404');
+    const traversal = await request(website.port, '/%2e%2e%2fserver.mjs');
+    if (traversal.status !== 400 || traversal.body.includes('createServer')) errors.push('path traversal request was not safely rejected');
+    assertSecurityHeaders(traversal, 'path traversal');
+
+    await stopChild(website.child);
+    website = null;
+    await new Promise((resolve) => mock.server.close(resolve));
+    mock = null;
+
+    failingMock = await startMockApi(503, null);
+    failingWebsite = await startWebsite(failingMock);
+    const unavailable = await request(failingWebsite.port, '/download');
+    if (unavailable.status !== 503 || unavailable.headers['cache-control'] !== 'no-store') errors.push('/download API failure did not return no-store 503');
+    if (unavailable.body.includes('127.0.0.1') || unavailable.body.includes('Error:')) errors.push('/download failure leaked internal details');
+    assertSecurityHeaders(unavailable, '/download 503');
+    const healthWithoutApi = await request(failingWebsite.port, '/healthz');
+    if (healthWithoutApi.status !== 200) errors.push('/healthz depends on the API');
+    assertSecurityHeaders(healthWithoutApi, '/healthz without API');
+  } catch (error) {
+    errors.push(`local HTTP tests could not complete: ${error.message}`);
+  } finally {
+    if (website) await stopChild(website.child);
+    if (failingWebsite) await stopChild(failingWebsite.child);
+    if (mock?.server.listening) await new Promise((resolve) => mock.server.close(resolve));
+    if (failingMock?.server.listening) await new Promise((resolve) => failingMock.server.close(resolve));
+  }
+}
+
+await runHttpTests();
 
 /* --------------------------------- report -------------------------------- */
 const totalBytes = REQUIRED
@@ -118,6 +348,7 @@ const totalBytes = REQUIRED
 
 console.log(`Waslny Orders website — verified ${REQUIRED.length} files, ${(totalBytes / 1024).toFixed(1)} KB total`);
 console.log(`  i18n: ${dictKeys.size} keys defined, ${usedKeys.size} used in markup`);
+console.log('  HTTP: routes, security headers, compression, download, cache, health and traversal checked locally');
 
 if (warnings.length) {
   console.log('\nWarnings:');

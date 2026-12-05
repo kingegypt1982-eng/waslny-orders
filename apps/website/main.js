@@ -7,6 +7,8 @@
 (() => {
   'use strict';
 
+  document.documentElement.classList.add('js');
+
   const STORAGE_KEY = 'waslny-lang';
   const DEFAULT_LANG = 'ar';
 
@@ -41,6 +43,7 @@
       'nav.services': 'خدماتنا',
       'nav.how': 'كيف تعمل الخدمة؟',
       'nav.couriers': 'للمندوبين',
+      'nav.faq': 'الأسئلة الشائعة',
       'nav.contact': 'تواصل معنا',
       'nav.download': 'تحميل التطبيق',
 
@@ -128,6 +131,32 @@
       'download.install1': 'السماح بالتثبيت من هذا المصدر.',
       'download.install2': 'فتح ملف التثبيت الذي تم تحميله على الجهاز.',
       'download.install3': 'اتّباع تنبيه Google Play Protect إن ظهر، والتحقق قبل المتابعة.',
+      'download.qrAlt': 'رمز QR لفتح رابط تحميل تطبيق وصلني أوردر',
+      'download.qrCaption': 'امسح الرمز لفتح رابط التحميل',
+      'download.errorTitle': 'تعذر تحميل التطبيق حاليًا',
+      'download.errorDesc': 'التنزيل غير متاح مؤقتًا. حاول مرة أخرى لاحقًا.',
+      'download.errorHome': 'العودة إلى الصفحة الرئيسية',
+      'screens.eyebrow': 'من داخل التطبيق',
+      'screens.title': 'لقطات من التطبيق',
+      'screens.imageAlt': 'لقطة شاشة من تطبيق وصلني أوردر',
+      'faq.eyebrow': 'إجابات سريعة',
+      'faq.title': 'الأسئلة الشائعة',
+      'faq.desc': 'معلومات مختصرة عن التسجيل والطلبات والحساب.',
+      'faq.q1': 'كيف أسجل كعميل أو مندوب؟',
+      'faq.a1': 'افتح التطبيق واختر نوع الحساب عند التسجيل. يتوفر أيضًا تسجيل الدخول عبر Google.',
+      'faq.q2': 'كيف أتابع طلبي؟',
+      'faq.a2': 'افتح الطلب من سجل الطلبات لمشاهدة حالته ومعلوماته في شاشة التتبع.',
+      'faq.q3': 'كيف أتواصل مع الدعم؟',
+      'faq.a3': 'أرسل رسالة إلى البريد الرسمي الظاهر في صفحة التواصل.',
+      'faq.q4': 'كيف أحذف حسابي؟',
+      'faq.a4': 'أرسل طلب الحذف من بريد التسجيل إلى بريد الدعم وفق الخطوات في',
+      'faq.deleteLink': 'صفحة حذف الحساب',
+      'faq.q5': 'هل يمكنني إلغاء الطلب؟',
+      'faq.a5': 'يسمح النظام للعميل بالإلغاء قبل استلام الشحنة. بعد تسجيل الاستلام لا يتيح الإلغاء للعميل.',
+      'faq.q6': 'كيف تتم مراجعة حساب المندوب؟',
+      'faq.a6': 'يرفع المندوب بياناته ومستنداته المطلوبة، ثم تراجعها الإدارة قبل تفعيل الحساب.',
+      'faq.q7': 'ما مستندات المندوب المطلوبة؟',
+      'faq.a7': 'تشمل وجه وظهر بطاقة الرقم القومي، صورة شخصية، وجه وظهر رخصة القيادة، ومستند المركبة من الوجهين، مع صورة للموتوسيكل عند طلبها.',
 
       'contact.eyebrow': 'تواصل معنا',
       'contact.title': 'نسعد بسؤالك أو ملاحظتك',
@@ -208,6 +237,7 @@
       'nav.services': 'Our Services',
       'nav.how': 'How It Works',
       'nav.couriers': 'For Couriers',
+      'nav.faq': 'FAQ',
       'nav.download': 'Download App',
       'nav.contact': 'Contact Us',
 
@@ -295,6 +325,32 @@
       'download.install1': 'Allow installation from this source.',
       'download.install2': 'Open the downloaded installation file on your device.',
       'download.install3': 'Follow the Google Play Protect prompt if it appears and verify before continuing.',
+      'download.qrAlt': 'QR code that opens the Waslny Orders app download link',
+      'download.qrCaption': 'Scan the code to open the download link',
+      'download.errorTitle': 'The app cannot be downloaded right now',
+      'download.errorDesc': 'The download is temporarily unavailable. Please try again later.',
+      'download.errorHome': 'Return to the home page',
+      'screens.eyebrow': 'Inside the app',
+      'screens.title': 'App screenshots',
+      'screens.imageAlt': 'Screenshot from the Waslny Orders app',
+      'faq.eyebrow': 'Quick answers',
+      'faq.title': 'Frequently asked questions',
+      'faq.desc': 'Short answers about registration, orders and accounts.',
+      'faq.q1': 'How do I register as a customer or courier?',
+      'faq.a1': 'Open the app and choose an account type during registration. Google sign-in is also available.',
+      'faq.q2': 'How do I track my order?',
+      'faq.a2': 'Open the order from order history to see its status and details on the tracking screen.',
+      'faq.q3': 'How do I contact support?',
+      'faq.a3': 'Email the official support address shown on the contact page.',
+      'faq.q4': 'How do I delete my account?',
+      'faq.a4': 'Send a deletion request from your registered email to support using the steps on the',
+      'faq.deleteLink': 'account deletion page',
+      'faq.q5': 'Can I cancel an order?',
+      'faq.a5': 'The system lets customers cancel before pickup. Customer cancellation is unavailable once pickup is recorded.',
+      'faq.q6': 'How is a courier account reviewed?',
+      'faq.a6': 'The courier submits their details and required documents, which the admin team reviews before activation.',
+      'faq.q7': 'Which documents does a courier need?',
+      'faq.a7': 'They include both sides of the national ID, a personal photo, both sides of the driving licence and vehicle registration, and a motorbike photo when requested.',
 
       'contact.eyebrow': 'Contact Us',
       'contact.title': 'We are happy to hear from you',
@@ -390,6 +446,7 @@
     setMeta('name', 'twitter:title', dict['meta.title']);
     setMeta('name', 'twitter:description', dict['meta.description']);
     setMeta('name', 'description', dict['meta.description']);
+    updateFaqJsonLd(dict);
 
     $$('[data-lang-opt]').forEach((el) => {
       el.classList.toggle('is-active', el.getAttribute('data-lang-opt') === (isAr ? 'ar' : 'en'));
@@ -408,6 +465,24 @@
     if (!content) return;
     const el = document.head.querySelector(`meta[${attr}="${name}"]`);
     if (el) el.setAttribute('content', content);
+  }
+
+  function updateFaqJsonLd(dict) {
+    const script = $('#faqJsonLd');
+    if (!script) return;
+    const questions = [];
+    for (let index = 1; index <= 7; index += 1) {
+      questions.push({
+        '@type': 'Question',
+        name: dict[`faq.q${index}`],
+        acceptedAnswer: { '@type': 'Answer', text: dict[`faq.a${index}`] }
+      });
+    }
+    script.textContent = JSON.stringify({
+      '@context': 'https://schema.org',
+      '@type': 'FAQPage',
+      mainEntity: questions
+    });
   }
 
   function currentLang() {
@@ -505,6 +580,64 @@
     items.forEach((el) => observer.observe(el));
   }
 
+  function initScreenshots() {
+    const candidates = Array.from({ length: 8 }, (_, index) => {
+      const number = String(index + 1).padStart(2, '0');
+      return ['png', 'jpg', 'webp'].map((extension) => `assets/screens/screen-${number}.${extension}`);
+    });
+
+    Promise.all(candidates.map((formats) => new Promise((resolve) => {
+      let formatIndex = 0;
+      const tryNext = () => {
+        if (formatIndex >= formats.length) return resolve(null);
+        const image = new Image();
+        image.onload = () => resolve(image.src);
+        image.onerror = () => { formatIndex += 1; tryNext(); };
+        image.src = formats[formatIndex];
+      };
+      tryNext();
+    }))).then((sources) => {
+      const available = sources.filter(Boolean);
+      if (!available.length) return;
+
+      const section = document.createElement('section');
+      section.className = 'app-screens section section-soft';
+      section.id = 'app-screens';
+      section.setAttribute('aria-labelledby', 'screensTitle');
+      const container = document.createElement('div');
+      container.className = 'container';
+      const header = document.createElement('header');
+      header.className = 'section-head';
+      const eyebrow = document.createElement('p');
+      eyebrow.className = 'eyebrow';
+      eyebrow.dataset.i18n = 'screens.eyebrow';
+      const title = document.createElement('h2');
+      title.id = 'screensTitle';
+      title.dataset.i18n = 'screens.title';
+      header.append(eyebrow, title);
+      const gallery = document.createElement('div');
+      gallery.className = 'screens-gallery';
+      container.append(header, gallery);
+      section.append(container);
+
+      for (const src of available) {
+        const image = document.createElement('img');
+        image.src = src;
+        image.width = 270;
+        image.height = 540;
+        image.loading = 'lazy';
+        image.decoding = 'async';
+        image.dataset.i18nAttr = 'alt screens.imageAlt';
+        const figure = document.createElement('figure');
+        figure.append(image);
+        gallery.append(figure);
+      }
+      const faq = $('#faq');
+      faq?.before(section);
+      applyLang(DICT[currentLang()]);
+    });
+  }
+
   /* --------------------------- coming soon ----------------------------- */
   function initComingSoon() {
     document.addEventListener('click', (e) => {
@@ -522,6 +655,7 @@
     initNav();
     initActiveLinks();
     initReveal();
+    initScreenshots();
     initComingSoon();
 
     const toggle = $('#langToggle');

@@ -9,7 +9,10 @@
   },
   "scripts": {
     "start": "node server.mjs",
-    "check": "node scripts/verify.mjs",
+    "check": "node scripts/generate-download-qr.mjs && node scripts/verify.mjs",
     "build:images": "powershell -ExecutionPolicy Bypass -File tools/build-images.ps1"
+  },
+  "devDependencies": {
+    "qrcode": "^1.5.4"
   }
 }

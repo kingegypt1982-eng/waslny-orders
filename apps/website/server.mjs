@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
@@ -49,23 +50,29 @@ const COMPRESSIBLE = new Set(['.html', '.css', '.js', '.mjs', '.json', '.xml', '
 const TEXTUAL = new Set(['.html', '.xml', '.txt']);
 
 const CACHE = {
-  html: 'public, max-age=60',
+  html: 'no-cache',
   asset: 'public, max-age=86400',
-  image: 'public, max-age=604800'
+  image: 'public, max-age=604800',
+  immutable: 'public, max-age=31536000, immutable'
 };
 
-function cacheFor(ext) {
+function cacheFor(urlPath, ext) {
   if (ext === '.html') return CACHE.html;
+  if (urlPath.startsWith('/assets/') || ext === '.woff' || ext === '.woff2') return CACHE.immutable;
   if (Object.hasOwn(MIME, ext) && MIME[ext].startsWith('image/')) return CACHE.image;
   return CACHE.asset;
 }
 
-function securityHeaders(res) {
+function securityHeaders(req, res, nonce = '') {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
-  res.setHeader('Permissions-Policy', 'geolocation=(), microphone=(), camera=()');
-  res.setHeader('X-Powered-By', 'Waslny Orders');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Permissions-Policy', 'camera=(), geolocation=(), microphone=(), payment=()');
+  res.setHeader('Content-Security-Policy', `default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; script-src 'self' 'nonce-${nonce}'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-src 'none'; form-action 'self'`);
+  const forwardedProto = (req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+  if (req.socket?.encrypted || forwardedProto === 'https') {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
 }
 
 function send(res, status, headers, body, headOnly) {
@@ -75,12 +82,23 @@ function send(res, status, headers, body, headOnly) {
 }
 
 async function readSafe(urlPath) {
-  const decoded = decodeURIComponent(urlPath.split('?')[0].split('#')[0]);
-  const normalized = path.posix.normalize(decoded).replace(/^(\.\.[/\\])+/, '');
-  const target = path.resolve(ROOT, '.' + (normalized.startsWith('/') ? normalized : `/${normalized}`));
-
-  if (target !== ROOT && !target.startsWith(ROOT + path.sep)) return null; // path traversal
-  return target;
+  let decoded;
+  try {
+    decoded = decodeURIComponent(urlPath.split('?')[0].split('#')[0]);
+  } catch {
+    return null;
+  }
+  if (decoded.includes('\0') || decoded.includes('\\') || /(^|\/)\.\.($|\/)/.test(decoded)) return null;
+  const normalized = path.posix.normalize(decoded);
+  const target = path.resolve(ROOT, `.${normalized.startsWith('/') ? normalized : `/${normalized}`}`);
+  if (target !== ROOT && !target.startsWith(ROOT + path.sep)) return null;
+  const [realRoot, realTarget] = await Promise.all([
+    fsp.realpath(ROOT),
+    fsp.realpath(target).catch(() => null),
+  ]);
+  if (!realTarget) return target;
+  if (realTarget !== realRoot && !realTarget.startsWith(realRoot + path.sep)) return null;
+  return realTarget;
 }
 
 function isAllowedDownloadHost(hostname) {
@@ -131,9 +149,9 @@ async function fetchDownloadUrl() {
   }
 }
 
-function sendDownloadUnavailable(res, headOnly) {
-  securityHeaders(res);
-  const body = Buffer.from(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>تعذر تحميل التطبيق</title></head><body style="font-family:Tahoma,sans-serif;background:#071b2d;color:#fff;min-height:100vh;margin:0;display:grid;place-items:center;text-align:center"><main style="max-width:520px;padding:24px"><h1>تعذر تحميل التطبيق حاليًا</h1><p>التنزيل غير متاح مؤقتًا. حاول مرة أخرى لاحقًا.</p><a href="/" style="display:inline-block;margin-top:12px;padding:12px 18px;border-radius:10px;background:#13c76a;color:#06231a;text-decoration:none">العودة إلى الصفحة الرئيسية</a></main></body></html>`);
+function sendDownloadUnavailable(req, res, headOnly, nonce) {
+  securityHeaders(req, res, nonce);
+  const body = Buffer.from(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title data-i18n="download.errorTitle">تعذر تحميل التطبيق</title><link rel="stylesheet" href="/styles.css"></head><body><main class="download-error"><h1 data-i18n="download.errorTitle">تعذر تحميل التطبيق حاليًا</h1><p data-i18n="download.errorDesc">التنزيل غير متاح مؤقتًا. حاول مرة أخرى لاحقًا.</p><a class="btn btn-primary" href="/" data-i18n="download.errorHome">العودة إلى الصفحة الرئيسية</a><script src="/main.js" defer></script></main></body></html>`);
   send(res, 503, {
     'Content-Type': 'text/html; charset=utf-8',
     'Cache-Control': 'no-store',
@@ -142,11 +160,9 @@ function sendDownloadUnavailable(res, headOnly) {
 }
 
 function rewriteSiteUrl(buffer) {
-  if (SITE_URL === PLACEHOLDER_ORIGIN) return buffer;
-  return Buffer.from(
-    buffer.toString('utf8').split(PLACEHOLDER_ORIGIN).join(SITE_URL),
-    'utf8'
-  );
+  return Buffer.from(buffer.toString('utf8')
+    .split(PLACEHOLDER_ORIGIN).join(SITE_URL)
+    .split('{{SITE_URL}}').join(SITE_URL), 'utf8');
 }
 
 async function serveFile(req, res, filePath, headOnly, status = 200) {
@@ -156,17 +172,24 @@ async function serveFile(req, res, filePath, headOnly, status = 200) {
 
   let body = await fsp.readFile(filePath);
   if (TEXTUAL.has(ext)) body = rewriteSiteUrl(body);
+  const nonce = ext === '.html' ? randomBytes(18).toString('base64') : '';
+  if (nonce) body = Buffer.from(body.toString('utf8').replaceAll('{{CSP_NONCE}}', nonce), 'utf8');
+  securityHeaders(req, res, nonce);
 
   const headers = {
     'Content-Type': type,
-    'Cache-Control': cacheFor(ext)
+    'Cache-Control': cacheFor(req.url?.split('?')[0] || '/', ext)
   };
 
-  const acceptsGzip = /\bgzip\b/.test(req.headers['accept-encoding'] || '');
-  if (acceptsGzip && COMPRESSIBLE.has(ext) && body.length > 1024) {
+  const encodings = req.headers['accept-encoding'] || '';
+  if (/\bbr\b/.test(encodings) && COMPRESSIBLE.has(ext) && body.length > 1024) {
+    body = zlib.brotliCompressSync(body, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5 } });
+    headers['Content-Encoding'] = 'br';
+    headers.Vary = 'Accept-Encoding';
+  } else if (/\bgzip\b/.test(encodings) && COMPRESSIBLE.has(ext) && body.length > 1024) {
     body = zlib.gzipSync(body, { level: 6 });
     headers['Content-Encoding'] = 'gzip';
-    headers['Vary'] = 'Accept-Encoding';
+    headers.Vary = 'Accept-Encoding';
   }
   headers['Content-Length'] = body.length;
 
@@ -179,7 +202,7 @@ const server = http.createServer(async (req, res) => {
   const headOnly = req.method === 'HEAD';
 
   if (req.method !== 'GET' && !headOnly) {
-    securityHeaders(res);
+    securityHeaders(req, res);
     send(res, 405, { 'Content-Type': 'text/plain; charset=utf-8', Allow: 'GET, HEAD' }, 'Method Not Allowed', false);
     return;
   }
@@ -189,15 +212,15 @@ const server = http.createServer(async (req, res) => {
     const pathname = url.split('?')[0];
 
     if (pathname === '/download') {
-      res.setHeader('Cache-Control', 'no-store');
-      res.setHeader('Pragma', 'no-cache');
+      const nonce = randomBytes(18).toString('base64');
+      securityHeaders(req, res, nonce);
       const downloadUrl = await fetchDownloadUrl();
       if (!downloadUrl) {
-        sendDownloadUnavailable(res, headOnly);
+        sendDownloadUnavailable(req, res, headOnly, nonce);
         log(req, res, pathname, started);
         return;
       }
-      securityHeaders(res);
+      securityHeaders(req, res, nonce);
       send(res, 302, {
         'Location': downloadUrl,
         'Cache-Control': 'no-store',
@@ -210,7 +233,7 @@ const server = http.createServer(async (req, res) => {
 
     // Health endpoint used by Railway.
     if (pathname === '/health' || pathname === '/healthz') {
-      securityHeaders(res);
+      securityHeaders(req, res);
       const body = Buffer.from(JSON.stringify({ status: 'ok', service: 'waslny-website' }));
       send(res, 200, {
         'Content-Type': 'application/json; charset=utf-8',
@@ -222,7 +245,7 @@ const server = http.createServer(async (req, res) => {
 
     let target = await readSafe(pathname);
     if (!target) {
-      securityHeaders(res);
+      securityHeaders(req, res);
       send(res, 400, { 'Content-Type': 'text/plain; charset=utf-8' }, 'Bad Request', headOnly);
       return;
     }
@@ -235,7 +258,6 @@ const server = http.createServer(async (req, res) => {
 
     if (!stats?.isFile()) {
       const notFound = path.join(ROOT, '404.html');
-      securityHeaders(res);
       let handled = false;
       if (fs.existsSync(notFound)) {
         handled = await serveFile(req, res, notFound, headOnly, 404).catch(() => false);
@@ -247,15 +269,15 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    securityHeaders(res);
     const ok = await serveFile(req, res, target, headOnly);
     if (!ok) {
+      securityHeaders(req, res);
       send(res, 404, { 'Content-Type': 'text/plain; charset=utf-8' }, 'Not Found', headOnly);
     }
     log(req, res, pathname, started);
   } catch (err) {
-    console.error('[server] error:', err?.message || err);
-    securityHeaders(res);
+    console.error('[server] request failed');
+    securityHeaders(req, res);
     if (!res.headersSent) {
       send(res, 500, { 'Content-Type': 'text/plain; charset=utf-8' }, 'Internal Server Error', false);
     } else {
