@@ -23,7 +23,7 @@ void main() {
     final api = _TrackingApiClient(await _preferences());
     await _pumpTracking(tester, api);
 
-    expect(find.text('جارٍ البحث عن مندوب'), findsOneWidget);
+    expect(find.text('جاري البحث عن مندوب قريب'), findsOneWidget);
     expect(find.byKey(const ValueKey('cancel-order-button')), findsOneWidget);
 
     final map = tester.widget<FlutterMap>(find.byType(FlutterMap));
@@ -39,11 +39,68 @@ void main() {
     );
     final mapHeight = tester.getSize(find.byType(FlutterMap)).height;
     expect(mapHeight, greaterThan(150));
-    expect(mapHeight, lessThan(300));
+    expect(mapHeight, lessThan(500));
     expect(
       tester.getRect(find.byKey(const ValueKey('cancel-order-button'))).bottom,
       lessThanOrEqualTo(tester.view.physicalSize.height),
     );
+  });
+
+  testWidgets('accepted order shows real captain data and contact action', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final api = _TrackingApiClient(await _preferences())
+      ..order['status'] = 'ACCEPTED'
+      ..order['captainId'] = 'captain-1'
+      ..order['captain'] = {
+        'id': 'captain-1',
+        'name': 'أحمد مندوب',
+        'phone': '+201001112222',
+        'rating': 4.8,
+        'vehicleType': 'دراجة نارية',
+        'vehicleMake': 'Honda',
+        'vehicleModel': 'CG125',
+      };
+    await _pumpTracking(tester, api);
+
+    expect(find.byKey(const ValueKey('captain-accepted-card')), findsOneWidget);
+    expect(find.text('تم قبول طلبك'), findsOneWidget);
+    expect(find.text('أحمد مندوب'), findsOneWidget);
+    expect(find.text('دراجة نارية • Honda • CG125'), findsOneWidget);
+    expect(find.byKey(const ValueKey('call-captain-button')), findsOneWidget);
+  });
+
+  testWidgets('search automatically switches to accepted after polling', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final api = _TrackingApiClient(await _preferences());
+    await _pumpTracking(tester, api);
+    expect(find.byKey(const ValueKey('captain-search-card')), findsOneWidget);
+
+    api.order['status'] = 'ACCEPTED';
+    api.order['captainId'] = 'captain-1';
+    api.order['captain'] = {
+      'id': 'captain-1',
+      'name': 'م/ خالد',
+      'phone': '+201009998888',
+    };
+
+    await tester.pump(const Duration(seconds: 15));
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(find.byKey(const ValueKey('captain-search-card')), findsNothing);
+    expect(find.byKey(const ValueKey('captain-accepted-card')), findsOneWidget);
+    expect(find.text('م/ خالد'), findsOneWidget);
   });
 
   testWidgets('live captain marker is added to the tracking map', (
@@ -64,17 +121,18 @@ void main() {
       };
     await _pumpTracking(tester, api);
 
-    final markers = tester.widget<MarkerLayer>(find.byType(MarkerLayer)).markers;
+    final markers = tester
+        .widget<MarkerLayer>(find.byType(MarkerLayer))
+        .markers;
     expect(markers, hasLength(3));
     expect(
-      markers.any((marker) => marker.key == const ValueKey('live-captain-marker')),
+      markers.any(
+        (marker) => marker.key == const ValueKey('live-captain-marker'),
+      ),
       isTrue,
     );
     expect(find.textContaining('آخر تحديث للموقع'), findsOneWidget);
-    expect(
-      api.getPaths,
-      contains('/orders/order-1/location'),
-    );
+    expect(api.getPaths, contains('/orders/order-1/location'));
   });
 
   testWidgets('client rates a completed order once', (tester) async {
@@ -99,10 +157,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 50));
 
     expect(api.postPaths, ['/orders/order-1/rating']);
-    expect(api.ratingPosts.single, {
-      'stars': 4,
-      'comment': 'ممتاز',
-    });
+    expect(api.ratingPosts.single, {'stars': 4, 'comment': 'ممتاز'});
     expect(find.text('تقييمك لهذه الرحلة'), findsOneWidget);
     expect(find.text('4 من 5'), findsOneWidget);
     expect(find.byKey(const ValueKey('submit-rating-button')), findsNothing);
@@ -126,46 +181,47 @@ void main() {
     expect(find.byKey(const ValueKey('submit-rating-button')), findsOneWidget);
   });
 
-  testWidgets('client rating button is disabled while the request is in flight', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(800, 1600);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
+  testWidgets(
+    'client rating button is disabled while the request is in flight',
+    (tester) async {
+      tester.view.physicalSize = const Size(800, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
 
-    final api = _TrackingApiClient(await _preferences())
-      ..order['status'] = 'COMPLETED'
-      ..order['captainId'] = 'captain-1'
-      ..ratingCompleter = Completer<Map<String, dynamic>>();
-    await _pumpTracking(tester, api);
+      final api = _TrackingApiClient(await _preferences())
+        ..order['status'] = 'COMPLETED'
+        ..order['captainId'] = 'captain-1'
+        ..ratingCompleter = Completer<Map<String, dynamic>>();
+      await _pumpTracking(tester, api);
 
-    await tester.tap(find.byKey(const ValueKey('rating-star-3')));
-    await tester.tap(find.byKey(const ValueKey('submit-rating-button')));
-    await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('rating-star-3')));
+      await tester.tap(find.byKey(const ValueKey('submit-rating-button')));
+      await tester.pump();
 
-    expect(api.ratingPosts, hasLength(1));
-    expect(
-      tester
-          .widget<ElevatedButton>(
-            find.byKey(const ValueKey('submit-rating-button')),
-          )
-          .onPressed,
-      isNull,
-    );
-    await tester.tap(
-      find.byKey(const ValueKey('submit-rating-button')),
-      warnIfMissed: false,
-    );
-    await tester.pump();
-    expect(api.ratingPosts, hasLength(1));
+      expect(api.ratingPosts, hasLength(1));
+      expect(
+        tester
+            .widget<ElevatedButton>(
+              find.byKey(const ValueKey('submit-rating-button')),
+            )
+            .onPressed,
+        isNull,
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('submit-rating-button')),
+        warnIfMissed: false,
+      );
+      await tester.pump();
+      expect(api.ratingPosts, hasLength(1));
 
-    api.savedRating = {'stars': 3};
-    api.ratingCompleter!.complete({});
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 50));
-    expect(find.text('3 من 5'), findsOneWidget);
-  });
+      api.savedRating = {'stars': 3};
+      api.ratingCompleter!.complete({});
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.text('3 من 5'), findsOneWidget);
+    },
+  );
 
   testWidgets('client 409 hides the rating card without an error', (
     tester,
@@ -243,9 +299,8 @@ void main() {
         ),
         GoRoute(
           path: '/captain/trip/:id',
-          builder: (_, state) => Scaffold(
-            body: Text('trip ${state.pathParameters['id']}'),
-          ),
+          builder: (_, state) =>
+              Scaffold(body: Text('trip ${state.pathParameters['id']}')),
         ),
       ],
     );

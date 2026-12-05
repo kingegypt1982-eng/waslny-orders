@@ -5,6 +5,7 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../core/api_client.dart';
 import '../core/chat_config.dart';
@@ -174,7 +175,9 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen> {
     setState(() => _ratingBusy = true);
     try {
       final comment = _ratingComment.text.trim();
-      await ref.read(apiClientProvider).post(
+      await ref
+          .read(apiClientProvider)
+          .post(
             '/orders/${widget.orderId}/rating',
             data: {
               'stars': _ratingStars,
@@ -241,6 +244,21 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen> {
     }
   }
 
+  Future<void> _callCaptain(Map<String, dynamic> order) async {
+    final captain = _trackCaptain(order);
+    final phone = captain?['phone']?.toString().trim();
+    if (phone == null || phone.isEmpty) {
+      if (mounted) _showTrackMessage(context, 'رقم المندوب غير متاح حاليًا');
+      return;
+    }
+    final uri = Uri(scheme: 'tel', path: phone);
+    if (!await canLaunchUrl(uri)) {
+      if (mounted) _showTrackMessage(context, 'تعذر فتح تطبيق الاتصال');
+      return;
+    }
+    await launchUrl(uri);
+  }
+
   Future<void> _confirmDelivery() async {
     try {
       await ref
@@ -292,7 +310,8 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen> {
                     subtitle: order == null
                         ? '...'
                         : 'طلب ${order['reference'] ?? ''}',
-                    onBack: () => context.canPop() ? context.pop() : context.go('/'),
+                    onBack: () =>
+                        context.canPop() ? context.pop() : context.go('/'),
                     onRefresh: _load,
                     onOpenChat: () => _openChat(order!),
                   ),
@@ -306,7 +325,16 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen> {
                         builder: (context, constraints) => Column(
                           children: [
                             SizedBox(
-                              height: constraints.maxHeight * 0.32,
+                              height:
+                                  constraints.maxHeight *
+                                  (const {
+                                        'PENDING',
+                                        'SEARCHING_CAPTAIN',
+                                      }.contains(order['status'])
+                                      ? 0.52
+                                      : order['status'] == 'ACCEPTED'
+                                      ? 0.48
+                                      : 0.32),
                               child: _TMap(
                                 order: order,
                                 mapController: _mapController,
@@ -320,8 +348,9 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen> {
                                 canceling: _canceling,
                                 onConfirmDelivery: _confirmDelivery,
                                 onCaptainTransition: _captainTransition,
-                                onOpenCaptainTrip: () =>
-                                    context.push('/captain/trip/${order['id']}'),
+                                onOpenCaptainTrip: () => context.push(
+                                  '/captain/trip/${order['id']}',
+                                ),
                                 rating: _rating,
                                 ratingBusy: _ratingBusy,
                                 ratingHidden: _ratingHidden,
@@ -330,6 +359,8 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen> {
                                 onRatingStarsChanged: (stars) =>
                                     setState(() => _ratingStars = stars),
                                 onSubmitRating: _submitRating,
+                                onCallCaptain: () => _callCaptain(order),
+                                onChatCaptain: () => _openChat(order),
                               ),
                             ),
                           ],
@@ -643,6 +674,8 @@ class _TBody extends ConsumerWidget {
     required this.ratingComment,
     required this.onRatingStarsChanged,
     required this.onSubmitRating,
+    required this.onCallCaptain,
+    required this.onChatCaptain,
   });
   final Map<String, dynamic> order;
   final bool canceling;
@@ -656,6 +689,8 @@ class _TBody extends ConsumerWidget {
   final TextEditingController ratingComment;
   final ValueChanged<int> onRatingStarsChanged;
   final VoidCallback onSubmitRating;
+  final VoidCallback onCallCaptain;
+  final VoidCallback onChatCaptain;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -664,18 +699,32 @@ class _TBody extends ConsumerWidget {
     final isClient = role == 'CLIENT';
     // Pickup and delivery confirmations require photo proof. The shared trip
     // screen owns that flow, so open it instead of calling PATCH /status here.
-    final needsProof =
-        status == 'ARRIVED_AT_PICKUP' || status == 'ON_THE_WAY';
+    final needsProof = status == 'ARRIVED_AT_PICKUP' || status == 'ON_THE_WAY';
     final captain = _trackCaptain(order);
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
       children: [
-        _TStatusCard(order: order, status: status),
-        const SizedBox(height: 12),
-        _TInfoCard(order: order, status: status),
-        if (captain != null) ...[
+        if (status == 'PENDING' || status == 'SEARCHING_CAPTAIN') ...[
+          _TSearchCard(order: order),
           const SizedBox(height: 12),
-          _TCaptainCard(captain: captain),
+          _TInfoCard(order: order, status: status),
+        ] else if (status == 'ACCEPTED') ...[
+          _TAcceptedCard(
+            order: order,
+            captain: captain,
+            onCall: onCallCaptain,
+            onChat: onChatCaptain,
+          ),
+          const SizedBox(height: 12),
+          _TInfoCard(order: order, status: status),
+        ] else ...[
+          _TStatusCard(order: order, status: status),
+          const SizedBox(height: 12),
+          _TInfoCard(order: order, status: status),
+          if (captain != null) ...[
+            const SizedBox(height: 12),
+            _TCaptainCard(captain: captain),
+          ],
         ],
         if (status == 'CANCELLED') ...[
           const SizedBox(height: 12),
@@ -737,7 +786,9 @@ class _TBody extends ConsumerWidget {
               ),
               icon: const Icon(Icons.check_circle_outline_rounded),
               label: Text(
-                needsProof ? 'إتمام الخطوة في شاشة الرحلة' : _captainNext[status]!.$2,
+                needsProof
+                    ? 'إتمام الخطوة في شاشة الرحلة'
+                    : _captainNext[status]!.$2,
                 style: const TextStyle(
                   fontWeight: FontWeight.w800,
                   fontSize: 15,
@@ -977,6 +1028,256 @@ class _TInfoRow extends StatelessWidget {
       ],
     ),
   );
+}
+
+class _TSearchCard extends StatelessWidget {
+  const _TSearchCard({required this.order});
+  final Map<String, dynamic> order;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      key: const ValueKey('captain-search-card'),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: _tCard,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: _tBorder),
+      ),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 54,
+            height: 54,
+            child: TweenAnimationBuilder<double>(
+              tween: Tween(begin: 0.88, end: 1),
+              duration: const Duration(milliseconds: 850),
+              curve: Curves.easeInOut,
+              onEnd: () {},
+              builder: (context, scale, child) => Transform.scale(
+                scale: scale,
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: _tGreen.withValues(alpha: 0.13),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Padding(
+                    padding: EdgeInsets.all(12),
+                    child: CircularProgressIndicator(
+                      key: ValueKey('captain-search-indicator'),
+                      strokeWidth: 2.5,
+                      color: _tGreen,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 13),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'جاري البحث عن مندوب قريب',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+                const SizedBox(height: 5),
+                Text(
+                  'رقم الطلب: ${order['reference'] ?? '—'}',
+                  style: const TextStyle(color: _tMuted, fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TAcceptedCard extends StatelessWidget {
+  const _TAcceptedCard({
+    required this.order,
+    required this.captain,
+    required this.onCall,
+    required this.onChat,
+  });
+
+  final Map<String, dynamic> order;
+  final Map<String, dynamic>? captain;
+  final VoidCallback onCall;
+  final VoidCallback onChat;
+
+  @override
+  Widget build(BuildContext context) {
+    final name = captain?['name']?.toString().trim();
+    final phone = captain?['phone']?.toString().trim();
+    final displayName = name == null || name.isEmpty ? 'المندوب' : name;
+    final rating = captain?['rating'];
+    final vehicleParts = <String>[
+      if (captain?['vehicleType']?.toString().trim().isNotEmpty == true)
+        captain!['vehicleType'].toString().trim(),
+      if (captain?['vehicleMake']?.toString().trim().isNotEmpty == true)
+        captain!['vehicleMake'].toString().trim(),
+      if (captain?['vehicleModel']?.toString().trim().isNotEmpty == true)
+        captain!['vehicleModel'].toString().trim(),
+    ];
+    final photoUrl =
+        captain?['profilePhotoUrl']?.toString().trim() ??
+        captain?['avatarUrl']?.toString().trim();
+
+    return Container(
+      key: const ValueKey('captain-accepted-card'),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: _tCard,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: _tGreen.withValues(alpha: 0.55)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(Icons.check_circle_rounded, color: _tGreen, size: 22),
+              SizedBox(width: 8),
+              Text(
+                'تم قبول طلبك',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              CircleAvatar(
+                radius: 26,
+                backgroundColor: _tCardLight,
+                backgroundImage: photoUrl != null && photoUrl.isNotEmpty
+                    ? NetworkImage(photoUrl)
+                    : null,
+                child: photoUrl == null || photoUrl.isEmpty
+                    ? Text(
+                        displayName.characters.first,
+                        style: const TextStyle(
+                          color: _tGreen,
+                          fontSize: 20,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      )
+                    : null,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      displayName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    if (rating != null) ...[
+                      const SizedBox(height: 4),
+                      Row(
+                        children: [
+                          const Icon(
+                            Icons.star_rounded,
+                            color: _tGreen,
+                            size: 17,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            '$rating',
+                            style: const TextStyle(
+                              color: _tMuted,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                    if (vehicleParts.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        vehicleParts.join(' • '),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: _tMuted, fontSize: 12),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Text(
+            'رقم الطلب: ${order['reference'] ?? '—'}',
+            style: const TextStyle(color: _tMuted, fontSize: 12),
+          ),
+          if ((phone != null && phone.isNotEmpty) || kChatEnabled) ...[
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                if (phone != null && phone.isNotEmpty)
+                  Expanded(
+                    child: ElevatedButton.icon(
+                      key: const ValueKey('call-captain-button'),
+                      onPressed: onCall,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: _tGreen,
+                        foregroundColor: _tBg,
+                        minimumSize: const Size.fromHeight(48),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      icon: const Icon(Icons.call_rounded),
+                      label: const Text('اتصال'),
+                    ),
+                  ),
+                if ((phone != null && phone.isNotEmpty) && kChatEnabled)
+                  const SizedBox(width: 10),
+                if (kChatEnabled)
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      key: const ValueKey('chat-captain-button'),
+                      onPressed: onChat,
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.white,
+                        side: const BorderSide(color: _tBorder),
+                        minimumSize: const Size.fromHeight(48),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      icon: const Icon(Icons.chat_outlined),
+                      label: const Text('محادثة'),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
 }
 
 class _TCaptainCard extends StatelessWidget {
@@ -1315,5 +1616,3 @@ String _tTime(DateTime value) {
 
 void _showTrackMessage(BuildContext context, String text) =>
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
-
-

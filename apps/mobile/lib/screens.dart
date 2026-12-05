@@ -186,11 +186,7 @@ class WelcomeScreen extends ConsumerWidget {
 }
 
 class AuthScreen extends ConsumerStatefulWidget {
-  const AuthScreen({
-    super.key,
-    required this.register,
-    this.role,
-  });
+  const AuthScreen({super.key, required this.register, this.role});
   final bool register;
   final String? role;
   @override
@@ -222,7 +218,8 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
   @override
   void didUpdateWidget(covariant AuthScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.register != widget.register || oldWidget.role != widget.role) {
+    if (oldWidget.register != widget.register ||
+        oldWidget.role != widget.role) {
       _applyWidgetState();
     }
   }
@@ -368,7 +365,10 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                   if (_register) ...[
                     const Text(
                       'اختر نوع الحساب',
-                      style: TextStyle(fontWeight: FontWeight.w700, color: _ink),
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        color: _ink,
+                      ),
                     ),
                     const SizedBox(height: 8),
                     SegmentedButton<String>(
@@ -376,20 +376,25 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                         ButtonSegment(value: 'CLIENT', label: Text('عميل')),
                         ButtonSegment(value: 'CAPTAIN', label: Text('مندوب')),
                       ],
-                      selected: _registerRoleChosen ? {_role} : const <String>{},
+                      selected: _registerRoleChosen
+                          ? {_role}
+                          : const <String>{},
                       emptySelectionAllowed: true,
                       onSelectionChanged: _busy
                           ? null
                           : (value) => setState(() {
-                                _role = value.first;
-                                _registerRoleChosen = true;
-                              }),
+                              _role = value.first;
+                              _registerRoleChosen = true;
+                            }),
                     ),
                     if (!_registerRoleChosen) ...[
                       const SizedBox(height: 8),
                       const Text(
                         'يجب اختيار نوع الحساب قبل إنشاء حساب جديد.',
-                        style: TextStyle(color: Color(0xFFB3261E), fontSize: 12),
+                        style: TextStyle(
+                          color: Color(0xFFB3261E),
+                          fontSize: 12,
+                        ),
                       ),
                     ],
                     const SizedBox(height: 17),
@@ -650,9 +655,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
             // ringing behind another tab.
             if (captain && _index == 0 && value != 0) {
               unawaited(
-                tripAlertLoop.stopAll(
-                  reason: TripAlertStopReason.leftScreen,
-                ),
+                tripAlertLoop.stopAll(reason: TripAlertStopReason.leftScreen),
               );
             }
             setState(() => _index = value);
@@ -877,8 +880,7 @@ class CaptainHome extends ConsumerWidget {
     return Scaffold(
       body: SafeArea(
         child: RefreshIndicator(
-          onRefresh: () =>
-              ref.read(captainProfileProvider.notifier).refresh(),
+          onRefresh: () => ref.read(captainProfileProvider.notifier).refresh(),
           child: ListView(
             padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
             children: [
@@ -1307,8 +1309,7 @@ class _CaptainDocumentsScreenState
   /// approved or suspended captains are never blocked by the new document.
   bool get _vehiclePhotoRequired {
     final status = _profile['status'];
-    return !(status is String &&
-        (status == 'ACTIVE' || status == 'SUSPENDED'));
+    return !(status is String && (status == 'ACTIVE' || status == 'SUSPENDED'));
   }
 
   bool get _licenseComplete =>
@@ -1349,8 +1350,8 @@ class _CaptainDocumentsScreenState
       _brandChoice = brand != null
           ? brand.value
           : make is String && make.trim().isNotEmpty
-              ? vehicleOther
-              : null;
+          ? vehicleOther
+          : null;
       // Legacy hand-typed values are preserved verbatim behind "Other".
       _vehicleMake.text = brand == null && make is String ? make : '';
       String? knownModel;
@@ -1362,7 +1363,8 @@ class _CaptainDocumentsScreenState
           }
         }
       }
-      _modelChoice = knownModel ??
+      _modelChoice =
+          knownModel ??
           (model is String && model.trim().isNotEmpty ? vehicleOther : null);
       _vehicleModel.text = knownModel == null && model is String ? model : '';
       _colorChoice = color is String && color.isNotEmpty ? color : null;
@@ -2283,10 +2285,10 @@ class _CaptainDocumentsScreenState
     onChanged: _submitting
         ? null
         : (value) => setState(() {
-              _brandChoice = value;
-              _modelChoice = null;
-              _vehicleModel.text = '';
-            }),
+            _brandChoice = value;
+            _modelChoice = null;
+            _vehicleModel.text = '';
+          }),
   );
 
   Widget _modelDropdownField() => DropdownButtonFormField<String>(
@@ -2306,7 +2308,9 @@ class _CaptainDocumentsScreenState
         child: Text(_isArabic ? vehicleOtherLabelAr : vehicleOtherLabelEn),
       ),
     ],
-    onChanged: _submitting ? null : (value) => setState(() => _modelChoice = value),
+    onChanged: _submitting
+        ? null
+        : (value) => setState(() => _modelChoice = value),
   );
 
   Widget _colorDropdownField() => DropdownButtonFormField<String>(
@@ -2381,15 +2385,26 @@ final clientOrdersProvider = FutureProvider<List<dynamic>>((ref) {
 });
 
 class CreateOrderScreen extends ConsumerStatefulWidget {
-  const CreateOrderScreen({super.key, this.initialCategory});
+  const CreateOrderScreen({
+    super.key,
+    this.initialCategory,
+    this.initialPickup,
+    this.initialPickupLabel,
+    this.initialDelivery,
+    this.initialDeliveryLabel,
+  });
   final String? initialCategory;
+  final LatLng? initialPickup;
+  final String? initialPickupLabel;
+  final LatLng? initialDelivery;
+  final String? initialDeliveryLabel;
   @override
   ConsumerState<CreateOrderScreen> createState() => _CreateOrderScreenState();
 }
 
 class _CreateOrderScreenState extends ConsumerState<CreateOrderScreen> {
   final _formKey = GlobalKey<FormState>();
-  final _pickupLabel = TextEditingController(text: 'القاهرة، مصر');
+  final _pickupLabel = TextEditingController();
   final _deliveryLabel = TextEditingController();
   final _description = TextEditingController();
   final _recipient = TextEditingController();
@@ -2423,6 +2438,15 @@ class _CreateOrderScreenState extends ConsumerState<CreateOrderScreen> {
     };
     if (supportedCategories.contains(widget.initialCategory)) {
       _category = widget.initialCategory!;
+    }
+    if (widget.initialPickup != null) {
+      _pickup = widget.initialPickup;
+      _pickupLabel.text = widget.initialPickupLabel ?? 'موقع الاستلام الحالي';
+    }
+    if (widget.initialDelivery != null) {
+      _delivery = widget.initialDelivery;
+      _deliveryLabel.text =
+          widget.initialDeliveryLabel ?? 'موقع التسليم المحدد';
     }
   }
 
@@ -2459,13 +2483,14 @@ class _CreateOrderScreenState extends ConsumerState<CreateOrderScreen> {
 
   /// The coordinates are the source of truth. A readable label is best-effort
   /// from the API reverse geocoder, falling back to a short coordinate string.
-  Future<void> _fillLabel(TextEditingController controller, LatLng point) async {
+  Future<void> _fillLabel(
+    TextEditingController controller,
+    LatLng point,
+  ) async {
     String label =
         '${point.latitude.toStringAsFixed(4)}، ${point.longitude.toStringAsFixed(4)}';
     try {
-      final readable = await ref
-          .read(routingClientProvider)
-          .reverse(point);
+      final readable = await ref.read(routingClientProvider).reverse(point);
       if (readable != null && readable.trim().isNotEmpty) label = readable;
     } catch (_) {
       // Offline or geocoder disabled: coordinates remain usable.
@@ -2740,14 +2765,22 @@ class _CreateOrderScreenState extends ConsumerState<CreateOrderScreen> {
                       point: _pickup!,
                       width: 32,
                       height: 32,
-                      child: const Icon(Icons.trip_origin, color: _green, size: 28),
+                      child: const Icon(
+                        Icons.trip_origin,
+                        color: _green,
+                        size: 28,
+                      ),
                     ),
                   if (_delivery != null)
                     Marker(
                       point: _delivery!,
                       width: 32,
                       height: 32,
-                      child: const Icon(Icons.location_on, color: Colors.red, size: 30),
+                      child: const Icon(
+                        Icons.location_on,
+                        color: Colors.red,
+                        size: 30,
+                      ),
                     ),
                 ],
               ),
@@ -2776,7 +2809,9 @@ class _CreateOrderScreenState extends ConsumerState<CreateOrderScreen> {
               ),
             )
           else if (!_isPointsReady() || _route == null)
-            const Center(child: Text('اختر موقعي الاستلام والتسليم لعرض المسار'))
+            const Center(
+              child: Text('اختر موقعي الاستلام والتسليم لعرض المسار'),
+            )
           else
             Positioned(
               bottom: 8,
@@ -2791,7 +2826,10 @@ class _CreateOrderScreenState extends ConsumerState<CreateOrderScreen> {
                   '${(_route!.distanceMeters / 1000).toStringAsFixed(1)} كم · '
                   '${(_route!.durationSeconds / 60).round()} دقيقة'
                   '${isFallback ? ' (تقريبي)' : ''}',
-                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ),
             ),
@@ -2998,7 +3036,10 @@ class _MapPickerScreenState extends ConsumerState<MapPickerScreen> {
                   margin: const EdgeInsets.only(top: 6),
                   padding: const EdgeInsets.all(8),
                   color: Colors.white,
-                  child: Text(_error!, style: const TextStyle(color: Colors.red)),
+                  child: Text(
+                    _error!,
+                    style: const TextStyle(color: Colors.red),
+                  ),
                 ),
               if (_results.isNotEmpty)
                 Container(
@@ -3273,7 +3314,10 @@ class _WalletScreenState extends ConsumerState<WalletScreen>
   /// Why the "Request advance" button is disabled — null when it is tappable.
   /// The most actionable reason comes first so the captain is never told
   /// about a zero limit while a request is already waiting for review.
-  String? _advanceBlockReason({required Object? profileError, required String? accountStatus}) {
+  String? _advanceBlockReason({
+    required Object? profileError,
+    required String? accountStatus,
+  }) {
     if (_pendingRequest != null) {
       return tr(
         ar: 'لديك طلب سلفة قيد المراجعة؛ لا يمكنك طلب سلفة أخرى حتى يُعالج.',
@@ -3281,7 +3325,10 @@ class _WalletScreenState extends ConsumerState<WalletScreen>
       );
     }
     if (_advanceLoading) {
-      return tr(ar: 'جارٍ تحميل حد السلفة المتاح…', en: 'Loading your advance limit…');
+      return tr(
+        ar: 'جارٍ تحميل حد السلفة المتاح…',
+        en: 'Loading your advance limit…',
+      );
     }
     if (_limits == null) {
       return tr(
@@ -3329,7 +3376,10 @@ class _WalletScreenState extends ConsumerState<WalletScreen>
       );
     }
     if (accountStatus == null) {
-      return tr(ar: 'جارٍ التحقق من حالة الحساب…', en: 'Checking your account status…');
+      return tr(
+        ar: 'جارٍ التحقق من حالة الحساب…',
+        en: 'Checking your account status…',
+      );
     }
     if (accountStatus != 'ACTIVE') {
       return tr(
@@ -3414,7 +3464,10 @@ class _WalletScreenState extends ConsumerState<WalletScreen>
     final reasons = [
       (
         value: 'لا توجد نقطة شحن قريبة',
-        label: tr(ar: 'لا توجد نقطة شحن قريبة', en: 'No charging station nearby'),
+        label: tr(
+          ar: 'لا توجد نقطة شحن قريبة',
+          en: 'No charging station nearby',
+        ),
       ),
       (
         value: 'لا يوجد رصيد في محفظتي الإلكترونية',
@@ -3462,7 +3515,10 @@ class _WalletScreenState extends ConsumerState<WalletScreen>
             final reason = choice == 'other' ? otherText.trim() : choice;
             if (reason.isEmpty) {
               setError(
-                tr(ar: 'اكتب سبب الطلب.', en: 'Write the reason for the request.'),
+                tr(
+                  ar: 'اكتب سبب الطلب.',
+                  en: 'Write the reason for the request.',
+                ),
               );
               return;
             }
@@ -3471,10 +3527,12 @@ class _WalletScreenState extends ConsumerState<WalletScreen>
               errorText = '';
             });
             try {
-              await ref.read(apiClientProvider).post(
-                '/wallet/advance-requests',
-                data: {'amount': amount, 'reason': reason},
-              );
+              await ref
+                  .read(apiClientProvider)
+                  .post(
+                    '/wallet/advance-requests',
+                    data: {'amount': amount, 'reason': reason},
+                  );
             } catch (requestError) {
               if (dialogContext.mounted) {
                 setState(() {
@@ -3601,11 +3659,7 @@ class _WalletScreenState extends ConsumerState<WalletScreen>
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Icon(
-                          Icons.info_outline,
-                          size: 16,
-                          color: _green,
-                        ),
+                        const Icon(Icons.info_outline, size: 16, color: _green),
                         const SizedBox(width: 6),
                         Expanded(
                           child: Text(
@@ -3615,10 +3669,7 @@ class _WalletScreenState extends ConsumerState<WalletScreen>
                                   'The advance is automatically deducted from '
                                   'your first successful top-up.',
                             ),
-                            style: const TextStyle(
-                              fontSize: 12,
-                              color: _ink,
-                            ),
+                            style: const TextStyle(fontSize: 12, color: _ink),
                           ),
                         ),
                       ],
@@ -3838,178 +3889,185 @@ class _WalletScreenState extends ConsumerState<WalletScreen>
       accountStatus: profile.valueOrNull?['status'] as String?,
     );
     return Scaffold(
-    appBar: AppBar(
-      title: Text(tr(ar: 'محفظة المندوب', en: 'Captain wallet')),
-    ),
-    body: FutureBuilder<Map<String, dynamic>>(
-      future: _wallet,
-      builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.waiting) {
-          return const Center(child: CircularProgressIndicator());
-        }
-        if (snapshot.hasError) {
-          return Center(
-            child: _ErrorBox(message: ApiClient.errorMessage(snapshot.error!)),
-          );
-        }
-        final wallet = snapshot.data ?? {};
-        final balance = asDouble(wallet['balance']);
-        final minimumWalletBalance = asDouble(wallet['minimumWalletBalance']);
-        final advanceDebt = asDouble(wallet['advanceDebt']);
-        final user = wallet['user'] as Map?;
-        final transactions = (user?['walletTransactions'] as List?) ?? [];
-        return ListView(
-          padding: const EdgeInsets.all(18),
-          children: [
-            if (_pendingTopUpId != null) ...[
-              _PendingTopUpBanner(
-                credit: _pendingCredit,
-                onCheck: () => _check(_pendingTopUpId!),
-                onOpenPayment: _checkoutUrl == null ? null : _openCheckout,
+      appBar: AppBar(
+        title: Text(tr(ar: 'محفظة المندوب', en: 'Captain wallet')),
+      ),
+      body: FutureBuilder<Map<String, dynamic>>(
+        future: _wallet,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState == ConnectionState.waiting) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          if (snapshot.hasError) {
+            return Center(
+              child: _ErrorBox(
+                message: ApiClient.errorMessage(snapshot.error!),
               ),
-              const SizedBox(height: 18),
-            ],
-            Container(
-              padding: const EdgeInsets.all(20),
-              decoration: BoxDecoration(
-                color: _green,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    tr(ar: 'الرصيد المتاح', en: 'AVAILABLE BALANCE'),
-                    style: const TextStyle(
-                      color: Colors.white70,
-                      fontSize: 10,
-                      letterSpacing: 1,
-                      fontWeight: FontWeight.w700,
+            );
+          }
+          final wallet = snapshot.data ?? {};
+          final balance = asDouble(wallet['balance']);
+          final minimumWalletBalance = asDouble(wallet['minimumWalletBalance']);
+          final advanceDebt = asDouble(wallet['advanceDebt']);
+          final user = wallet['user'] as Map?;
+          final transactions = (user?['walletTransactions'] as List?) ?? [];
+          return ListView(
+            padding: const EdgeInsets.all(18),
+            children: [
+              if (_pendingTopUpId != null) ...[
+                _PendingTopUpBanner(
+                  credit: _pendingCredit,
+                  onCheck: () => _check(_pendingTopUpId!),
+                  onOpenPayment: _checkoutUrl == null ? null : _openCheckout,
+                ),
+                const SizedBox(height: 18),
+              ],
+              Container(
+                padding: const EdgeInsets.all(20),
+                decoration: BoxDecoration(
+                  color: _green,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      tr(ar: 'الرصيد المتاح', en: 'AVAILABLE BALANCE'),
+                      style: const TextStyle(
+                        color: Colors.white70,
+                        fontSize: 10,
+                        letterSpacing: 1,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 7),
-                  Text(
-                    moneyLabel(balance),
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 29,
-                      fontWeight: FontWeight.w800,
+                    const SizedBox(height: 7),
+                    Text(
+                      moneyLabel(balance),
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 29,
+                        fontWeight: FontWeight.w800,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 7),
-                  Text(
-                    tr(
-                      ar: 'الحد الأدنى لاستقبال الطلبات: ${moneyLabel(minimumWalletBalance)}',
-                      en: 'Minimum to receive orders: ${moneyLabel(minimumWalletBalance)}',
-                    ),
-                    style: const TextStyle(color: Colors.white, fontSize: 12),
-                  ),
-                  if (balance < minimumWalletBalance) ...[
-                    const SizedBox(height: 5),
+                    const SizedBox(height: 7),
                     Text(
                       tr(
-                        ar: 'رصيدك أقل من الحد الأدنى؛ استقبال الطلبات متوقف.',
-                        en: 'Your balance is below the minimum; new orders are paused.',
+                        ar: 'الحد الأدنى لاستقبال الطلبات: ${moneyLabel(minimumWalletBalance)}',
+                        en: 'Minimum to receive orders: ${moneyLabel(minimumWalletBalance)}',
                       ),
                       style: const TextStyle(color: Colors.white, fontSize: 12),
                     ),
-                  ],
-                  if (advanceDebt > 0) ...[
-                    const SizedBox(height: 7),
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Icon(
-                          Icons.account_balance_outlined,
-                          color: Colors.white70,
-                          size: 16,
+                    if (balance < minimumWalletBalance) ...[
+                      const SizedBox(height: 5),
+                      Text(
+                        tr(
+                          ar: 'رصيدك أقل من الحد الأدنى؛ استقبال الطلبات متوقف.',
+                          en: 'Your balance is below the minimum; new orders are paused.',
                         ),
-                        const SizedBox(width: 6),
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                    if (advanceDebt > 0) ...[
+                      const SizedBox(height: 7),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Icon(
+                            Icons.account_balance_outlined,
+                            color: Colors.white70,
+                            size: 16,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              tr(
+                                ar: 'السلفة المستحقة: ${moneyLabel(advanceDebt)} (تُخصم تلقائيًا من الشحن)',
+                                en:
+                                    'Outstanding advance: ${moneyLabel(advanceDebt)} '
+                                    '(auto-repaid from top-ups)',
+                              ),
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                    const SizedBox(height: 13),
+                    Row(
+                      children: [
                         Expanded(
-                          child: Text(
-                            tr(
-                              ar:
-                                  'السلفة المستحقة: ${moneyLabel(advanceDebt)} (تُخصم تلقائيًا من الشحن)',
-                              en:
-                                  'Outstanding advance: ${moneyLabel(advanceDebt)} '
-                                  '(auto-repaid from top-ups)',
+                          child: OutlinedButton.icon(
+                            onPressed: _creatingTopUp ? null : _addFunds,
+                            icon: const Icon(Icons.add, size: 17),
+                            label: Text(tr(ar: 'شحن الرصيد', en: 'Add funds')),
+                            style: _walletActionStyle,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: blockReason == null
+                                ? _requestAdvance
+                                : null,
+                            icon: const Icon(Icons.payments_outlined, size: 17),
+                            label: Text(
+                              tr(ar: 'طلب سلفة', en: 'Request advance'),
                             ),
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 12,
-                            ),
+                            style: _walletActionStyle,
                           ),
                         ),
                       ],
                     ),
-                  ],
-                  const SizedBox(height: 13),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: _creatingTopUp ? null : _addFunds,
-                          icon: const Icon(Icons.add, size: 17),
-                          label: Text(tr(ar: 'شحن الرصيد', en: 'Add funds')),
-                          style: _walletActionStyle,
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: blockReason == null
-                              ? _requestAdvance
-                              : null,
-                          icon: const Icon(Icons.payments_outlined, size: 17),
-                          label: Text(
-                            tr(ar: 'طلب سلفة', en: 'Request advance'),
-                          ),
-                          style: _walletActionStyle,
+                    if (blockReason != null) ...[
+                      const SizedBox(height: 7),
+                      Text(
+                        blockReason,
+                        style: const TextStyle(
+                          color: Colors.white70,
+                          fontSize: 11,
                         ),
                       ),
                     ],
-                  ),
-                  if (blockReason != null) ...[
-                    const SizedBox(height: 7),
-                    Text(
-                      blockReason,
-                      style: const TextStyle(
-                        color: Colors.white70,
-                        fontSize: 11,
-                      ),
-                    ),
                   ],
-                ],
-              ),
-            ),
-            if (_limits != null) ...[
-              const SizedBox(height: 18),
-              _AdvanceSection(
-                limits: _limits!,
-                requests: _requests,
-                onCancelRequest: _cancelAdvanceRequest,
-              ),
-            ],
-            const SizedBox(height: 22),
-            _SectionTitle(
-              title: tr(ar: 'المعاملات', en: 'Transactions'),
-            ),
-            const SizedBox(height: 9),
-            if (transactions.isEmpty)
-              _EmptyState(
-                icon: Icons.receipt_long_outlined,
-                title: tr(ar: 'لا توجد معاملات بعد', en: 'No transactions yet'),
-                subtitle: tr(
-                  ar: 'ستظهر حركة المحفظة هنا.',
-                  en: 'Wallet activity will appear here.',
                 ),
               ),
-            for (final item in transactions)
-              _TransactionRow(data: Map<String, dynamic>.from(item as Map)),
-          ],
-        );
-      },
-    ),
+              if (_limits != null) ...[
+                const SizedBox(height: 18),
+                _AdvanceSection(
+                  limits: _limits!,
+                  requests: _requests,
+                  onCancelRequest: _cancelAdvanceRequest,
+                ),
+              ],
+              const SizedBox(height: 22),
+              _SectionTitle(
+                title: tr(ar: 'المعاملات', en: 'Transactions'),
+              ),
+              const SizedBox(height: 9),
+              if (transactions.isEmpty)
+                _EmptyState(
+                  icon: Icons.receipt_long_outlined,
+                  title: tr(
+                    ar: 'لا توجد معاملات بعد',
+                    en: 'No transactions yet',
+                  ),
+                  subtitle: tr(
+                    ar: 'ستظهر حركة المحفظة هنا.',
+                    en: 'Wallet activity will appear here.',
+                  ),
+                ),
+              for (final item in transactions)
+                _TransactionRow(data: Map<String, dynamic>.from(item as Map)),
+            ],
+          );
+        },
+      ),
     );
   }
 }
@@ -4059,7 +4117,9 @@ class _AdvanceSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _SectionTitle(title: tr(ar: 'السلفة', en: 'Advances')),
+        _SectionTitle(
+          title: tr(ar: 'السلفة', en: 'Advances'),
+        ),
         const SizedBox(height: 9),
         Container(
           width: double.infinity,
@@ -4082,8 +4142,7 @@ class _AdvanceSection extends StatelessWidget {
               const SizedBox(height: 5),
               Text(
                 tr(
-                  ar:
-                      'السلفات المفتوحة: ${moneyLabel(openTotal)} من ${moneyLabel(maxOpen)}',
+                  ar: 'السلفات المفتوحة: ${moneyLabel(openTotal)} من ${moneyLabel(maxOpen)}',
                   en:
                       'Open advances: ${moneyLabel(openTotal)} of '
                       '${moneyLabel(maxOpen)}',
@@ -4102,8 +4161,7 @@ class _AdvanceSection extends StatelessWidget {
                         Expanded(
                           child: Text(
                             tr(
-                              ar:
-                                  'سلفة مفتوحة — المتبقي: ${moneyLabel(asDouble(advance['remainingAmount']))}',
+                              ar: 'سلفة مفتوحة — المتبقي: ${moneyLabel(asDouble(advance['remainingAmount']))}',
                               en:
                                   'Open advance — remaining: '
                                   '${moneyLabel(asDouble(advance['remainingAmount']))}',
@@ -4118,7 +4176,10 @@ class _AdvanceSection extends StatelessWidget {
               const SizedBox(height: 10),
               if (last == null)
                 Text(
-                  tr(ar: 'لا توجد طلبات سلفة بعد', en: 'No advance requests yet'),
+                  tr(
+                    ar: 'لا توجد طلبات سلفة بعد',
+                    en: 'No advance requests yet',
+                  ),
                   style: const TextStyle(fontSize: 12, color: _muted),
                 )
               else
@@ -4136,7 +4197,10 @@ class _AdvanceSection extends StatelessWidget {
 
 /// The captain's newest advance request and what it means right now.
 class _LastRequestCard extends StatelessWidget {
-  const _LastRequestCard({required this.request, required this.onCancelRequest});
+  const _LastRequestCard({
+    required this.request,
+    required this.onCancelRequest,
+  });
 
   final Map<String, dynamic> request;
   final ValueChanged<String> onCancelRequest;

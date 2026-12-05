@@ -1,10 +1,17 @@
-import 'package:flutter/material.dart';
-import 'package:go_router/go_router.dart';
+import 'dart:async';
 
+import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:latlong2/latlong.dart';
+
+import '../core/location_service.dart';
+import '../core/routing_service.dart';
 import '../core/texts.dart';
 import 'notifications_screen.dart';
 
-class WaslnyHomeScreen extends StatefulWidget {
+class WaslnyHomeScreen extends ConsumerStatefulWidget {
   const WaslnyHomeScreen({
     super.key,
     required this.onNavigate,
@@ -15,10 +22,10 @@ class WaslnyHomeScreen extends StatefulWidget {
   final Future<List<dynamic>> Function() loadOrders;
 
   @override
-  State<WaslnyHomeScreen> createState() => _WaslnyHomeScreenState();
+  ConsumerState<WaslnyHomeScreen> createState() => _WaslnyHomeScreenState();
 }
 
-class _WaslnyHomeScreenState extends State<WaslnyHomeScreen> {
+class _WaslnyHomeScreenState extends ConsumerState<WaslnyHomeScreen> {
   static const Color bg = Color(0xFF03151D);
   static const Color card = Color(0xFF092630);
   static const Color cardLight = Color(0xFF103640);
@@ -28,6 +35,14 @@ class _WaslnyHomeScreenState extends State<WaslnyHomeScreen> {
 
   int selectedTab = 0;
   bool _loadingOrders = false;
+  bool _locating = true;
+  String? _locationError;
+  LatLng? _clientLocation;
+  LatLng? _pickupLocation;
+  LatLng? _deliveryLocation;
+  String _pickupLabel = 'حدد موقع الاستلام';
+  String _deliveryLabel = 'حدد موقع التسليم';
+  final MapController _mapController = MapController();
 
   final List<Map<String, dynamic>> parcelTypes = [
     {
@@ -81,6 +96,65 @@ class _WaslnyHomeScreenState extends State<WaslnyHomeScreen> {
     },
   ];
 
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadCurrentLocation());
+  }
+
+  @override
+  void dispose() {
+    _mapController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadCurrentLocation() async {
+    final result = await ref.read(locationServiceProvider).current();
+    if (!mounted) return;
+    setState(() {
+      _locating = false;
+      if (result.ok) {
+        _clientLocation = result.point;
+        _pickupLocation ??= result.point;
+        _pickupLabel = 'موقع الاستلام الحالي';
+        _locationError = null;
+        _mapController.move(result.point!, 14);
+      } else {
+        _locationError = LocationService.message(result.failure!);
+      }
+    });
+  }
+
+  Future<void> _pickLocation(bool pickup) async {
+    final result = await context.push<Map<String, dynamic>>(
+      '/map-picker?title=${Uri.encodeComponent(pickup ? 'اختيار موقع الاستلام' : 'اختيار موقع التسليم')}',
+    );
+    if (result == null || !mounted) return;
+
+    final point = LatLng(
+      (result['lat'] as num).toDouble(),
+      (result['lon'] as num).toDouble(),
+    );
+    String label =
+        '${point.latitude.toStringAsFixed(4)}، ${point.longitude.toStringAsFixed(4)}';
+    try {
+      final readable = await ref.read(routingClientProvider).reverse(point);
+      if (readable != null && readable.trim().isNotEmpty) label = readable;
+    } catch (_) {}
+    if (!mounted) return;
+
+    setState(() {
+      if (pickup) {
+        _pickupLocation = point;
+        _pickupLabel = label;
+      } else {
+        _deliveryLocation = point;
+        _deliveryLabel = label;
+      }
+    });
+    _mapController.move(point, 14);
+  }
+
   void showMessage(String message) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -91,8 +165,21 @@ class _WaslnyHomeScreenState extends State<WaslnyHomeScreen> {
     );
   }
 
-  void startOrder() {
-    context.push('/new-order');
+  void startOrder({String? category}) {
+    final extra = <String, dynamic>{};
+    if (category != null) extra['category'] = category;
+    if (_pickupLocation != null) extra['pickup'] = _pickupLocation;
+    if (_pickupLabel != 'حدد موقع الاستلام') {
+      extra['pickupLabel'] = _pickupLabel;
+    }
+    if (_deliveryLocation != null) extra['delivery'] = _deliveryLocation;
+    if (_deliveryLabel != 'حدد موقع التسليم') {
+      extra['deliveryLabel'] = _deliveryLabel;
+    }
+    context.push(
+      '/new-order${category == null ? '' : '?category=${Uri.encodeComponent(category)}'}',
+      extra: extra,
+    );
   }
 
   Future<void> _openActiveOrder() async {
@@ -154,8 +241,9 @@ class _WaslnyHomeScreenState extends State<WaslnyHomeScreen> {
                 sliver: SliverList(
                   delegate: SliverChildListDelegate([
                     buildHeader(),
-                    const SizedBox(height: 20),
-                    buildHeroBanner(),
+                    buildRequestMap(),
+                    const SizedBox(height: 16),
+                    buildLocationFields(),
                     const SizedBox(height: 18),
                     const SizedBox(height: 23),
                     buildSectionTitle(
@@ -228,6 +316,174 @@ class _WaslnyHomeScreenState extends State<WaslnyHomeScreen> {
             padding: EdgeInsets.zero,
             onPressed: () => widget.onNavigate(2),
             icon: const Icon(Icons.person_outline_rounded, color: Colors.white),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget buildRequestMap() {
+    final center = _clientLocation ?? _pickupLocation ?? _deliveryLocation;
+    return Container(
+      height: 238,
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: card,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: border),
+      ),
+      child: Stack(
+        children: [
+          if (center != null)
+            FlutterMap(
+              mapController: _mapController,
+              options: MapOptions(
+                initialCenter: center,
+                initialZoom: 14,
+                onTap: (tapPosition, point) async {
+                  await _pickLocation(_pickupLocation == null);
+                },
+              ),
+              children: [
+                TileLayer(
+                  urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                  userAgentPackageName: 'com.waslny.orders',
+                ),
+                MarkerLayer(
+                  markers: [
+                    if (_clientLocation != null)
+                      Marker(
+                        key: const ValueKey('client-location-marker'),
+                        point: _clientLocation!,
+                        width: 42,
+                        height: 42,
+                        child: const Icon(
+                          Icons.my_location_rounded,
+                          color: Color(0xFF4FA8FF),
+                          size: 34,
+                        ),
+                      ),
+                    if (_pickupLocation != null)
+                      Marker(
+                        point: _pickupLocation!,
+                        width: 42,
+                        height: 42,
+                        child: const Icon(
+                          Icons.trip_origin_rounded,
+                          color: green,
+                          size: 34,
+                        ),
+                      ),
+                    if (_deliveryLocation != null)
+                      Marker(
+                        point: _deliveryLocation!,
+                        width: 42,
+                        height: 42,
+                        child: const Icon(
+                          Icons.location_pin,
+                          color: Color(0xFFFF697C),
+                          size: 40,
+                        ),
+                      ),
+                  ],
+                ),
+                const RichAttributionWidget(
+                  attributions: [
+                    TextSourceAttribution('OpenStreetMap contributors'),
+                  ],
+                ),
+              ],
+            )
+          else
+            Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (_locating)
+                      const CircularProgressIndicator(color: green)
+                    else
+                      const Icon(
+                        Icons.location_off_rounded,
+                        color: muted,
+                        size: 38,
+                      ),
+                    const SizedBox(height: 10),
+                    Text(
+                      _locating
+                          ? 'جارٍ تحديد موقعك الحالي'
+                          : (_locationError ?? 'تعذر تحديد موقعك'),
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: Colors.white70),
+                    ),
+                    if (!_locating) ...[
+                      const SizedBox(height: 8),
+                      TextButton(
+                        onPressed: _loadCurrentLocation,
+                        child: const Text('إعادة المحاولة'),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          Positioned(
+            right: 12,
+            top: 12,
+            child: Material(
+              color: cardLight,
+              shape: const CircleBorder(),
+              child: IconButton(
+                tooltip: 'موقعي الحالي',
+                onPressed: _locating ? null : _loadCurrentLocation,
+                color: Colors.white,
+                icon: const Icon(Icons.my_location_rounded),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget buildLocationFields() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _HomeLocationButton(
+          label: 'الاستلام',
+          value: _pickupLabel,
+          icon: Icons.trip_origin_rounded,
+          iconColor: green,
+          onTap: () => _pickLocation(true),
+        ),
+        const SizedBox(height: 10),
+        _HomeLocationButton(
+          label: 'التسليم',
+          value: _deliveryLabel,
+          icon: Icons.location_on_outlined,
+          iconColor: const Color(0xFFFF697C),
+          onTap: () => _pickLocation(false),
+        ),
+        const SizedBox(height: 12),
+        SizedBox(
+          height: 54,
+          child: ElevatedButton.icon(
+            onPressed: () => startOrder(),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: green,
+              foregroundColor: bg,
+              elevation: 0,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+              ),
+            ),
+            icon: const Icon(Icons.delivery_dining_rounded),
+            label: const Text(
+              'اطلب مندوب الآن',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
+            ),
           ),
         ),
       ],
@@ -308,7 +564,7 @@ class _WaslnyHomeScreenState extends State<WaslnyHomeScreen> {
                 SizedBox(
                   height: 48,
                   child: ElevatedButton(
-                    onPressed: startOrder,
+                    onPressed: () => startOrder(),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: green,
                       foregroundColor: bg,
@@ -382,10 +638,7 @@ class _WaslnyHomeScreenState extends State<WaslnyHomeScreen> {
                   child: InkWell(
                     onTap: () {
                       final category = item['category'] as String;
-                      context.push(
-                        '/new-order?category=${Uri.encodeComponent(category)}',
-                        extra: {'category': category},
-                      );
+                      startOrder(category: category);
                     },
                     borderRadius: BorderRadius.circular(17),
                     child: Container(
@@ -510,6 +763,75 @@ class _WaslnyHomeScreenState extends State<WaslnyHomeScreen> {
                   color: Colors.white,
                   size: 17,
                 ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _HomeLocationButton extends StatelessWidget {
+  const _HomeLocationButton({
+    required this.label,
+    required this.value,
+    required this.icon,
+    required this.iconColor,
+    required this.onTap,
+  });
+
+  final String label;
+  final String value;
+  final IconData icon;
+  final Color iconColor;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: const Color(0xFF092630),
+      borderRadius: BorderRadius.circular(16),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(16),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          constraints: const BoxConstraints(minHeight: 68),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: const Color(0xFF24515B)),
+          ),
+          child: Row(
+            children: [
+              Icon(icon, color: iconColor, size: 28),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      label,
+                      style: const TextStyle(
+                        color: Color(0xFF9FB5BD),
+                        fontSize: 12,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      value,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const Icon(Icons.chevron_left_rounded, color: Colors.white70),
             ],
           ),
         ),

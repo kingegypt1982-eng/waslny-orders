@@ -4,6 +4,7 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'core/api_client.dart';
@@ -182,8 +183,18 @@ final routerProvider = Provider<GoRouter>((ref) {
           final category =
               state.uri.queryParameters['category'] ??
               (extra is Map ? extra['category'] : null);
+          final pickup = extra is Map ? extra['pickup'] : null;
+          final delivery = extra is Map ? extra['delivery'] : null;
+          final pickupLabel = extra is Map ? extra['pickupLabel'] : null;
+          final deliveryLabel = extra is Map ? extra['deliveryLabel'] : null;
           return CreateOrderScreen(
             initialCategory: category is String ? category : null,
+            initialPickup: pickup is LatLng ? pickup : null,
+            initialPickupLabel: pickupLabel is String ? pickupLabel : null,
+            initialDelivery: delivery is LatLng ? delivery : null,
+            initialDeliveryLabel: deliveryLabel is String
+                ? deliveryLabel
+                : null,
           );
         },
       ),

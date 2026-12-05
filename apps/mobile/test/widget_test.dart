@@ -17,10 +17,17 @@ import 'package:package_info_plus/package_info_plus.dart';
 
 import 'package:wasalny_orders/app.dart';
 import 'package:wasalny_orders/core/api_client.dart';
+import 'package:wasalny_orders/core/location_service.dart';
 import 'package:wasalny_orders/core/texts.dart';
 import 'package:wasalny_orders/screens/home_screen.dart';
 import 'package:wasalny_orders/screens/register_screen.dart';
 import 'package:wasalny_orders/screens.dart';
+
+class _FakeLocationService implements LocationService {
+  @override
+  Future<LocationResult> current() async =>
+      const LocationResult.failed(LocationFailure.unsupported);
+}
 
 void main() {
   // AppUpdateService asks the platform for the version on startup; without a
@@ -484,13 +491,20 @@ void main() {
       ],
     );
     addTearDown(router.dispose);
-    await tester.pumpWidget(MaterialApp.router(routerConfig: router));
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          locationServiceProvider.overrideWithValue(_FakeLocationService()),
+        ],
+        child: MaterialApp.router(routerConfig: router),
+      ),
+    );
     await tester.pumpAndSettle();
 
     expect(find.text('أخرى'), findsNothing);
     expect(find.byIcon(Icons.check_circle), findsNothing);
 
-    await tester.ensureVisible(find.text('أدوية'));
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -700));
     await tester.pumpAndSettle();
     await tester.tap(find.text('أدوية'));
     await tester.pumpAndSettle();
@@ -498,7 +512,7 @@ void main() {
 
     router.go('/');
     await tester.pumpAndSettle();
-    await tester.tap(find.text('اطلب مندوب'));
+    await tester.tap(find.text('اطلب مندوب الآن'));
     await tester.pumpAndSettle();
     expect(find.text('new-order:null'), findsOneWidget);
   });
@@ -535,7 +549,14 @@ void main() {
       ],
     );
     addTearDown(router.dispose);
-    await tester.pumpWidget(MaterialApp.router(routerConfig: router));
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          locationServiceProvider.overrideWithValue(_FakeLocationService()),
+        ],
+        child: MaterialApp.router(routerConfig: router),
+      ),
+    );
     await tester.pumpAndSettle();
 
     Future<void> tapSafetyCard() async {
