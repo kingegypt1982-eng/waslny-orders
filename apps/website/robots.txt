@@ -1,0 +1,9 @@
+# Waslny Orders — robots.txt
+# Replace https://waslny-orders.up.railway.app with your final domain,
+# or set the Railway variable SITE_URL (the server rewrites it automatically).
+
+User-agent: *
+Allow: /
+Disallow: /health
+
+Sitemap: https://waslny-orders.up.railway.app/sitemap.xml

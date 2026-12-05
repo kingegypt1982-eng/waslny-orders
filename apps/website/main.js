@@ -1,0 +1,500 @@
+/* ==========================================================================
+   Waslny Orders — landing page behaviour
+   - Bilingual content (AR default / EN) with RTL ↔ LTR switching
+   - Sticky header, mobile navigation, scroll reveals, active section links
+   - No dependencies, no external requests.
+   ========================================================================== */
+(() => {
+  'use strict';
+
+  const STORAGE_KEY = 'waslny-lang';
+  const DEFAULT_LANG = 'ar';
+
+  /* ------------------------------ dictionary ----------------------------- */
+  const DICT = {
+    ar: {
+      'meta.title': 'وصلني أوردر | توصيل الأوراق والخامات والمستلزمات في مصر',
+      'meta.description': 'وصلني أوردر خدمة توصيل تربط العملاء بالمندوبين لنقل الأوراق والمستندات والخامات ومستلزمات العمل والمشتريات من مكان إلى آخر، مع متابعة الطلب ودفع داخل التطبيق.',
+      'meta.imageAlt': 'مندوب وصلني أوردر على دراجة نارية بحقيبة التوصيل في المدينة',
+      'meta.titlePrivacy': 'سياسة الخصوصية | وصلني أوردر',
+      'meta.descPrivacy': 'سياسة خصوصية وصلني أوردر: البيانات التي نعالجها، مزودو الاستضافة، والأذونات، وطريقة طلب الوصول أو التصحيح أو الحذف.',
+      'meta.titleDelete': 'طلب حذف الحساب | وصلني أوردر',
+      'meta.descDelete': 'خطوات طلب حذف حساب وصلني أوردر والبيانات المرتبطة به عبر البريد الإلكتروني المسجل في التطبيق.',
+      'meta.titleTerms': 'شروط الاستخدام | وصلني أوردر',
+      'meta.descTerms': 'شروط استخدام منصة وصلني أوردر: الحساب والأدوار، إنشاء الطلبات والتسعير، المدفوعات والمحفظة، وحدود المسؤولية.',
+      'meta.title404': 'الصفحة غير موجودة | وصلني أوردر',
+      'meta.desc404': 'الصفحة المطلوبة غير موجودة في موقع وصلني أوردر.',
+
+      'a11y.skip': 'تخطي إلى المحتوى',
+      'a11y.logoAlt': 'شعار وصلني أوردر',
+      'a11y.mainNav': 'التنقل الرئيسي',
+      'a11y.langSwitch': 'تبديل اللغة إلى الإنجليزية',
+      'a11y.openMenu': 'فتح القائمة',
+      'a11y.closeMenu': 'إغلاق القائمة',
+      'a11y.footerNav': 'أقسام الصفحة',
+      'a11y.footerLegal': 'روابط قانونية',
+      'a11y.docNav': 'أقسام المستند',
+
+      'brand.name': 'وصلني أوردر',
+
+      'nav.home': 'الرئيسية',
+      'nav.services': 'خدماتنا',
+      'nav.how': 'كيف تعمل الخدمة؟',
+      'nav.couriers': 'للمندوبين',
+      'nav.contact': 'تواصل معنا',
+      'nav.order': 'اطلب الآن',
+
+      'hero.eyebrow': 'خدمة توصيل متعددة الأغراض في مصر',
+      'hero.title': 'احتياجاتك توصل بسهولة وأمان',
+      'hero.desc': 'مع وصلني أوردر، اطلب مندوبك لنقل الأوراق والخامات والمستلزمات وطلباتك من مكان إلى آخر بسهولة.',
+      'hero.cta1': 'اطلب توصيل',
+      'hero.cta2': 'انضم كمندوب',
+      'hero.chip1': 'متابعة الطلب حتى الاستلام',
+      'hero.chip2': 'خيارات دفع داخل التطبيق',
+      'hero.chip3': 'دعم وتذاكر داخل التطبيق',
+      'hero.imageAlt': 'مندوب وصلني أوردر على دراجة نارية يحمل حقيبة التوصيل في المدينة',
+      'hero.badge1': 'قبل المندوب طلبك',
+      'hero.badge2': 'في الطريق إلى التسليم',
+
+      'services.eyebrow': 'خدماتنا',
+      'services.title': 'نوصل ما تحتاجه من مكان إلى آخر',
+      'services.desc': 'أربع فئات تغطي احتياجات العمل والمشاريع والطلبات الشخصية، ينفذها مندوبون عبر التطبيق.',
+      'services.s1.title': 'توصيل الأوراق والمستندات',
+      'services.s1.desc': 'نقل العقود والمستندات والمعاملات بين المكاتب والأماكن بوضوح وتتبّع كامل.',
+      'services.s2.title': 'نقل الخامات',
+      'services.s2.desc': 'اطلب نقل الخامات والمواد من المورد أو المصنع إلى موقع عملك بتحديد واضح لنقطتي الاستلام والتسليم.',
+      'services.s3.title': 'توصيل مستلزمات العمل',
+      'services.s3.desc': 'أدوات ومستلزمات وقطع غيار ومعدات يحتاجها عملك، تصل إلى موقعك دون تعطيل اليوم.',
+      'services.s4.title': 'نقل المشتريات والطلبات',
+      'services.s4.desc': 'استلم مشترياتك وطلباتك من أي مكان آخر في المدينة عبر مندوب يوصلك بها إلى بابك.',
+
+      'how.eyebrow': 'كيف تعمل الخدمة؟',
+      'how.title': 'أربع خطوات من الطلب إلى الاستلام',
+      'how.desc': 'نفس النظام يجمع العميل والمندوب في تطبيق واحد، تسجّل فيه بحسب دورك.',
+      'how.s1.title': 'افتح التطبيق',
+      'how.s1.desc': 'سجّل دخولك كعميل أو كمندوب في ثوانٍ وابدأ.',
+      'how.s2.title': 'حدد مكان الاستلام والتسليم',
+      'how.s2.desc': 'أضف نقطة الاستلام ونقطة التسليم ووصف الشحنة وفئتها.',
+      'how.s3.title': 'استقبل قبول المندوب للطلب',
+      'how.s3.desc': 'يصل طلبك للمندوبين المتاحين ويقبله منهم واحد لتنفيذها.',
+      'how.s4.title': 'تابع عملية التوصيل حتى الاستلام',
+      'how.s4.desc': 'شاهد حالة الطلب وموقع المندوب حتى وصول الشحنة لمستلمها.',
+
+      'benefits.eyebrow': 'مميزات العملاء',
+      'benefits.title': 'كل ما تحتاجه لمتابعة طلبك',
+      'benefits.desc': 'مزايا موجودة داخل تطبيق وصلني أوردر اليوم، لا وعوداً لاحقة.',
+      'benefits.b1.title': 'سهولة إنشاء الطلب',
+      'benefits.b1.desc': 'نموذج واضح: نقطة الاستلام والتسليم، وصف الشحنة، الفئة، وبيانات المستلم.',
+      'benefits.b2.title': 'متابعة الطلب',
+      'benefits.b2.desc': 'شاشة تتبع تعرض حالة الطلب وأحداثها خطوة بخطوة حتى التسليم.',
+      'benefits.b3.title': 'معرفة حالة المندوب',
+      'benefits.b3.desc': 'تعرف متى قبل المندوب الطلب ووصل إلى مكان الاستلام وتحرك حتى التسليم.',
+      'benefits.b4.title': 'خيارات الدفع داخل التطبيق',
+      'benefits.b4.desc': 'محفظة داخل التطبيق مع شحن رصيد وسجل واضح لكل عملية.',
+      'benefits.b5.title': 'سهولة التواصل',
+      'benefits.b5.desc': 'محادثة مرتبطة بالطلب عند تفعيلها، وتذاكر دعم يتابعها فريق الإدارة.',
+      'benefits.imageAlt': 'مندوب وصلني أوردر ينفّذ طلب توصيل في المدينة',
+      'benefits.badge': 'تتبع الطلب حتى الاستلام',
+
+      'couriers.eyebrow': 'للمندوبين',
+      'couriers.title': 'انضم إلى فريق وصلني أوردر',
+      'couriers.desc': 'سجل كمندوب وابدأ استقبال طلبات التوصيل من خلال التطبيق.',
+      'couriers.p1': 'استقبل الطلبات المتاحة من موقعك',
+      'couriers.p2': 'تحكّم في حالة التوفر من التطبيق',
+      'couriers.p3': 'تابع عمليات محفظتك بشفافية',
+      'couriers.cta': 'انضم كمندوب',
+      'couriers.note': 'تتم مراجعة طلبات الانضمام من فريق الإدارة قبل تفعيل حساب المندوب.',
+
+      'download.eyebrow': 'تحميل التطبيق',
+      'download.title': 'حمّل وصلني أوردر وابدأ التوصيل',
+      'download.desc': 'تطبيق واحد للعميل والمندوب. نعمل على إتاحة التطبيق عبر Google Play في أقرب وقت.',
+      'download.badgeSmall': 'قريباً على',
+      'download.badgeBig': 'Google Play',
+      'download.note': 'سيُضاف رابط التحميل هنا فور اعتماده على المتجر. لا يتوفر رابط تحميل مباشر حالياً.',
+
+      'contact.eyebrow': 'تواصل معنا',
+      'contact.title': 'نسعد بسؤالك أو ملاحظتك',
+      'contact.desc': 'اختر الطريقة الأنسب للتواصل مع فريق وصلني أوردر.',
+      'contact.emailTitle': 'البريد الإلكتروني',
+      'contact.emailHint': 'للاستفسارات وطلبات الدعم والخصوصية',
+      'contact.waTitle': 'واتساب',
+      'contact.waBtn': 'رقم الواتساب قريباً',
+      'contact.pendingHint': 'سيتم إضافة الرقم الرسمي لاحقاً',
+      'contact.socialTitle': 'تابعنا',
+      'contact.socialHint': 'روابط الحسابات الرسمية قريباً',
+      'contact.fbAria': 'فيسبوك — قريباً',
+      'contact.igAria': 'إنستجرام — قريباً',
+      'contact.ttAria': 'تيك توك — قريباً',
+
+      'footer.desc': 'خدمة توصيل ونقل الأوراق والخامات ومستلزمات العمل والمشتريات، تربط العملاء بالمندوبين داخل مصر.',
+      'footer.colSections': 'الأقسام',
+      'footer.benefits': 'مميزات العملاء',
+      'footer.download': 'تحميل التطبيق',
+      'footer.colLegal': 'قانوني',
+      'footer.privacy': 'سياسة الخصوصية',
+      'footer.terms': 'شروط الاستخدام',
+      'footer.colContact': 'التواصل',
+      'footer.wa': 'واتساب: قريباً',
+      'footer.rights': '© 2026 وصلني أوردر — جميع الحقوق محفوظة.',
+      'footer.country': 'صُنع في مصر 🇪🇬',
+
+      'doc.backHome': 'الصفحة الرئيسية',
+      'doc.privacyEyebrow': 'الخصوصية والبيانات',
+      'doc.privacyTitle': 'سياسة الخصوصية',
+      'doc.privacyLede': 'توضح هذه الصفحة البيانات التي يعالجها تطبيق وصلني لتشغيل خدمات توصيل الطلبات والشحنات في مصر، والجهات التقنية التي تتعامل معها.',
+      'doc.deleteTitle': 'طلب حذف الحساب والبيانات',
+      'doc.deleteLede': 'إذا أردت إغلاق حسابك أو طلب حذف بياناتك المرتبطة به، أرسل طلباً إلى بريد الدعم الخاص بنا من البريد الإلكتروني المسجل في التطبيق.',
+      'doc.deleteStepsTitle': 'خطوات الطلب',
+      'doc.deleteWhatTitle': 'ما الذي يُحذف أو يُخفى',
+      'doc.deleteKeepTitle': 'ما الذي قد نحتفظ به',
+      'doc.deleteLinksTitle': 'صلات ذات صلة',
+      'doc.termsEyebrow': 'الشروط والأحكام',
+      'doc.termsTitle': 'شروط الاستخدام',
+      'doc.termsLede': 'توضح هذه الصفحة كيف تعمل خدمة وصلني أوردر، وما الذي يُطلب منك عند استخدام التطبيق بصفتك عميلاً أو مندوباً.',
+      'doc.updated': 'آخر تحديث: 28 نوفمبر 2026',
+      'doc.langAr': 'العربية',
+
+      'e404.title': 'الصفحة غير موجودة',
+      'e404.desc': 'ربما تغيّر الرابط أو حُذفت الصفحة. يمكنك العودة إلى الرئيسية أو تصفح أقسام الموقع.',
+      'e404.home': 'العودة للصفحة الرئيسية',
+
+      'toast.coming': 'قريباً — سيتم إضافة هذا الرابط لاحقاً'
+    },
+
+    en: {
+      'meta.title': 'Waslny Orders | Delivery of Documents, Materials & Supplies in Egypt',
+      'meta.description': 'Waslny Orders connects customers with couriers to move documents, raw materials, work supplies and purchases from one place to another, with order tracking and payment options inside the app.',
+      'meta.imageAlt': 'A Waslny Orders courier on a motorbike with a delivery bag in the city',
+      'meta.titlePrivacy': 'Privacy Policy | Waslny Orders',
+      'meta.descPrivacy': 'Waslny Orders privacy policy: the data we process, our hosting providers, permissions, and how to request access, correction or deletion.',
+      'meta.titleDelete': 'Delete Your Account | Waslny Orders',
+      'meta.descDelete': 'Steps to request deletion of your Waslny Orders account and its data via the email registered in the app.',
+      'meta.titleTerms': 'Terms of Use | Waslny Orders',
+      'meta.descTerms': 'Waslny Orders terms of use: accounts and roles, order creation and pricing, payments and wallet, and limits of liability.',
+      'meta.title404': 'Page Not Found | Waslny Orders',
+      'meta.desc404': 'The page you requested does not exist on the Waslny Orders website.',
+
+      'a11y.skip': 'Skip to content',
+      'a11y.logoAlt': 'Waslny Orders logo',
+      'a11y.mainNav': 'Main navigation',
+      'a11y.langSwitch': 'Switch language to Arabic',
+      'a11y.openMenu': 'Open menu',
+      'a11y.closeMenu': 'Close menu',
+      'a11y.footerNav': 'Page sections',
+      'a11y.footerLegal': 'Legal links',
+      'a11y.docNav': 'Document sections',
+
+      'brand.name': 'Waslny Orders',
+
+      'nav.home': 'Home',
+      'nav.services': 'Our Services',
+      'nav.how': 'How It Works',
+      'nav.couriers': 'For Couriers',
+      'nav.contact': 'Contact Us',
+      'nav.order': 'Order Now',
+
+      'hero.eyebrow': 'Multi-purpose delivery service in Egypt',
+      'hero.title': 'Your deliveries arrive safely and easily',
+      'hero.desc': 'With Waslny Orders, request a courier to move your documents, materials, supplies and orders from one place to another with ease.',
+      'hero.cta1': 'Request a Delivery',
+      'hero.cta2': 'Join as a Courier',
+      'hero.chip1': 'Track your order until it is received',
+      'hero.chip2': 'Payment options inside the app',
+      'hero.chip3': 'Support and tickets inside the app',
+      'hero.imageAlt': 'A Waslny Orders courier riding a motorbike with a delivery bag in the city',
+      'hero.badge1': 'The courier accepted your order',
+      'hero.badge2': 'On the way to delivery',
+
+      'services.eyebrow': 'Our Services',
+      'services.title': 'We move what you need, anywhere',
+      'services.desc': 'Four categories covering business, project and personal needs, carried out by couriers through the app.',
+      'services.s1.title': 'Documents & Paperwork',
+      'services.s1.desc': 'Move contracts, documents and transactions between offices and locations with clarity and full tracking.',
+      'services.s2.title': 'Raw Materials',
+      'services.s2.desc': 'Order the transport of raw materials and goods from the supplier or factory to your work site, with clearly set pickup and drop-off points.',
+      'services.s3.title': 'Work Supplies',
+      'services.s3.desc': 'Tools, supplies, spare parts and equipment your operation needs — delivered to your site without slowing the day down.',
+      'services.s4.title': 'Purchases & Orders',
+      'services.s4.desc': 'Collect your purchases and orders from anywhere else in the city with a courier who brings them to your door.',
+
+      'how.eyebrow': 'How It Works',
+      'how.title': 'Four steps from request to receipt',
+      'how.desc': 'One system brings the customer and the courier together in a single app — you sign up for your role.',
+      'how.s1.title': 'Open the app',
+      'how.s1.desc': 'Sign in as a customer or a courier in seconds and start.',
+      'how.s2.title': 'Set pickup and drop-off',
+      'how.s2.desc': 'Add the pickup point, the drop-off point, the shipment description and its category.',
+      'how.s3.title': 'Wait for the courier to accept',
+      'how.s3.desc': 'Your request reaches the available couriers and one of them accepts it.',
+      'how.s4.title': 'Follow it until it is received',
+      'how.s4.desc': 'Watch the order status and the courier location until the shipment reaches its recipient.',
+
+      'benefits.eyebrow': 'Customer Benefits',
+      'benefits.title': 'Everything you need to follow your order',
+      'benefits.desc': 'Features that exist inside the Waslny Orders app today, not promises for later.',
+      'benefits.b1.title': 'Easy order creation',
+      'benefits.b1.desc': 'A clear form: pickup and drop-off points, shipment description, category and recipient details.',
+      'benefits.b2.title': 'Order tracking',
+      'benefits.b2.desc': 'A tracking screen showing the order status and events step by step until delivery.',
+      'benefits.b3.title': 'Know the courier status',
+      'benefits.b3.desc': 'See when the courier accepted the order, reached pickup and moved toward delivery.',
+      'benefits.b4.title': 'Payment options in the app',
+      'benefits.b4.desc': 'An in-app wallet with balance top-ups and a clear record of every transaction.',
+      'benefits.b5.title': 'Easy communication',
+      'benefits.b5.desc': 'Order-linked chat when it is enabled, plus support tickets handled by the admin team.',
+      'benefits.imageAlt': 'A Waslny Orders courier carrying out a delivery in the city',
+      'benefits.badge': 'Track the order until it is received',
+
+      'couriers.eyebrow': 'For Couriers',
+      'couriers.title': 'Join the Waslny Orders team',
+      'couriers.desc': 'Register as a courier and start receiving delivery requests through the app.',
+      'couriers.p1': 'Accept requests available near you',
+      'couriers.p2': 'Control your availability from the app',
+      'couriers.p3': 'Follow your wallet transactions transparently',
+      'couriers.cta': 'Join as a Courier',
+      'couriers.note': 'Joining requests are reviewed by the admin team before a courier account is activated.',
+
+      'download.eyebrow': 'Get the App',
+      'download.title': 'Download Waslny Orders and start delivering',
+      'download.desc': 'One app for the customer and the courier. We are working on making it available on Google Play soon.',
+      'download.badgeSmall': 'Coming soon to',
+      'download.badgeBig': 'Google Play',
+      'download.note': 'The download link will be added here once it is approved on the store. No direct download link is available right now.',
+
+      'contact.eyebrow': 'Contact Us',
+      'contact.title': 'We are happy to hear from you',
+      'contact.desc': 'Choose the way that suits you to reach the Waslny Orders team.',
+      'contact.emailTitle': 'Email',
+      'contact.emailHint': 'For enquiries, support and privacy requests',
+      'contact.waTitle': 'WhatsApp',
+      'contact.waBtn': 'WhatsApp number coming soon',
+      'contact.pendingHint': 'The official number will be added later',
+      'contact.socialTitle': 'Follow us',
+      'contact.socialHint': 'Official account links coming soon',
+      'contact.fbAria': 'Facebook — coming soon',
+      'contact.igAria': 'Instagram — coming soon',
+      'contact.ttAria': 'TikTok — coming soon',
+
+      'footer.desc': 'A delivery service moving documents, raw materials, work supplies and purchases, connecting customers with couriers across Egypt.',
+      'footer.colSections': 'Sections',
+      'footer.benefits': 'Customer benefits',
+      'footer.download': 'Get the app',
+      'footer.colLegal': 'Legal',
+      'footer.privacy': 'Privacy Policy',
+      'footer.terms': 'Terms of Use',
+      'footer.colContact': 'Contact',
+      'footer.wa': 'WhatsApp: coming soon',
+      'footer.rights': '© 2026 Waslny Orders — All rights reserved.',
+      'footer.country': 'Made in Egypt 🇪🇬',
+
+      'doc.backHome': 'Home page',
+      'doc.privacyEyebrow': 'Privacy & Data',
+      'doc.privacyTitle': 'Privacy Policy',
+      'doc.privacyLede': 'This page explains the data processed by the Waslny app to run delivery services in Egypt, and the technical providers involved.',
+      'doc.deleteTitle': 'Delete your account and data',
+      'doc.deleteLede': 'To close your account or request deletion of its data, email our support address from the email registered in the app.',
+      'doc.deleteStepsTitle': 'How to request deletion',
+      'doc.deleteWhatTitle': 'What is deleted or anonymised',
+      'doc.deleteKeepTitle': 'What we may retain',
+      'doc.deleteLinksTitle': 'Related links',
+      'doc.termsEyebrow': 'Terms & Conditions',
+      'doc.termsTitle': 'Terms of Use',
+      'doc.termsLede': 'This page explains how the Waslny Orders service works and what is expected of you when you use the app as a customer or a courier.',
+      'doc.updated': 'Last updated: 28 November 2026',
+      'doc.langAr': 'العربية',
+
+      'e404.title': 'Page not found',
+      'e404.desc': 'The link may have changed or the page was removed. You can go back to the home page or browse the site sections.',
+      'e404.home': 'Back to the home page',
+
+      'toast.coming': 'Coming soon — this link will be added later'
+    }
+  };
+
+  /* ------------------------------- helpers ------------------------------ */
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+
+  const store = {
+    get() {
+      try { return window.localStorage.getItem(STORAGE_KEY); } catch (_) { return null; }
+    },
+    set(value) {
+      try { window.localStorage.setItem(STORAGE_KEY, value); } catch (_) { /* ignore */ }
+    }
+  };
+
+  const readStoredLang = () => (store.get() === 'en' ? 'en' : DEFAULT_LANG);
+
+  /* ---------------------------- language switch -------------------------- */
+  function applyLang(lang) {
+    const dict = DICT[lang] || DICT[DEFAULT_LANG];
+    const isAr = (dict === DICT.ar);
+
+    document.documentElement.lang = isAr ? 'ar' : 'en';
+    document.documentElement.dir = isAr ? 'rtl' : 'ltr';
+
+    $$('[data-i18n]').forEach((el) => {
+      const key = el.getAttribute('data-i18n');
+      if (Object.prototype.hasOwnProperty.call(dict, key)) el.textContent = dict[key];
+    });
+
+    $$('[data-i18n-attr]').forEach((el) => {
+      const parts = (el.getAttribute('data-i18n-attr') || '').trim().split(/\s+/);
+      const attr = parts[0];
+      const key = parts.slice(1).join(' ');
+      if (attr && key && Object.prototype.hasOwnProperty.call(dict, key)) {
+        el.setAttribute(attr, dict[key]);
+      }
+    });
+
+    // Social meta tags follow the active language.
+    setMeta('property', 'og:title', dict['meta.title']);
+    setMeta('property', 'og:description', dict['meta.description']);
+    setMeta('name', 'twitter:title', dict['meta.title']);
+    setMeta('name', 'twitter:description', dict['meta.description']);
+    setMeta('name', 'description', dict['meta.description']);
+
+    $$('[data-lang-opt]').forEach((el) => {
+      el.classList.toggle('is-active', el.getAttribute('data-lang-opt') === (isAr ? 'ar' : 'en'));
+    });
+
+    const burger = $('#navBurger');
+    if (burger) {
+      burger.setAttribute('aria-label', dict[burger.getAttribute('aria-expanded') === 'true'
+        ? 'a11y.closeMenu' : 'a11y.openMenu']);
+    }
+
+    document.documentElement.setAttribute('data-lang', isAr ? 'ar' : 'en');
+  }
+
+  function setMeta(attr, name, content) {
+    if (!content) return;
+    const el = document.head.querySelector(`meta[${attr}="${name}"]`);
+    if (el) el.setAttribute('content', content);
+  }
+
+  function currentLang() {
+    return document.documentElement.getAttribute('data-lang') === 'en' ? 'en' : DEFAULT_LANG;
+  }
+
+  function toggleLang() {
+    const next = currentLang() === 'ar' ? 'en' : 'ar';
+    store.set(next);
+    applyLang(next);
+    document.dispatchEvent(new CustomEvent('langchange', { detail: { lang: next } }));
+  }
+
+  /* -------------------------------- toast ------------------------------- */
+  let toastTimer = 0;
+  function showToast(message) {
+    const toast = $('#toast');
+    if (!toast) return;
+    toast.textContent = message;
+    toast.classList.add('is-show');
+    window.clearTimeout(toastTimer);
+    toastTimer = window.setTimeout(() => toast.classList.remove('is-show'), 3200);
+  }
+
+  /* ------------------------------ header -------------------------------- */
+  function initHeader() {
+    const header = $('#siteHeader');
+    if (!header) return;
+    const onScroll = () => header.classList.toggle('is-stuck', window.scrollY > 8);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+  }
+
+  /* --------------------------- mobile nav ------------------------------- */
+  function initNav() {
+    const burger = $('#navBurger');
+    const nav = $('#mainNav');
+    if (!burger || !nav) return;
+
+    const setOpen = (open) => {
+      nav.classList.toggle('is-open', open);
+      burger.setAttribute('aria-expanded', String(open));
+      const dict = DICT[currentLang()];
+      burger.setAttribute('aria-label', dict[open ? 'a11y.closeMenu' : 'a11y.openMenu']);
+    };
+
+    burger.addEventListener('click', () => setOpen(burger.getAttribute('aria-expanded') !== 'true'));
+    nav.addEventListener('click', (e) => { if (e.target.closest('a')) setOpen(false); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') setOpen(false); });
+    window.addEventListener('resize', () => { if (window.innerWidth > 940) setOpen(false); });
+  }
+
+  /* --------------------------- active section --------------------------- */
+  function initActiveLinks() {
+    if (!('IntersectionObserver' in window)) return;
+    const links = $$('.main-nav a[href^="#"]');
+    if (!links.length) return;
+
+    const map = new Map();
+    links.forEach((link) => {
+      const id = link.getAttribute('href').slice(1);
+      const section = document.getElementById(id);
+      if (section) map.set(section, link);
+    });
+
+    const observer = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        if (!entry.isIntersecting) return;
+        links.forEach((l) => l.classList.remove('is-active'));
+        const link = map.get(entry.target);
+        if (link) link.classList.add('is-active');
+      });
+    }, { rootMargin: '-45% 0px -50% 0px', threshold: 0 });
+
+    map.forEach((_, section) => observer.observe(section));
+  }
+
+  /* ---------------------------- reveal on scroll ------------------------ */
+  function initReveal() {
+    const items = $$('[data-reveal]');
+    if (!items.length) return;
+    if (!('IntersectionObserver' in window)) {
+      items.forEach((el) => el.classList.add('is-visible'));
+      return;
+    }
+    const observer = new IntersectionObserver((entries, obs) => {
+      entries.forEach((entry) => {
+        if (entry.isIntersecting) {
+          entry.target.classList.add('is-visible');
+          obs.unobserve(entry.target);
+        }
+      });
+    }, { rootMargin: '0px 0px -8% 0px', threshold: 0.12 });
+
+    items.forEach((el) => observer.observe(el));
+  }
+
+  /* --------------------------- coming soon ----------------------------- */
+  function initComingSoon() {
+    document.addEventListener('click', (e) => {
+      const el = e.target.closest('[data-coming-soon]');
+      if (!el) return;
+      e.preventDefault();
+      showToast(DICT[currentLang()]['toast.coming']);
+    });
+  }
+
+  /* -------------------------------- boot -------------------------------- */
+  function init() {
+    applyLang(readStoredLang());
+    initHeader();
+    initNav();
+    initActiveLinks();
+    initReveal();
+    initComingSoon();
+
+    const toggle = $('#langToggle');
+    if (toggle) toggle.addEventListener('click', toggleLang);
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+})();
