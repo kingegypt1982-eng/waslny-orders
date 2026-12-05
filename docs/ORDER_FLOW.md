@@ -100,9 +100,11 @@ The single server-side state machine lives in `assertAllowedTransition()`
    (`DELIVERED → COMPLETED`). Both sides receive in-app notifications. If the
    client never confirms, the minute scheduler auto-completes the order after
    `ORDER_AUTO_COMPLETE_MINUTES` (default 120) with a `SYSTEM` event, the same
-   `totalTrips` increment, and chat closure. The client can then rate the
-   captain once (`POST /orders/:id/rating`, 1–5, optional comment; duplicate →
-   409).
+   `totalTrips` increment, chat closure, and an in-app + FCM notice to the
+   client ("تم إغلاق رحلتك تلقائيًا"). The client can then rate the captain
+   once (`POST /orders/:id/rating`, 1–5, optional comment; duplicate → 409),
+   including after a manual or automatic `COMPLETED`; rating never blocks the
+   close.
 8. **Relaunch** — a saved session restores through `goToRelaunchRoute()`:
    captain to documents / active trip / approval panel, client to an unfinished
    order's `/track/:id`, otherwise home.

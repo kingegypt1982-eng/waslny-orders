@@ -85,17 +85,20 @@ npm run wallets:backfill-captains
 - `ORDER_AUTO_COMPLETE_MINUTES` — عدد دقائق موجب. القيمة الفارغة أو غير الرقمية أو `<= 0` تعود إلى 120، فلا يوجد إغلاق فوري بالخطأ. تُقرأ عند كل دورة جدولة.
 - العملية idempotent: تحديث مشروط بـ `status=DELIVERED` و `deliveredAt` قبل الحد، لذلك يفوز تأكيد العميل المتزامن مرة واحدة فقط.
 - الأثر مطابق لتأكيد العميل: `captainProfile.totalTrips += 1` مرة واحدة، حدث `DELIVERED → COMPLETED` بفاعل `SYSTEM`، إشعار للمندوب، وإغلاق الشات. لا حركة محفظة إضافية.
+- يُرسل للعميل أيضًا إشعار «تم إغلاق رحلتك تلقائيًا» in-app ونفسه push FCM إلى كل أجهزته المسجّلة (`FcmService.notifyUser`، وحذف التوكنات غير الصالحة).
 
-`GET /orders/:id` يعيد للعميل مالك الطلب بعد القبول حقل `captain` العام فقط: `id`, `name`, `phone`, `rating`, `vehicleType`, `vehicleMake`, `vehicleModel`, `profilePhotoUrl`. الصورة تُخدَّم عبر `GET /orders/:id/captain/photo` بعد التحقق من ملكية الطلب، ولا تُعاد أي مسارات ملفات أو أعمدة حساب حساسة. `profilePhotoUrl` يُبنى من host الطلب أو ترويسات `x-forwarded-*` على Railway، ولا يحتاج متغير بيئة جديدًا.
+`GET /orders/:id` يعيد للعميل مالك الطلب بعد القبول حقل `captain` العام فقط: `id`, `name`, `phone`, `rating`, `vehicleType`, `vehicleMake`, `vehicleModel`, `profilePhotoUrl`. الصورة تُخدَّم عبر `GET /orders/:id/captain/photo` بعد التحقق من ملكية الطلب، ومن أن الملف صورة داخل مجلد هذا المندوب فقط (لا PDF ولا `..`)، مع `Cache-Control: private`. `profilePhotoUrl` مسار نسبي `/orders/:id/captain/photo`، ويُبنى رابطًا مطلقًا إذا ضُبط `PUBLIC_API_URL`؛ ولا تُستخدم ترويسات host أو `x-forwarded-*` بعد الآن.
+
+رقم هاتف المندوب يظهر للعميل فقط أثناء الحالات النشطة `ACCEPTED`, `ARRIVED_AT_PICKUP`, `PICKED_UP`, `ON_THE_WAY`, `DELIVERED`، ويصبح `null` في `COMPLETED` و`CANCELLED`. المندوب نفسه والمدير يرون الرقم دائمًا.
 
 إثبات الصورة في `POST /orders/:id/proof/pickup|delivery` أصبح إلزاميًا: الطلب بلا ملف صورة يُرفض، والملف يجب أن يكون JPEG/PNG/WebP حقيقيًا حسب magic bytes (الحد 5 MB). التخطي المباشر بالـ PATCH إلى `PICKED_UP` أو `DELIVERED` يبقى مرفوضًا بـ 422.
 
-الإعداد على Railway: أضف `ORDER_AUTO_COMPLETE_MINUTES` إن رغبت بقيمة غير 120، ثم أعد النشر. لا تشغّل أي migration لهذه الدفعة.
+الإعداد على Railway: أضف `PUBLIC_API_URL` (مثال `https://waslny-orders-production.up.railway.app/api/v1`) و`ORDER_AUTO_COMPLETE_MINUTES` إن رغبت بقيمة غير 120، ثم أعد النشر. لو تُرك `PUBLIC_API_URL` فارغًا يعيد الخادم المسار النسبي ويعتمد التطبيق على `API_BASE_URL` في حلّه. لا تشغّل أي migration لهذه الدفعة.
 
 ```sh
 cd apps/api
 npm run build
-npx jest src/orders/orders.service.spec.ts src/orders/orders.scheduler.spec.ts src/orders/order-flow-phase2.spec.ts --runInBand
+npx jest src/orders/orders.service.spec.ts src/orders/orders.scheduler.spec.ts src/orders/order-flow-phase2.spec.ts src/orders/orders.controller.spec.ts src/firebase/fcm.service.spec.ts --runInBand
 # Railway start command (unchanged): prisma migrate deploy && node dist/src/main.js
 ```
 
