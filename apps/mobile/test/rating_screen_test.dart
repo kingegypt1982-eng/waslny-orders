@@ -105,7 +105,9 @@ void main() {
 
     expect(find.byKey(const ValueKey('rating-error')), findsOneWidget);
     expect(
-      find.text('تعذر الاتصال بالخادم. تحقق من اتصال الإنترنت ثم أعد المحاولة.'),
+      find.text(
+        'تعذر الاتصال بالخادم. تحقق من اتصال الإنترنت ثم أعد المحاولة.',
+      ),
       findsOneWidget,
     );
     expect(find.byKey(const ValueKey('retry-rating-button')), findsOneWidget);
@@ -146,8 +148,7 @@ void main() {
     await tester.pump();
 
     router.push('/rate/order-1');
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('rating-screen')), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('skip-rating-button')));
@@ -207,7 +208,10 @@ class _RatingApi extends ApiClient {
     final request = RequestOptions(path: path);
     if (networkError) {
       return Future.error(
-        DioException(requestOptions: request, type: DioExceptionType.connectionError),
+        DioException(
+          requestOptions: request,
+          type: DioExceptionType.connectionError,
+        ),
       );
     }
     if (conflict) {

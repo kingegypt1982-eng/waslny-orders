@@ -34,7 +34,7 @@ class _RatingScreenState extends ConsumerState<RatingScreen> {
   bool _loading = true;
   bool _submitting = false;
   bool _submitted = false;
-  bool _alreadyRated = false;
+  bool _ratedAlready = false;
   Map<String, dynamic>? _savedRating;
   String? _loadError;
   String? _submitError;
@@ -77,7 +77,7 @@ class _RatingScreenState extends ConsumerState<RatingScreen> {
   }
 
   Future<void> _submit() async {
-    if (_submitting || _submitted || _alreadyRated || _savedRating != null) {
+    if (_submitting || _submitted || _ratedAlready || _savedRating != null) {
       return;
     }
     setState(() {
@@ -90,10 +90,7 @@ class _RatingScreenState extends ConsumerState<RatingScreen> {
           .read(apiClientProvider)
           .post(
             '/orders/${widget.orderId}/rating',
-            data: {
-              'stars': _stars,
-              if (comment.isNotEmpty) 'comment': comment,
-            },
+            data: {'stars': _stars, if (comment.isNotEmpty) 'comment': comment},
           );
       if (!mounted) return;
       setState(() {
@@ -107,7 +104,7 @@ class _RatingScreenState extends ConsumerState<RatingScreen> {
         // show the Arabic explanation, and never offer the form again.
         setState(() {
           _submitting = false;
-          _alreadyRated = true;
+          _ratedAlready = true;
           _submitError = 'لقد قيّمت هذه الرحلة بالفعل. شكرًا لك!';
         });
         await _loadRating();
@@ -161,7 +158,10 @@ class _RatingScreenState extends ConsumerState<RatingScreen> {
                       key: const ValueKey('skip-rating-button'),
                       onPressed: _skip,
                       tooltip: 'تخطي',
-                      icon: const Icon(Icons.close_rounded, color: Colors.white),
+                      icon: const Icon(
+                        Icons.close_rounded,
+                        color: Colors.white,
+                      ),
                     ),
                     const Spacer(),
                     TextButton(
@@ -202,7 +202,7 @@ class _RatingScreenState extends ConsumerState<RatingScreen> {
   }
 
   Widget _body() {
-    if (_savedRating != null || _alreadyRated) return _alreadyRated();
+    if (_savedRating != null || _ratedAlready) return _alreadyRated();
     if (_submitted) return _thankYou();
     return _form();
   }
