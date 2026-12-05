@@ -7,8 +7,10 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wasalny_orders/core/api_client.dart';
+import 'package:wasalny_orders/core/routing_service.dart';
 import 'package:wasalny_orders/screens/tracking_screen.dart';
 
 void main() {
@@ -330,6 +332,258 @@ void main() {
     expect(find.text('trip order-1'), findsOneWidget);
     expect(api.patchPaths, isEmpty);
   });
+
+  testWidgets('live map draws the road route and shows a real ETA', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final api = _TrackingApiClient(await _preferences())
+      ..order['status'] = 'ON_THE_WAY'
+      ..order['captainId'] = 'captain-1'
+      ..order['captain'] = {
+        'id': 'captain-1',
+        'name': 'أحمد مندوب',
+        'phone': '+201001112222',
+      }
+      ..liveLocation = {
+        'latitude': 30.05,
+        'longitude': 31.05,
+        'seenAt': '2026-11-20T10:30:00.000Z',
+      };
+    final routing = _FakeRoutingClient(
+      route: RoutePreview(
+        points: const [LatLng(30.05, 31.05), LatLng(30.1, 31.1)],
+        distanceMeters: 2000,
+        durationSeconds: 480,
+        approximate: false,
+        provider: 'ors',
+      ),
+    );
+
+    await _pumpTracking(tester, api, routing: routing);
+
+    expect(find.text('المندوب في الطريق'), findsOneWidget);
+    expect(find.byKey(const ValueKey('live-trip-card')), findsOneWidget);
+    expect(find.byKey(const ValueKey('live-eta')), findsOneWidget);
+    expect(find.textContaining('8 دقيقة'), findsOneWidget);
+    expect(find.textContaining('2.0 كم'), findsOneWidget);
+    expect(find.byType(PolylineLayer), findsOneWidget);
+    expect(routing.previewCalls, hasLength(1));
+    expect(
+      api.getPaths.where((path) => path.endsWith('/location')),
+      hasLength(1),
+    );
+
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(
+      api.getPaths.where((path) => path.endsWith('/location')),
+      hasLength(2),
+    );
+    expect(routing.previewCalls, hasLength(2));
+  });
+
+  testWidgets('fallback route never shows an ETA number', (tester) async {
+    tester.view.physicalSize = const Size(800, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final api = _TrackingApiClient(await _preferences())
+      ..order['status'] = 'ON_THE_WAY'
+      ..order['captainId'] = 'captain-1'
+      ..liveLocation = {
+        'latitude': 30.05,
+        'longitude': 31.05,
+        'seenAt': '2026-11-20T10:30:00.000Z',
+      };
+    final routing = _FakeRoutingClient(
+      route: RoutePreview(
+        points: const [LatLng(30.05, 31.05), LatLng(30.1, 31.1)],
+        distanceMeters: 1200,
+        durationSeconds: 300,
+        approximate: true,
+        provider: 'fallback',
+      ),
+    );
+
+    await _pumpTracking(tester, api, routing: routing);
+
+    expect(find.byKey(const ValueKey('live-eta')), findsNothing);
+    expect(find.byKey(const ValueKey('live-eta-unavailable')), findsOneWidget);
+    expect(find.byType(PolylineLayer), findsOneWidget);
+  });
+
+  testWidgets('failed location poll keeps the last known captain position', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final api = _TrackingApiClient(await _preferences())
+      ..order['status'] = 'ON_THE_WAY'
+      ..order['captainId'] = 'captain-1'
+      ..liveLocation = {
+        'latitude': 30.05,
+        'longitude': 31.05,
+        'seenAt': '2026-11-20T10:30:00.000Z',
+      };
+    final routing = _FakeRoutingClient(
+      route: RoutePreview(
+        points: const [LatLng(30.05, 31.05), LatLng(30.1, 31.1)],
+        distanceMeters: 2000,
+        durationSeconds: 480,
+        approximate: false,
+        provider: 'ors',
+      ),
+    );
+
+    await _pumpTracking(tester, api, routing: routing);
+    expect(find.textContaining('آخر تحديث لموقع المندوب'), findsOneWidget);
+
+    api.locationError = true;
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(
+      tester.widget<MarkerLayer>(find.byType(MarkerLayer)).markers,
+      hasLength(3),
+    );
+    expect(find.byKey(const ValueKey('location-error')), findsOneWidget);
+    expect(find.textContaining('نعرض آخر موقع معروف'), findsOneWidget);
+    expect(find.byKey(const ValueKey('retry-location-button')), findsOneWidget);
+
+    api.locationError = false;
+    await tester.tap(find.byKey(const ValueKey('retry-location-button')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(find.byKey(const ValueKey('location-error')), findsNothing);
+    expect(
+      tester.widget<MarkerLayer>(find.byType(MarkerLayer)).markers,
+      hasLength(3),
+    );
+  });
+
+  testWidgets('missing captain location shows an Arabic waiting state', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final api = _TrackingApiClient(await _preferences())
+      ..order['status'] = 'PICKED_UP'
+      ..order['captainId'] = 'captain-1';
+    final routing = _FakeRoutingClient(
+      route: RoutePreview(
+        points: const [LatLng(30.05, 31.05), LatLng(30.1, 31.1)],
+        distanceMeters: 2000,
+        durationSeconds: 480,
+        approximate: false,
+        provider: 'ors',
+      ),
+    );
+
+    await _pumpTracking(tester, api, routing: routing);
+
+    expect(
+      tester.widget<MarkerLayer>(find.byType(MarkerLayer)).markers,
+      hasLength(2),
+    );
+    expect(find.textContaining('بانتظار موقع المندوب'), findsOneWidget);
+    expect(find.byKey(const ValueKey('live-eta')), findsNothing);
+    expect(routing.previewCalls, isEmpty);
+  });
+
+  testWidgets('live polling stops in the background and resumes on return', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final api = _TrackingApiClient(await _preferences())
+      ..order['status'] = 'ON_THE_WAY'
+      ..order['captainId'] = 'captain-1'
+      ..liveLocation = {
+        'latitude': 30.05,
+        'longitude': 31.05,
+        'seenAt': '2026-11-20T10:30:00.000Z',
+      };
+    final routing = _FakeRoutingClient(
+      route: RoutePreview(
+        points: const [LatLng(30.05, 31.05), LatLng(30.1, 31.1)],
+        distanceMeters: 2000,
+        durationSeconds: 480,
+        approximate: false,
+        provider: 'ors',
+      ),
+    );
+
+    await _pumpTracking(tester, api, routing: routing);
+    final initialPolls = api.getPaths
+        .where((path) => path.endsWith('/location'))
+        .length;
+    expect(initialPolls, 1);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump(const Duration(seconds: 12));
+    expect(
+      api.getPaths.where((path) => path.endsWith('/location')).length,
+      initialPolls,
+    );
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(
+      api.getPaths.where((path) => path.endsWith('/location')).length,
+      initialPolls + 1,
+    );
+
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(
+      api.getPaths.where((path) => path.endsWith('/location')).length,
+      initialPolls + 2,
+    );
+  });
+
+  testWidgets('captain photo request carries the bearer token', (tester) async {
+    tester.view.physicalSize = const Size(800, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final api = _TrackingApiClient(await _preferences())
+      ..order['status'] = 'ACCEPTED'
+      ..order['captainId'] = 'captain-1'
+      ..order['captain'] = {
+        'id': 'captain-1',
+        'name': 'أحمد مندوب',
+        'phone': '+201001112222',
+        'profilePhotoUrl': '/orders/order-1/captain/photo',
+      };
+    await api.preferences.setString('access_token', 'test-token');
+
+    await _pumpTracking(tester, api);
+
+    final image = tester.widget<Image>(
+      find.byKey(const ValueKey('captain-photo-image')),
+    );
+    final provider = image.image as NetworkImage;
+    expect(provider.headers, {'Authorization': 'Bearer test-token'});
+  });
 }
 
 Future<SharedPreferences> _preferences({String role = 'CLIENT'}) async {
@@ -340,12 +594,17 @@ Future<SharedPreferences> _preferences({String role = 'CLIENT'}) async {
   return SharedPreferences.getInstance();
 }
 
-Future<void> _pumpTracking(WidgetTester tester, _TrackingApiClient api) async {
+Future<void> _pumpTracking(
+  WidgetTester tester,
+  _TrackingApiClient api, {
+  RoutingClient? routing,
+}) async {
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
         preferencesProvider.overrideWithValue(api.preferences),
         apiClientProvider.overrideWithValue(api),
+        if (routing != null) routingClientProvider.overrideWithValue(routing),
       ],
       child: const MaterialApp(home: TrackingScreen(orderId: 'order-1')),
     ),
@@ -362,6 +621,7 @@ class _TrackingApiClient extends ApiClient {
   final patchPaths = <String>[];
   final ratingPosts = <Map<String, dynamic>>[];
   Map<String, dynamic>? liveLocation;
+  bool locationError = false;
   Map<String, dynamic>? savedRating;
   Completer<Map<String, dynamic>>? cancelCompleter;
   Completer<Map<String, dynamic>>? ratingCompleter;
@@ -389,6 +649,12 @@ class _TrackingApiClient extends ApiClient {
   }) async {
     getPaths.add(path);
     if (path.endsWith('/location')) {
+      if (locationError) {
+        throw DioException(
+          requestOptions: RequestOptions(path: path),
+          type: DioExceptionType.connectionError,
+        );
+      }
       return liveLocation == null
           ? <String, dynamic>{}
           : Map<String, dynamic>.from(liveLocation!);
@@ -435,4 +701,26 @@ class _TrackingApiClient extends ApiClient {
     if (cancelCompleter != null) return cancelCompleter!.future;
     return Future.value(Map<String, dynamic>.from(order));
   }
+}
+
+class _FakeRoutingClient implements RoutingClient {
+  _FakeRoutingClient({required this.route});
+
+  RoutePreview route;
+  final previewCalls = <List<LatLng>>[];
+
+  @override
+  Future<RoutePreview> preview(LatLng pickup, LatLng dropoff) async {
+    previewCalls.add([pickup, dropoff]);
+    return route;
+  }
+
+  @override
+  Future<String?> reverse(LatLng point) async => null;
+
+  @override
+  Future<List<Map<String, dynamic>>> search(
+    String query, {
+    LatLng? near,
+  }) async => [];
 }

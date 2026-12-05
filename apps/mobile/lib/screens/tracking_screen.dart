@@ -11,6 +11,7 @@ import '../core/api_client.dart';
 import '../core/chat_config.dart';
 import '../core/fcm_service.dart';
 import '../core/json_utils.dart';
+import '../core/routing_service.dart';
 import '../widgets/rating_input.dart';
 
 /// Dark premium RTL tracking screen for Waslny Orders.
@@ -35,16 +36,28 @@ class TrackingScreen extends ConsumerStatefulWidget {
   ConsumerState<TrackingScreen> createState() => _TrackingScreenState();
 }
 
-class _TrackingScreenState extends ConsumerState<TrackingScreen> {
+class _TrackingScreenState extends ConsumerState<TrackingScreen>
+    with WidgetsBindingObserver {
   Map<String, dynamic>? _order;
   String? _error;
   Timer? _timer;
   Duration? _pollingInterval;
+  String _lastOrderStatus = 'PENDING';
+  bool _appActive = true;
   bool _canceling = false;
   bool _confirmingDelivery = false;
   final MapController _mapController = MapController();
   VoidCallback? _fcmListener;
   FcmService? _fcmService;
+
+  /// Live trip route/ETA between the captain and the drop-off. Only a real
+  /// provider route (`provider == 'ors'`, `approximate == false`) may show a
+  /// number; the straight-line fallback is drawn dotted with no ETA.
+  RoutePreview? _route;
+  bool _routeLoading = false;
+  String? _routeError;
+  int _routeToken = 0;
+  String? _locationError;
 
   /// Resolves the other party from the order and the signed-in role.
   Map<String, String> _chatCounterpart(Map<String, dynamic> order) {
@@ -93,6 +106,7 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _load();
     _setPollingInterval('PENDING');
 
@@ -107,13 +121,38 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen> {
   }
 
   void _setPollingInterval(String status) {
-    final interval = const {'PENDING', 'SEARCHING_CAPTAIN'}.contains(status)
+    _lastOrderStatus = status;
+    // Live trips refresh the captain heartbeat every 5 seconds; the searching
+    // states already use the same cadence so a new captain appears promptly.
+    final interval =
+        const {
+          'PENDING',
+          'SEARCHING_CAPTAIN',
+          'PICKED_UP',
+          'ON_THE_WAY',
+        }.contains(status)
         ? const Duration(seconds: 5)
         : const Duration(seconds: 15);
     if (_pollingInterval == interval && _timer?.isActive == true) return;
     _pollingInterval = interval;
     _timer?.cancel();
+    // Polling must stop while the app is in the background.
+    if (!_appActive) return;
     _timer = Timer.periodic(interval, (_) => _load());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final active = state == AppLifecycleState.resumed;
+    if (active == _appActive) return;
+    _appActive = active;
+    if (!active) {
+      _timer?.cancel();
+      return;
+    }
+    // Returning to the foreground: refresh immediately and restart polling.
+    _load();
+    _setPollingInterval(_lastOrderStatus);
   }
 
   Future<void> _load() async {
@@ -128,7 +167,7 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen> {
         });
         _setPollingInterval(data['status']?.toString() ?? 'PENDING');
       }
-      _loadLocation();
+      await _loadLocation();
       // The API accepts a rating from DELIVERED onward, so offer it as soon as
       // the captain marks delivery — not only after client confirmation.
       final status = data['status']?.toString();
@@ -145,6 +184,9 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen> {
   }
 
   /// Polls the captain's last server-side position while a trip is active.
+  ///
+  /// A failed poll never erases the marker: the last known point (and its
+  /// `seenAt` time) stays on screen with an Arabic retry message.
   Future<void> _loadLocation() async {
     const liveStatuses = <String>{
       'ACCEPTED',
@@ -154,14 +196,12 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen> {
     };
     final status = _order?['status']?.toString() ?? '';
     if (!liveStatuses.contains(status)) {
-      if (mounted && _captainPoint != null) {
-        setState(() {
-          _captainPoint = null;
-          _captainSeenAt = null;
-        });
-      }
+      _clearLiveTracking();
       return;
     }
+    final isOnTrip = status == 'PICKED_UP' || status == 'ON_THE_WAY';
+    if (!isOnTrip) _clearRoute();
+    if (!_appActive) return;
     try {
       final data = await ref
           .read(apiClientProvider)
@@ -172,15 +212,115 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen> {
           ? null
           : DateTime.tryParse(data['seenAt'].toString());
       if (!mounted) return;
+      final hasPoint = lat != null && lon != null;
       setState(() {
-        _captainPoint = lat != null && lon != null
-            ? {'lat': lat, 'lon': lon}
+        if (hasPoint) {
+          _captainPoint = {'lat': lat, 'lon': lon};
+          _captainSeenAt = seen ?? _captainSeenAt;
+        }
+        _locationError = hasPoint
+            ? null
+            : _captainPoint == null
+            ? 'بانتظار موقع المندوب… سنعرض موقعه بمجرد وصول أول تحديث.'
             : null;
-        _captainSeenAt = seen;
+      });
+      if (hasPoint && isOnTrip) {
+        await _loadRoute(LatLng(lat, lon));
+      }
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _locationError = _captainPoint == null
+            ? 'تعذر تحديد موقع المندوب. تحقق من اتصالك ثم أعد المحاولة.'
+            : 'تعذر تحديث موقع المندوب. نعرض آخر موقع معروف.';
+      });
+    }
+  }
+
+  void _clearLiveTracking() {
+    if (!mounted) return;
+    if (_captainPoint == null &&
+        _captainSeenAt == null &&
+        _route == null &&
+        _routeError == null &&
+        _locationError == null) {
+      return;
+    }
+    setState(() {
+      _captainPoint = null;
+      _captainSeenAt = null;
+      _route = null;
+      _routeError = null;
+      _locationError = null;
+      _routeLoading = false;
+    });
+    _routeToken++;
+  }
+
+  void _clearRoute() {
+    if (!mounted) return;
+    if (_route == null && _routeError == null && !_routeLoading) return;
+    setState(() {
+      _route = null;
+      _routeError = null;
+      _routeLoading = false;
+    });
+    _routeToken++;
+  }
+
+  /// Fetches the current road route between the live captain marker and the
+  /// drop-off. The straight-line fallback is stored for the dotted map line but
+  /// is never used for an ETA.
+  Future<void> _loadRoute(LatLng captain) async {
+    final delivery = _tLatLng(
+      _order?['deliveryLatitude'],
+      _order?['deliveryLongitude'],
+    );
+    if (delivery == null) {
+      if (!mounted) return;
+      setState(() {
+        _route = null;
+        _routeError = 'تعذر حساب المسار: بيانات وجهة التسليم غير متاحة.';
+      });
+      return;
+    }
+    final token = ++_routeToken;
+    if (mounted) {
+      setState(() {
+        _routeLoading = true;
+        _routeError = null;
+      });
+    }
+    try {
+      final preview = await ref
+          .read(routingClientProvider)
+          .preview(captain, delivery);
+      if (!mounted || token != _routeToken) return;
+      setState(() {
+        _route = preview;
+        _routeLoading = false;
       });
     } catch (_) {
-      // Tracking is best effort; the order refresh above still works.
+      if (!mounted || token != _routeToken) return;
+      setState(() {
+        _route = null;
+        _routeLoading = false;
+        _routeError = 'تعذر حساب المسار والوقت المتوقع. أعد المحاولة.';
+      });
     }
+  }
+
+  void _retryLocation() {
+    _loadLocation();
+  }
+
+  void _retryRoute() {
+    final point = _captainPoint;
+    if (point == null) {
+      _loadLocation();
+      return;
+    }
+    _loadRoute(LatLng(point['lat']!, point['lon']!));
   }
 
   Future<void> _loadRating() async {
@@ -333,6 +473,7 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
     final listener = _fcmListener;
     if (listener != null) {
@@ -384,12 +525,18 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen> {
                                       ? 0.52
                                       : order['status'] == 'ACCEPTED'
                                       ? 0.48
+                                      : const {
+                                          'PICKED_UP',
+                                          'ON_THE_WAY',
+                                        }.contains(order['status'])
+                                      ? 0.45
                                       : 0.32),
                               child: _TMap(
                                 order: order,
                                 mapController: _mapController,
                                 captainPoint: _captainPoint,
                                 captainSeenAt: _captainSeenAt,
+                                route: _route,
                               ),
                             ),
                             Expanded(
@@ -411,6 +558,14 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen> {
                                 onSubmitRating: _submitRating,
                                 onCallCaptain: () => _callCaptain(order),
                                 onChatCaptain: () => _openChat(order),
+                                route: _route,
+                                routeLoading: _routeLoading,
+                                routeError: _routeError,
+                                locationError: _locationError,
+                                captainSeenAt: _captainSeenAt,
+                                hasCaptainPoint: _captainPoint != null,
+                                onRetryLocation: _retryLocation,
+                                onRetryRoute: _retryRoute,
                               ),
                             ),
                           ],
@@ -567,11 +722,13 @@ class _TMap extends StatelessWidget {
     required this.mapController,
     required this.captainPoint,
     required this.captainSeenAt,
+    required this.route,
   });
   final Map<String, dynamic> order;
   final MapController mapController;
   final Map<String, double>? captainPoint;
   final DateTime? captainSeenAt;
+  final RoutePreview? route;
 
   @override
   Widget build(BuildContext context) {
@@ -606,7 +763,8 @@ class _TMap extends StatelessWidget {
     final captain = captainPoint == null
         ? null
         : LatLng(captainPoint!['lat']!, captainPoint!['lon']!);
-    final points = [pickup, delivery, ?captain];
+    final routePoints = route?.points ?? const <LatLng>[];
+    final points = [pickup, delivery, ?captain, ...routePoints];
     final bounds = LatLngBounds.fromPoints(points);
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
@@ -628,6 +786,18 @@ class _TMap extends StatelessWidget {
                   urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
                   userAgentPackageName: 'com.waslny.orders',
                 ),
+                if (routePoints.length > 1)
+                  PolylineLayer(
+                    polylines: [
+                      Polyline(
+                        points: routePoints,
+                        color: _tGreen,
+                        strokeWidth: 5,
+                        // A straight-line fallback must never look like a road.
+                        pattern: routePattern(route?.isFallback ?? true),
+                      ),
+                    ],
+                  ),
                 MarkerLayer(
                   markers: [
                     if (captain != null)
@@ -726,6 +896,14 @@ class _TBody extends ConsumerWidget {
     required this.onSubmitRating,
     required this.onCallCaptain,
     required this.onChatCaptain,
+    required this.route,
+    required this.routeLoading,
+    required this.routeError,
+    required this.locationError,
+    required this.captainSeenAt,
+    required this.hasCaptainPoint,
+    required this.onRetryLocation,
+    required this.onRetryRoute,
   });
   final Map<String, dynamic> order;
   final bool canceling;
@@ -741,6 +919,14 @@ class _TBody extends ConsumerWidget {
   final VoidCallback onSubmitRating;
   final VoidCallback onCallCaptain;
   final VoidCallback onChatCaptain;
+  final RoutePreview? route;
+  final bool routeLoading;
+  final String? routeError;
+  final String? locationError;
+  final DateTime? captainSeenAt;
+  final bool hasCaptainPoint;
+  final VoidCallback onRetryLocation;
+  final VoidCallback onRetryRoute;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -769,11 +955,28 @@ class _TBody extends ConsumerWidget {
           _TInfoCard(order: order, status: status),
         ] else ...[
           _TStatusCard(order: order, status: status),
+          if (status == 'PICKED_UP' || status == 'ON_THE_WAY') ...[
+            const SizedBox(height: 12),
+            _TLiveTripCard(
+              route: route,
+              loading: routeLoading,
+              routeError: routeError,
+              locationError: locationError,
+              captainSeenAt: captainSeenAt,
+              hasCaptainPoint: hasCaptainPoint,
+              onRetryLocation: onRetryLocation,
+              onRetryRoute: onRetryRoute,
+            ),
+          ],
           const SizedBox(height: 12),
           _TInfoCard(order: order, status: status),
           if (captain != null) ...[
             const SizedBox(height: 12),
-            _TCaptainCard(captain: captain),
+            _TCaptainCard(
+              captain: captain,
+              onCall: onCallCaptain,
+              onChat: onChatCaptain,
+            ),
           ],
         ],
         if (status == 'CANCELLED') ...[
@@ -1026,6 +1229,146 @@ class _TStatusCard extends StatelessWidget {
   }
 }
 
+/// Live trip panel: real ETA (only from a provider route), last known captain
+/// update and Arabic retry states for the location/route requests.
+class _TLiveTripCard extends StatelessWidget {
+  const _TLiveTripCard({
+    required this.route,
+    required this.loading,
+    required this.routeError,
+    required this.locationError,
+    required this.captainSeenAt,
+    required this.hasCaptainPoint,
+    required this.onRetryLocation,
+    required this.onRetryRoute,
+  });
+
+  final RoutePreview? route;
+  final bool loading;
+  final String? routeError;
+  final String? locationError;
+  final DateTime? captainSeenAt;
+  final bool hasCaptainPoint;
+  final VoidCallback onRetryLocation;
+  final VoidCallback onRetryRoute;
+
+  @override
+  Widget build(BuildContext context) {
+    final preview = route;
+    final hasRealEta =
+        preview != null &&
+        !preview.isFallback &&
+        preview.durationSeconds > 0 &&
+        preview.points.length > 1;
+    final minutes = hasRealEta ? (preview.durationSeconds / 60).ceil() : 0;
+    final km = hasRealEta ? preview.distanceMeters / 1000 : 0.0;
+    return Container(
+      key: const ValueKey('live-trip-card'),
+      padding: const EdgeInsets.all(15),
+      decoration: BoxDecoration(
+        color: _tCard,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: _tBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.navigation_rounded, color: _tGreen, size: 22),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text(
+                  'تتبع مباشر',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              if (loading)
+                const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: _tGreen,
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          if (hasRealEta)
+            Text(
+              'الوقت المتوقع للوصول: $minutes دقيقة • '
+              '${km.toStringAsFixed(1)} كم',
+              key: const ValueKey('live-eta'),
+              style: const TextStyle(
+                color: _tGreen,
+                fontSize: 14,
+                fontWeight: FontWeight.w800,
+              ),
+            )
+          else
+            Text(
+              loading
+                  ? 'جارٍ حساب المسار والوقت المتوقع…'
+                  : 'الوقت المتوقع غير متاح حاليًا',
+              key: const ValueKey('live-eta-unavailable'),
+              style: const TextStyle(color: _tMuted, fontSize: 12),
+            ),
+          if (captainSeenAt != null) ...[
+            const SizedBox(height: 6),
+            Text(
+              'آخر تحديث لموقع المندوب: ${_tTime(captainSeenAt!)}',
+              key: const ValueKey('live-location-updated-at'),
+              style: const TextStyle(color: _tMuted, fontSize: 11),
+            ),
+          ],
+          if (!hasCaptainPoint && locationError == null) ...[
+            const SizedBox(height: 6),
+            const Text(
+              'بانتظار موقع المندوب…',
+              style: TextStyle(color: _tMuted, fontSize: 12),
+            ),
+          ],
+          if (locationError != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              locationError!,
+              key: const ValueKey('location-error'),
+              style: const TextStyle(color: _tDanger, fontSize: 12),
+            ),
+            TextButton.icon(
+              key: const ValueKey('retry-location-button'),
+              onPressed: onRetryLocation,
+              style: TextButton.styleFrom(foregroundColor: _tGreen),
+              icon: const Icon(Icons.refresh_rounded, size: 18),
+              label: const Text('إعادة محاولة الموقع'),
+            ),
+          ],
+          if (routeError != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              routeError!,
+              key: const ValueKey('route-error'),
+              style: const TextStyle(color: _tDanger, fontSize: 12),
+            ),
+            TextButton.icon(
+              key: const ValueKey('retry-route-button'),
+              onPressed: onRetryRoute,
+              style: TextButton.styleFrom(foregroundColor: _tGreen),
+              icon: const Icon(Icons.alt_route_rounded, size: 18),
+              label: const Text('إعادة حساب المسار'),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
 class _TInfoCard extends StatelessWidget {
   const _TInfoCard({required this.order, required this.status});
   final Map<String, dynamic> order;
@@ -1178,12 +1521,9 @@ class _TAcceptedCard extends StatelessWidget {
       if (captain?['vehicleModel']?.toString().trim().isNotEmpty == true)
         captain!['vehicleModel'].toString().trim(),
     ];
-    final rawPhotoUrl =
+    final photoUrl =
         captain?['profilePhotoUrl']?.toString().trim() ??
         captain?['avatarUrl']?.toString().trim();
-    final photoUrl = rawPhotoUrl == null
-        ? null
-        : ApiClient.mediaUrl(rawPhotoUrl);
 
     return Container(
       key: const ValueKey('captain-accepted-card'),
@@ -1213,23 +1553,7 @@ class _TAcceptedCard extends StatelessWidget {
           const SizedBox(height: 12),
           Row(
             children: [
-              CircleAvatar(
-                radius: 26,
-                backgroundColor: _tCardLight,
-                backgroundImage: photoUrl != null && photoUrl.isNotEmpty
-                    ? NetworkImage(photoUrl)
-                    : null,
-                child: photoUrl == null || photoUrl.isEmpty
-                    ? Text(
-                        displayName.characters.first,
-                        style: const TextStyle(
-                          color: _tGreen,
-                          fontSize: 20,
-                          fontWeight: FontWeight.w900,
-                        ),
-                      )
-                    : null,
-              ),
+              _TCaptainAvatar(name: displayName, photoUrl: photoUrl, size: 52),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
@@ -1334,65 +1658,167 @@ class _TAcceptedCard extends StatelessWidget {
   }
 }
 
+/// Captain avatar served by the authenticated `/orders/:id/captain/photo`
+/// endpoint. `Image.network` does not inherit the Dio interceptor, so the
+/// bearer token is attached explicitly; a failed/absent photo falls back to
+/// the captain's initial.
+class _TCaptainAvatar extends ConsumerWidget {
+  const _TCaptainAvatar({
+    required this.name,
+    required this.photoUrl,
+    this.size = 52,
+  });
+
+  final String name;
+  final String? photoUrl;
+  final double size;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final displayName = name.trim().isEmpty ? '؟' : name.trim();
+    final raw = photoUrl?.trim() ?? '';
+    final url = raw.isEmpty ? null : ApiClient.mediaUrl(raw);
+    final token = ref.watch(preferencesProvider).getString('access_token');
+    final headers = token == null || token.isEmpty
+        ? null
+        : {'Authorization': 'Bearer $token'};
+    return Container(
+      width: size,
+      height: size,
+      decoration: const BoxDecoration(
+        color: _tCardLight,
+        shape: BoxShape.circle,
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: url == null
+          ? _initial(displayName)
+          : Image.network(
+              url,
+              key: const ValueKey('captain-photo-image'),
+              headers: headers,
+              fit: BoxFit.cover,
+              errorBuilder: (_, _, _) => _initial(displayName),
+            ),
+    );
+  }
+
+  Widget _initial(String displayName) => Center(
+    child: Text(
+      displayName.characters.first,
+      style: const TextStyle(
+        color: _tGreen,
+        fontSize: 20,
+        fontWeight: FontWeight.w900,
+      ),
+    ),
+  );
+}
+
 class _TCaptainCard extends StatelessWidget {
-  const _TCaptainCard({required this.captain});
+  const _TCaptainCard({
+    required this.captain,
+    required this.onCall,
+    required this.onChat,
+  });
   final Map<String, dynamic> captain;
+  final VoidCallback onCall;
+  final VoidCallback onChat;
   @override
   Widget build(BuildContext context) {
     final name = captain['name']?.toString() ?? '—';
     final phone = captain['phone']?.toString();
+    final photoUrl =
+        captain['profilePhotoUrl']?.toString().trim() ??
+        captain['avatarUrl']?.toString().trim();
+    final hasPhone = phone != null && phone.isNotEmpty;
     return Container(
+      key: const ValueKey('trip-captain-card'),
       padding: const EdgeInsets.all(15),
       decoration: BoxDecoration(
         color: _tCard,
         borderRadius: BorderRadius.circular(20),
         border: Border.all(color: _tBorder),
       ),
-      child: Row(
+      child: Column(
         children: [
-          CircleAvatar(
-            radius: 24,
-            backgroundColor: _tCardLight,
-            child: Text(
-              name.isEmpty ? '؟' : name.characters.first,
-              style: const TextStyle(
-                color: _tGreen,
-                fontSize: 20,
-                fontWeight: FontWeight.w800,
+          Row(
+            children: [
+              _TCaptainAvatar(name: name, photoUrl: photoUrl, size: 48),
+              const SizedBox(width: 13),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'المندوب',
+                      style: TextStyle(color: _tMuted, fontSize: 11),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    if (hasPhone) ...[
+                      const SizedBox(height: 3),
+                      Text(
+                        phone,
+                        style: const TextStyle(color: _tMuted, fontSize: 12),
+                      ),
+                    ],
+                  ],
+                ),
               ),
-            ),
+              const Icon(Icons.two_wheeler_outlined, color: _tGreen, size: 28),
+            ],
           ),
-          const SizedBox(width: 13),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+          if (hasPhone || kChatEnabled) ...[
+            const SizedBox(height: 12),
+            Row(
               children: [
-                const Text(
-                  'المندوب',
-                  style: TextStyle(color: _tMuted, fontSize: 11),
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 15,
-                    fontWeight: FontWeight.w800,
+                if (hasPhone)
+                  Expanded(
+                    child: ElevatedButton.icon(
+                      key: const ValueKey('call-captain-button'),
+                      onPressed: onCall,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: _tGreen,
+                        foregroundColor: _tBg,
+                        minimumSize: const Size.fromHeight(44),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      icon: const Icon(Icons.call_rounded),
+                      label: const Text('اتصال'),
+                    ),
                   ),
-                ),
-                if (phone != null && phone.isNotEmpty) ...[
-                  const SizedBox(height: 3),
-                  Text(
-                    phone,
-                    style: const TextStyle(color: _tMuted, fontSize: 12),
+                if (hasPhone && kChatEnabled) const SizedBox(width: 10),
+                if (kChatEnabled)
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      key: const ValueKey('chat-captain-button'),
+                      onPressed: onChat,
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.white,
+                        side: const BorderSide(color: _tBorder),
+                        minimumSize: const Size.fromHeight(44),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      icon: const Icon(Icons.chat_outlined),
+                      label: const Text('محادثة'),
+                    ),
                   ),
-                ],
               ],
             ),
-          ),
-          const Icon(Icons.two_wheeler_outlined, color: _tGreen, size: 28),
+          ],
         ],
       ),
     );
@@ -1605,7 +2031,7 @@ String trackStatusAr(String status) => switch (status) {
   'ACCEPTED' => 'تم قبول الطلب',
   'ARRIVED_AT_PICKUP' => 'المندوب عند الاستلام',
   'PICKED_UP' => 'تم استلام الشحنة',
-  'ON_THE_WAY' => 'الشحنة في الطريق',
+  'ON_THE_WAY' => 'المندوب في الطريق',
   'DELIVERED' => 'تم توصيل الشحنة',
   'COMPLETED' => 'اكتمل الطلب',
   'CANCELLED' => 'ملغي',
@@ -1617,7 +2043,7 @@ String _tStatusDesc(String status) => switch (status) {
   'ACCEPTED' => 'المندوب في الطريق إلى موقع الاستلام',
   'ARRIVED_AT_PICKUP' => 'المندوب وصل وينتظر استلام الشحنة',
   'PICKED_UP' => 'الشحنة مع المندوب وفي الطريق إليك',
-  'ON_THE_WAY' => 'التوصيل جارٍ الآن إلى وجهتك',
+  'ON_THE_WAY' => 'المندوب في الطريق إليك الآن',
   'DELIVERED' => 'تم تسليم الشحنة، بانتظار تأكيدك',
   'COMPLETED' => 'اكتمل الطلب وتم إغلاقه بنجاح',
   'CANCELLED' => 'تم إلغاء هذا الطلب',
