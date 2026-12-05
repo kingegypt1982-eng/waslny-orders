@@ -32,3 +32,14 @@ export function resolveOrderAutoCompleteMinutes(
  */
 export const DEFAULT_MIN_RADIUS_KM = 0.5;
 export const DEFAULT_MAX_RADIUS_KM = 15;
+
+/**
+ * Public API base used when building absolute media links. Accepts either the
+ * origin or the full `/api/v1` base; the returned value always ends in
+ * `/api/v1`. Empty means the API returns relative paths instead.
+ */
+export function resolvePublicApiUrl(value = process.env.PUBLIC_API_URL): string {
+  const trimmed = (value ?? '').trim().replace(/\/+$/, '');
+  if (!trimmed) return '';
+  return trimmed.endsWith('/api/v1') ? trimmed : `${trimmed}/api/v1`;
+}

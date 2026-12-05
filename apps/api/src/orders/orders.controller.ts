@@ -1,9 +1,9 @@
-import { Body, Controller, Get, Param, Patch, Post, Query, Req, StreamableFile, UseGuards, UseInterceptors, UploadedFile } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post, Query, Res, StreamableFile, UseGuards, UseInterceptors, UploadedFile } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { OrderStatus } from '@prisma/client';
 import { createReadStream } from 'fs';
-import type { Request } from 'express';
+import type { Response } from 'express';
 import { memoryStorage } from 'multer';
 import { basename } from 'path';
 import { CurrentUser, Roles } from '../auth/auth.decorators';
@@ -120,34 +120,23 @@ export class OrdersController {
   async captainPhoto(
     @Param('id') id: string,
     @CurrentUser() user: { id: string; role: 'CLIENT' | 'CAPTAIN' | 'ADMIN' },
+    @Res({ passthrough: true }) res: Response,
   ) {
     const file = await this.orders.captainPhotoForUser(id, user);
+    // Authenticated content: shared caches must never store it.
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
     return new StreamableFile(createReadStream(file.path), {
       type: file.mimeType,
       disposition: `inline; filename="${basename(file.path)}"`,
     });
   }
-  @Get(':id') get(@Param('id') id: string, @CurrentUser() user: { id: string; role: 'CLIENT' | 'CAPTAIN' | 'ADMIN' }, @Req() req: Request) {
-    return this.orders.getForUser(id, user, publicBaseUrl(req));
+  @Get(':id') get(@Param('id') id: string, @CurrentUser() user: { id: string; role: 'CLIENT' | 'CAPTAIN' | 'ADMIN' }) {
+    return this.orders.getForUser(id, user);
   }
 }
 
 function toPhotoInput(photo?: Express.Multer.File) {
   if (!photo) return undefined;
   return { buffer: photo.buffer, size: photo.size };
-}
-
-function firstHeader(value: string | string[] | undefined): string {
-  const raw = Array.isArray(value) ? value[0] : value;
-  return raw?.split(',')[0]?.trim() ?? '';
-}
-
-/**
- * Absolute origin for links returned to the client (captain profile photo).
- * Behind Railway the forwarded headers carry the public HTTPS origin.
- */
-function publicBaseUrl(req: Request): string {
-  const protocol = firstHeader(req.headers['x-forwarded-proto']) || req.protocol || 'http';
-  const host = firstHeader(req.headers['x-forwarded-host']) || req.get('host');
-  return host ? `${protocol}://${host}` : '';
 }

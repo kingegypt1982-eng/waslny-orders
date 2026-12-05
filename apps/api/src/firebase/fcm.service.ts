@@ -268,6 +268,44 @@ export class FcmService {
   }
 
   /**
+   * Best-effort push mirror of a regular in-app notification (client or
+   * captain). Invalid device tokens are removed; failures never break the
+   * caller's flow.
+   */
+  async notifyUser(
+    userId: string,
+    title: string,
+    body: string,
+    data?: Record<string, string>,
+  ): Promise<void> {
+    try {
+      const devices = await this.prisma.deviceToken.findMany({
+        where: { userId },
+        select: { token: true },
+      });
+      const tokens = devices.map((device) => device.token);
+      for (let offset = 0; offset < tokens.length; offset += 500) {
+        const result = await this.firebase.sendMulticast(
+          tokens.slice(offset, offset + 500),
+          title,
+          body,
+          data,
+        );
+        if (result.invalidTokens.length > 0) {
+          await this.prisma.deviceToken.deleteMany({
+            where: { token: { in: result.invalidTokens } },
+          });
+        }
+      }
+    } catch (error) {
+      // Static text only: error details could echo request internals.
+      this.logger.warn(
+        `Push notification skipped for ${this.captainLogRef(userId)} (${error instanceof Error ? error.name : 'UnknownError'})`,
+      );
+    }
+  }
+
+  /**
    * Sends a real trip-alert push to the signed-in captain for diagnostics.
    * It deliberately bypasses the online/wallet eligibility gates: the goal is
    * to verify the Android channel, sound and vibration on this device.

@@ -570,3 +570,75 @@ describe('FcmService device tokens', () => {
     });
   });
 });
+
+describe('FcmService.notifyUser', () => {
+  let service: FcmService;
+  let prismaMock: any;
+  let firebaseMock: any;
+
+  beforeEach(() => {
+    prismaMock = {
+      deviceToken: {
+        findMany: jest.fn().mockResolvedValue([]),
+        deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+      },
+    };
+    firebaseMock = {
+      sendMulticast: jest.fn().mockResolvedValue({
+        successCount: 1,
+        failureCount: 0,
+        invalidTokens: [],
+      }),
+    };
+    service = new FcmService(
+      prismaMock as PrismaService,
+      firebaseMock as FirebaseService,
+    );
+    jest
+      .spyOn((service as any).logger, 'warn')
+      .mockImplementation(() => undefined);
+  });
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it('pushes to every registered device and drops invalid tokens', async () => {
+    prismaMock.deviceToken.findMany.mockResolvedValue([
+      { token: 'device-1' },
+      { token: 'device-2' },
+    ]);
+    firebaseMock.sendMulticast.mockResolvedValue({
+      successCount: 1,
+      failureCount: 1,
+      invalidTokens: ['device-2'],
+    });
+
+    await service.notifyUser('client-1', 'عنوان', 'نص', {
+      type: 'order_completed',
+      orderId: 'o1',
+    });
+
+    expect(firebaseMock.sendMulticast).toHaveBeenCalledWith(
+      ['device-1', 'device-2'],
+      'عنوان',
+      'نص',
+      { type: 'order_completed', orderId: 'o1' },
+    );
+    expect(prismaMock.deviceToken.deleteMany).toHaveBeenCalledWith({
+      where: { token: { in: ['device-2'] } },
+    });
+  });
+
+  it('does nothing when the user has no registered device', async () => {
+    await service.notifyUser('client-1', 'عنوان', 'نص');
+
+    expect(firebaseMock.sendMulticast).not.toHaveBeenCalled();
+  });
+
+  it('swallows push failures so the caller flow keeps working', async () => {
+    prismaMock.deviceToken.findMany.mockRejectedValue(new Error('db down'));
+
+    await expect(
+      service.notifyUser('client-1', 'عنوان', 'نص'),
+    ).resolves.toBeUndefined();
+  });
+});

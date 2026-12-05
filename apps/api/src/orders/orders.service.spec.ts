@@ -47,6 +47,7 @@ describe('OrdersService wallet rules', () => {
     cancelTripAlert: jest.fn().mockResolvedValue(undefined),
     registerFcmToken: jest.fn().mockResolvedValue(undefined),
     clearFcmToken: jest.fn().mockResolvedValue(undefined),
+    notifyUser: jest.fn().mockResolvedValue(undefined),
   };
   const orderEvents = new OrderEventsService(prisma as unknown as PrismaService);
 
@@ -62,6 +63,7 @@ describe('OrdersService wallet rules', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    delete process.env.PUBLIC_API_URL;
     prisma.$transaction.mockImplementation(async (callback: any) => callback(tx));
     tx.pricingSettings.upsert.mockResolvedValue({ minimumWalletBalance: 0 });
     prisma.pricingSettings.upsert.mockResolvedValue({ basePrice: 30, pricePerKm: 8, commissionPercent: 10, minimumWalletBalance: 0, disabledCategories: [], minRadiusKm: 2, maxRadiusKm: 15 });
@@ -465,6 +467,19 @@ describe('OrdersService wallet rules', () => {
     expect(notifications.create).toHaveBeenCalledWith('cap1', expect.any(String), expect.any(String), 'ORDER', {
       orderId: 'o1',
     });
+    expect(notifications.create).toHaveBeenCalledWith(
+      'client1',
+      'تم إغلاق رحلتك تلقائيًا',
+      expect.stringContaining('WS-1'),
+      'ORDER',
+      { orderId: 'o1' },
+    );
+    expect(fcm.notifyUser).toHaveBeenCalledWith(
+      'client1',
+      'تم إغلاق رحلتك تلقائيًا',
+      expect.stringContaining('WS-1'),
+      { type: 'order_completed', orderId: 'o1' },
+    );
     expect(chat.closeChatForOrder).toHaveBeenCalledWith('o1', 'COMPLETED');
   });
 
@@ -710,33 +725,31 @@ describe('OrdersService wallet rules', () => {
     expect(prisma.orderEvent.findMany).not.toHaveBeenCalled();
   });
 
-  it('returns only public captain fields to the order client after acceptance', async () => {
-    prisma.order.findUnique.mockResolvedValue({
-      id: 'o1',
-      reference: 'WS-1',
-      clientId: 'client1',
-      captainId: 'cap1',
-      status: 'ACCEPTED',
-      client: { id: 'client1', name: 'Client', phone: '+201000000001' },
+  const publicCaptainOrder = (status = 'ACCEPTED') => ({
+    id: 'o1',
+    reference: 'WS-1',
+    clientId: 'client1',
+    captainId: 'cap1',
+    status,
+    client: { id: 'client1', name: 'Client', phone: '+201000000001' },
+    captain: {
+      id: 'cap1',
+      name: 'Ahmed',
+      phone: '+201000000002',
       captain: {
-        id: 'cap1',
-        name: 'Ahmed',
-        phone: '+201000000002',
-        captain: {
-          rating: 4.8,
-          vehicleType: 'Motorcycle',
-          vehicleMake: 'Honda',
-          vehicleModel: 'CG125',
-          profilePhotoDocument: 'captains/cap1/photo.jpg',
-        },
+        rating: 4.8,
+        vehicleType: 'Motorcycle',
+        vehicleMake: 'Honda',
+        vehicleModel: 'CG125',
+        profilePhotoDocument: 'captains/cap1/photo.jpg',
       },
-    });
+    },
+  });
 
-    const order = await service.getForUser(
-      'o1',
-      { id: 'client1', role: UserRole.CLIENT },
-      'https://api.example.test/',
-    );
+  it('returns only public captain fields to the order client after acceptance', async () => {
+    prisma.order.findUnique.mockResolvedValue(publicCaptainOrder());
+
+    const order = await service.getForUser('o1', { id: 'client1', role: UserRole.CLIENT });
 
     expect(order.captain).toEqual({
       id: 'cap1',
@@ -746,10 +759,52 @@ describe('OrdersService wallet rules', () => {
       vehicleType: 'Motorcycle',
       vehicleMake: 'Honda',
       vehicleModel: 'CG125',
-      profilePhotoUrl: 'https://api.example.test/api/v1/orders/o1/captain/photo',
+      profilePhotoUrl: '/orders/o1/captain/photo',
     });
     expect(order.captain).not.toHaveProperty('captain');
     expect(order.captain).not.toHaveProperty('profilePhotoDocument');
+  });
+
+  it('builds an absolute photo URL from PUBLIC_API_URL when configured', async () => {
+    const previous = process.env.PUBLIC_API_URL;
+    process.env.PUBLIC_API_URL = 'https://api.example.test/';
+    try {
+      prisma.order.findUnique.mockResolvedValue(publicCaptainOrder());
+
+      const order = await service.getForUser('o1', { id: 'client1', role: UserRole.CLIENT });
+
+      expect(order.captain?.profilePhotoUrl).toBe(
+        'https://api.example.test/api/v1/orders/o1/captain/photo',
+      );
+    } finally {
+      if (previous === undefined) delete process.env.PUBLIC_API_URL;
+      else process.env.PUBLIC_API_URL = previous;
+    }
+  });
+
+  it('keeps the captain phone while the trip is active and drops it afterwards', async () => {
+    for (const status of ['ACCEPTED', 'ARRIVED_AT_PICKUP', 'PICKED_UP', 'ON_THE_WAY', 'DELIVERED']) {
+      prisma.order.findUnique.mockResolvedValue(publicCaptainOrder(status));
+      const order = await service.getForUser('o1', { id: 'client1', role: UserRole.CLIENT });
+      expect(order.captain?.phone).toBe('+201000000002');
+    }
+
+    for (const status of ['COMPLETED', 'CANCELLED']) {
+      prisma.order.findUnique.mockResolvedValue(publicCaptainOrder(status));
+      const order = await service.getForUser('o1', { id: 'client1', role: UserRole.CLIENT });
+      expect(order.captain?.phone).toBeNull();
+      // The rest of the card remains visible after the trip ends.
+      expect(order.captain?.name).toBe('Ahmed');
+      expect(order.captain?.vehicleType).toBe('Motorcycle');
+    }
+  });
+
+  it('keeps the captain phone visible to the assigned captain after completion', async () => {
+    prisma.order.findUnique.mockResolvedValue(publicCaptainOrder('COMPLETED'));
+
+    const order = await service.getForUser('o1', { id: 'cap1', role: UserRole.CAPTAIN });
+
+    expect(order.captain?.phone).toBe('+201000000002');
   });
 
   it('hides the captain card before acceptance', async () => {
@@ -763,7 +818,7 @@ describe('OrdersService wallet rules', () => {
       captain: null,
     });
 
-    const order = await service.getForUser('o1', { id: 'client1', role: UserRole.CLIENT }, 'https://api.example.test');
+    const order = await service.getForUser('o1', { id: 'client1', role: UserRole.CLIENT });
 
     expect(order.captain).toBeNull();
   });
@@ -787,6 +842,40 @@ describe('OrdersService wallet rules', () => {
     await expect(
       service.captainPhotoForUser('o1', { id: 'client1', role: UserRole.CLIENT }),
     ).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('rejects photo path traversal and non-image documents', async () => {
+    prisma.order.findUnique.mockResolvedValue({
+      id: 'o1', clientId: 'client1', captainId: 'cap1', status: 'ACCEPTED', client: null, captain: null,
+    });
+    jest.spyOn(fs, 'existsSync').mockReturnValue(true);
+
+    // Prefix passes `captains/cap1/` but resolves into another captain folder.
+    prisma.captainProfile.findUnique.mockResolvedValue({
+      profilePhotoDocument: 'captains/cap1/../cap2/photo.jpg',
+    });
+    await expect(
+      service.captainPhotoForUser('o1', { id: 'client1', role: UserRole.CLIENT }),
+    ).rejects.toBeInstanceOf(NotFoundException);
+
+    // A PDF in the same folder must never be served as a photo.
+    prisma.captainProfile.findUnique.mockResolvedValue({
+      profilePhotoDocument: 'captains/cap1/license.pdf',
+    });
+    await expect(
+      service.captainPhotoForUser('o1', { id: 'client1', role: UserRole.CLIENT }),
+    ).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('enforces order ownership before resolving the captain photo', async () => {
+    prisma.order.findUnique.mockResolvedValue({
+      id: 'o1', clientId: 'client1', captainId: 'cap1', status: 'ACCEPTED', client: null, captain: null,
+    });
+
+    await expect(
+      service.captainPhotoForUser('o1', { id: 'stranger', role: UserRole.CLIENT }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(prisma.captainProfile.findUnique).not.toHaveBeenCalled();
   });
 
   const arrivedOrder = { ...acceptedOrder, status: 'ARRIVED_AT_PICKUP' };

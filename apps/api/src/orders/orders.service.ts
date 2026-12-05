@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
 import { CaptainStatus, EventActor, NotificationType, OrderStatus, PolicyAcknowledgementType, Prisma, ProofType, PurchaseInvoiceStatus, ShipmentCategory, UserRole, WalletTransactionType, CommissionRefundStatus, CommissionRefundSource, CommissionRefundCase } from '@prisma/client';
 import { existsSync } from 'fs';
+import { resolve, sep } from 'path';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.module';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -20,6 +21,7 @@ import {
   DEFAULT_MIN_RADIUS_KM,
   ORDER_SEARCH_EXPIRY_MINUTES,
   resolveOrderAutoCompleteMinutes,
+  resolvePublicApiUrl,
 } from './orders.constants';
 import { ProofPhotoInput, resolveUploadPath, saveProofPhoto, toPosixPath } from './proof-upload';
 
@@ -42,6 +44,16 @@ export const ACTIVE_TRIP_STATUSES: OrderStatus[] = [
   OrderStatus.ARRIVED_AT_PICKUP,
   OrderStatus.PICKED_UP,
   OrderStatus.ON_THE_WAY,
+];
+
+/**
+ * Statuses where the client may still need to call the captain. Once the trip
+ * is COMPLETED or CANCELLED the phone number is no longer exposed in the
+ * public captain card (the captain and admins still see it).
+ */
+const CAPTAIN_CONTACT_STATUSES: OrderStatus[] = [
+  ...ACTIVE_TRIP_STATUSES,
+  OrderStatus.DELIVERED,
 ];
 
 /**
@@ -497,7 +509,7 @@ export class OrdersService {
     };
   }
 
-  async getForUser(id: string, user: { id: string; role: UserRole }, baseUrl?: string) {
+  async getForUser(id: string, user: { id: string; role: UserRole }) {
     const order = await this.prisma.order.findUnique({
       where: { id },
       include: {
@@ -526,21 +538,32 @@ export class OrdersService {
     }
     const { captain, ...rest } = order;
     const profile = captain?.captain;
+    // The client only needs the captain's number while the trip is still
+    // actionable. The captain and admins always see it.
+    const canSharePhone =
+      order.captainId === user.id ||
+      user.role === UserRole.ADMIN ||
+      CAPTAIN_CONTACT_STATUSES.includes(order.status);
+    const publicApiUrl = resolvePublicApiUrl();
+    const photoPath = profile?.profilePhotoDocument &&
+      profile.profilePhotoDocument !== 'PENDING_UPLOAD'
+      ? `/orders/${order.id}/captain/photo`
+      : null;
     // Public card for the order owner: only after acceptance, and never the
     // raw User/CaptainProfile rows (they carry documents and password hashes).
     const publicCaptain = captain && order.captainId
       ? {
           id: captain.id,
           name: captain.name,
-          phone: captain.phone,
+          phone: canSharePhone ? captain.phone : null,
           rating: profile?.rating ?? 0,
           vehicleType: profile?.vehicleType ?? null,
           vehicleMake: profile?.vehicleMake ?? null,
           vehicleModel: profile?.vehicleModel ?? null,
-          profilePhotoUrl: profile?.profilePhotoDocument &&
-            profile.profilePhotoDocument !== 'PENDING_UPLOAD' &&
-            baseUrl
-            ? `${baseUrl.replace(/\/$/, '')}/api/v1/orders/${order.id}/captain/photo`
+          profilePhotoUrl: photoPath
+            ? publicApiUrl
+              ? `${publicApiUrl}${photoPath}`
+              : photoPath
             : null,
         }
       : null;
@@ -1214,6 +1237,21 @@ export class OrdersService {
       });
       if (!order) continue;
       completed += 1;
+      // The client did not confirm, so they receive the same closing notice
+      // in-app and as a push (both best-effort).
+      const clientTitle = 'تم إغلاق رحلتك تلقائيًا';
+      const clientBody = `تم إغلاق الطلب ${order.reference} تلقائيًا بعد انتهاء مهلة تأكيد الاستلام.`;
+      await this.notify(
+        order.clientId,
+        clientTitle,
+        clientBody,
+        NotificationType.ORDER,
+        { orderId: order.id },
+      );
+      await this.fcm.notifyUser(order.clientId, clientTitle, clientBody, {
+        type: 'order_completed',
+        orderId: order.id,
+      });
       if (order.captainId) {
         await this.notify(
           order.captainId,
@@ -1435,14 +1473,24 @@ export class OrdersService {
     ) {
       throw new NotFoundException('Captain photo not found');
     }
-    const resolved = resolveUploadPath(stored);
-    if (!resolved || !existsSync(resolved.path)) throw new NotFoundException('Captain photo is missing');
-    const mimeType = stored.endsWith('.png')
+    // Only still images are exposed here; a PDF or any other document stored
+    // in the same captain folder must never be served through this endpoint.
+    const extension = stored.slice(stored.lastIndexOf('.')).toLowerCase();
+    const mimeType = extension === '.png'
       ? 'image/png'
-      : stored.endsWith('.jpg') || stored.endsWith('.jpeg')
+      : extension === '.jpg' || extension === '.jpeg'
         ? 'image/jpeg'
         : null;
     if (!mimeType) throw new NotFoundException('Captain photo not found');
+    const resolved = resolveUploadPath(stored);
+    if (!resolved) throw new NotFoundException('Captain photo not found');
+    // Anchor the resolved file to this captain's folder, so a stored value
+    // like `captains/cap1/../cap2/photo.jpg` cannot leak another captain.
+    const captainDir = resolve(process.cwd(), 'uploads', 'captains', order.captainId);
+    if (!resolved.path.startsWith(`${captainDir}${sep}`)) {
+      throw new NotFoundException('Captain photo not found');
+    }
+    if (!existsSync(resolved.path)) throw new NotFoundException('Captain photo is missing');
     return { path: resolved.path, mimeType };
   }
 
