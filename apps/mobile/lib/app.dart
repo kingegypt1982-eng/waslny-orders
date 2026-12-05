@@ -30,6 +30,7 @@ import 'screens/captain_trip_screen.dart';
 import 'screens/chat_screen.dart';
 import 'screens/history_screen.dart';
 import 'screens/notifications_screen.dart';
+import 'screens/rating_screen.dart';
 import 'screens/tracking_screen.dart';
 import 'screens/order_review_screen.dart';
 import 'screens/payment_redirect_screen.dart';
@@ -119,6 +120,7 @@ const _protectedRoutePrefixes = <String>[
   '/captain/trip',
   '/chat',
   '/track',
+  '/rate',
   '/wallet',
   '/achievements',
   '/history',
@@ -243,6 +245,11 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/track/:id',
         builder: (context, state) =>
             TrackingScreen(orderId: state.pathParameters['id']!),
+      ),
+      GoRoute(
+        path: '/rate/:id',
+        builder: (context, state) =>
+            RatingScreen(orderId: state.pathParameters['id']!),
       ),
       if (kChatEnabled)
         GoRoute(

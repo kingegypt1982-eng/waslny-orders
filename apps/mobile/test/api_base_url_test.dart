@@ -49,4 +49,25 @@ void main() {
       );
     });
   });
+
+  group('ApiClient.mediaUrl', () {
+    test('resolves a server-relative media path against the API base', () {
+      expect(
+        ApiClient.mediaUrl('/orders/o1/captain/photo'),
+        'http://10.0.2.2:3000/api/v1/orders/o1/captain/photo',
+      );
+      expect(
+        ApiClient.mediaUrl('orders/o1/captain/photo'),
+        'http://10.0.2.2:3000/api/v1/orders/o1/captain/photo',
+      );
+    });
+
+    test('keeps an absolute URL and ignores an empty value', () {
+      expect(
+        ApiClient.mediaUrl('https://cdn.example.com/photo.jpg'),
+        'https://cdn.example.com/photo.jpg',
+      );
+      expect(ApiClient.mediaUrl('   '), '');
+    });
+  });
 }

@@ -173,6 +173,20 @@ class ApiClient {
     isWeb: kIsWeb,
   );
 
+  /// Turns a server-returned media path into an absolute URL.
+  ///
+  /// The API may answer `profilePhotoUrl` as `/orders/:id/captain/photo`
+  /// (PUBLIC_API_URL unset) or as a full URL. Relative paths are resolved
+  /// against the same `/api/v1` base used for API calls.
+  static String mediaUrl(String value) {
+    final path = value.trim();
+    if (path.isEmpty) return path;
+    final uri = Uri.tryParse(path);
+    if (uri != null && uri.hasScheme) return path;
+    final base = _resolveBaseUrl().replaceFirst(RegExp(r'/+$'), '');
+    return '$base/${path.replaceFirst(RegExp(r'^/+'), '')}';
+  }
+
   final SharedPreferences preferences;
   final Dio dio;
 

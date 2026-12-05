@@ -86,6 +86,7 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen> {
   Map<String, dynamic>? _rating;
   bool _ratingBusy = false;
   bool _ratingHidden = false;
+  bool _ratingPrompted = false;
   int _ratingStars = 5;
   final TextEditingController _ratingComment = TextEditingController();
 
@@ -135,7 +136,8 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen> {
       if (role == 'CLIENT' &&
           !_ratingHidden &&
           (status == 'DELIVERED' || status == 'COMPLETED')) {
-        _loadRating();
+        await _loadRating();
+        _promptRatingOnce();
       }
     } catch (error) {
       if (mounted) setState(() => _error = ApiClient.errorMessage(error));
@@ -193,6 +195,21 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen> {
     } catch (_) {
       // A rating is optional; never hide the order because it failed to load.
     }
+  }
+
+  /// Opens the dedicated optional rating screen once per tracking session,
+  /// only when the trip is over and no rating was saved yet. Skipping it keeps
+  /// the inline card available without prompting again.
+  void _promptRatingOnce() {
+    if (!mounted || _ratingPrompted || _rating != null) return;
+    final router = GoRouter.maybeOf(context);
+    if (router == null) return;
+    _ratingPrompted = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      await router.push('/rate/${widget.orderId}');
+      if (mounted) _load();
+    });
   }
 
   Future<void> _submitRating() async {
@@ -1161,9 +1178,12 @@ class _TAcceptedCard extends StatelessWidget {
       if (captain?['vehicleModel']?.toString().trim().isNotEmpty == true)
         captain!['vehicleModel'].toString().trim(),
     ];
-    final photoUrl =
+    final rawPhotoUrl =
         captain?['profilePhotoUrl']?.toString().trim() ??
         captain?['avatarUrl']?.toString().trim();
+    final photoUrl = rawPhotoUrl == null
+        ? null
+        : ApiClient.mediaUrl(rawPhotoUrl);
 
     return Container(
       key: const ValueKey('captain-accepted-card'),
