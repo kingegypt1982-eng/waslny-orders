@@ -61,6 +61,8 @@ npm run build:images
 |---|---|---|
 | `PORT` | تلقائي | يوفّره Railway؛ الخادم يستخدمه تلقائياً |
 | `SITE_URL` | اختياري | رابط الموقع النهائي، مثل `https://example.com`. عند ضبطه يعيد الخادم كتابة رابط Canonical وOpen Graph و`robots.txt` و`sitemap.xml` تلقائياً بدل الرابط المؤقت |
+| `API_BASE_URL` | مطلوب لمسار `/download` | عنوان API العام، مثل `https://wasalny-orders-production.up.railway.app/api/v1`. يستخدم للخادم فقط ولا يظهر في الملفات العامة |
+| `DOWNLOAD_ALLOWED_HOSTS` | مطلوب لمسار `/download` | مضيفات HTTPS مسموح بها مفصولة بفاصلة، مثل `files.example.com,*.supabase.co` |
 
 لا توجد أسرار أو مفاتيح في هذه الخدمة إطلاقاً.
 
@@ -75,7 +77,7 @@ npm run build:images
 
 ## ملاحظات محتوى
 
-- **لا روابط APK أو Google Play**: القسم مُعدّل للتحديث لاحقاً (`قريباً على Google Play`)
+- **تحميل Android وGoogle Play**: يلزم ضبط API_BASE_URL وDOWNLOAD_ALLOWED_HOSTS ليعمل `/download`؛ شارة Google Play تبقى «قريباً» بينما زر التحميل يقرأ الرابط العام من `/app/version` ويتحقق من المضيف.
   ويفترض موافقة صاحب المشروع قبل إضافة أي رابط تحميل.
 - **لا أرقام دخل أو أرباح** في قسم المناديب، ولا ادعاءات فهرسة أو تقييمات.
 - **التواصل**: البريد `wasalnyordars2026@outlook.sa` هو البريد الموجود فعلياً في

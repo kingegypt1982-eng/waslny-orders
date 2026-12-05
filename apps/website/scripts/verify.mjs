@@ -55,7 +55,7 @@ for (const key of usedKeys) {
   if (!dictKeys.has(key)) errors.push(`i18n key used in markup but missing from main.js: ${key}`);
 }
 for (const key of dictKeys) {
-  if (!usedKeys.has(key) && key !== 'a11y.closeMenu') {
+  if (!usedKeys.has(key) && key !== 'a11y.closeMenu' && key !== 'toast.coming') {
     warnings.push(`i18n key defined but never used: ${key}`);
   }
 }
@@ -70,6 +70,35 @@ for (const [page, html] of htmlSources) {
     if (url !== PLACEHOLDER && !url.startsWith(`${PLACEHOLDER}/`)) {
       errors.push(`${page}: external link ${url}`);
     }
+  }
+
+  const ids = new Set([...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]));
+  for (const m of html.matchAll(/\shref="#([^"]+)"/g)) {
+    if (!ids.has(m[1])) errors.push(`${page}: missing anchor #${m[1]}`);
+  }
+  for (const m of html.matchAll(/\shref="([^"#]+\.html)(?:#[^"]*)?"/g)) {
+    if (/^https?:\/\//i.test(m[1])) continue;
+    if (!fs.existsSync(path.join(ROOT, m[1]))) {
+      errors.push(`${page}: missing internal page ${m[1]}`);
+    }
+  }
+}
+
+/* -------------------- secret and database URI scan ---------------------- */
+for (const file of fs.readdirSync(ROOT, { withFileTypes: true })) {
+  if (file.isDirectory()) continue;
+  const full = path.join(ROOT, file.name);
+  if (!fs.existsSync(full)) continue;
+  let text;
+  try { text = fs.readFileSync(full, 'utf8'); } catch { continue; }
+  if (/postgres(?:ql)?:\/\/[^\s"']+/i.test(text) || /mongodb(?:\+srv)?:\/\/[^\s"']+/i.test(text)) {
+    errors.push(`${file.name}: database URI found`);
+  }
+  if (/-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/.test(text)) {
+    errors.push(`${file.name}: private key found`);
+  }
+  if (/(?:api[_-]?key|client[_-]?secret|access[_-]?token)\s*[:=]\s*['"]?[A-Za-z0-9_-]{16,}/i.test(text)) {
+    errors.push(`${file.name}: possible secret found`);
   }
 }
 

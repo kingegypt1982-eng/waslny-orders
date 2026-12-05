@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#071B2D">
 
   <title data-i18n="meta.title">وصلني أوردر | توصيل الأوراق والخامات والمستلزمات في مصر</title>
-  <meta name="description" data-i18n-attr="content meta.description" content="وصلني أوردر خدمة توصيل تربط العملاء بالمندوبين لنقل الأوراق والمستندات والخامات ومستلزمات العمل والمشتريات من مكان إلى آخر، مع متابعة الطلب ودفع داخل التطبيق.">
+  <meta name="description" data-i18n-attr="content meta.description" content="وصلني أوردر منصة توصيل تربط العملاء بالمندوبين لنقل الأوراق والمستندات والمشتريات، مع إنشاء الطلب ومتابعة حالته داخل التطبيق.">
   <meta name="keywords" content="توصيل طلبات، نقل مستندات، توصيل مستلزمات، خدمات مندوبين، وصلني أوردر، نقل خامات، توصيل مشتريات، مندوب توصيل، Waslny Orders">
   <meta name="robots" content="index, follow">
   <meta name="author" content="Waslny Orders">
@@ -18,7 +18,7 @@
   <meta property="og:locale" content="ar_EG">
   <meta property="og:locale:alternate" content="en_US">
   <meta property="og:title" data-i18n-attr="content meta.title" content="وصلني أوردر | توصيل الأوراق والخامات والمستلزمات في مصر">
-  <meta property="og:description" data-i18n-attr="content meta.description" content="وصلني أوردر خدمة توصيل تربط العملاء بالمندوبين لنقل الأوراق والمستندات والخامات ومستلزمات العمل والمشتريات من مكان إلى آخر، مع متابعة الطلب ودفع داخل التطبيق.">
+  <meta property="og:description" data-i18n-attr="content meta.description" content="وصلني أوردر منصة توصيل تربط العملاء بالمندوبين لنقل الأوراق والمستندات والمشتريات، مع إنشاء الطلب ومتابعة حالته داخل التطبيق.">
   <meta property="og:url" content="https://waslny-orders.up.railway.app/">
   <meta property="og:image" content="https://waslny-orders.up.railway.app/assets/img/og-image.jpg">
   <meta property="og:image:width" content="1200">
@@ -28,7 +28,7 @@
   <!-- Twitter -->
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" data-i18n-attr="content meta.title" content="وصلني أوردر | توصيل الأوراق والخامات والمستلزمات في مصر">
-  <meta name="twitter:description" data-i18n-attr="content meta.description" content="وصلني أوردر خدمة توصيل تربط العملاء بالمندوبين لنقل الأوراق والمستندات والخامات ومستلزمات العمل والمشتريات من مكان إلى آخر، مع متابعة الطلب ودفع داخل التطبيق.">
+  <meta name="twitter:description" data-i18n-attr="content meta.description" content="وصلني أوردر منصة توصيل تربط العملاء بالمندوبين لنقل الأوراق والمستندات والمشتريات، مع إنشاء الطلب ومتابعة حالته داخل التطبيق.">
   <meta name="twitter:image" content="https://waslny-orders.up.railway.app/assets/img/og-image.jpg">
 
   <link rel="icon" href="assets/img/favicon.ico" sizes="any">
@@ -46,7 +46,7 @@
     "alternateName": "وصلني أوردر",
     "url": "https://waslny-orders.up.railway.app/",
     "logo": "https://waslny-orders.up.railway.app/assets/img/icon-512.png",
-    "description": "خدمة توصيل ونقل الأوراق والخامات ومستلزمات العمل والمشتريات بين الأماكن، تربط العملاء بالمندوبين.",
+    "description": "منصة توصيل تربط العملاء بالمندوبين لنقل الطلبات والأوراق والمستندات والمشتريات، مع إنشاء الطلب ومتابعة حالته.",
     "email": "wasalnyordars2026@outlook.sa",
     "address": { "@type": "PostalAddress", "addressCountry": "EG" },
     "sameAs": []
@@ -90,7 +90,7 @@
           <span data-lang-opt="ar" class="is-active">AR</span>
           <span data-lang-opt="en">EN</span>
         </button>
-        <a class="btn btn-primary btn-sm header-cta" href="#download" data-i18n="nav.order">اطلب الآن</a>
+        <a class="btn btn-primary btn-sm header-cta" href="/download" data-i18n="nav.download">تحميل التطبيق</a>
         <button class="nav-burger" id="navBurger" type="button" aria-expanded="false"
                 aria-controls="mainNav" aria-label="فتح القائمة" data-i18n-attr="aria-label a11y.openMenu">
           <span></span><span></span><span></span>
@@ -111,12 +111,13 @@
 
           <div class="hero-actions">
             <a class="btn btn-primary btn-lg" href="#download" data-i18n="hero.cta1">اطلب توصيل</a>
-            <a class="btn btn-ghost btn-lg" href="#couriers" data-i18n="hero.cta2">انضم كمندوب</a>
+            <a class="btn btn-secondary btn-lg" href="/download" data-i18n="hero.ctaDownload">تحميل التطبيق</a>
+            <a class="btn btn-ghost btn-lg" href="#courier-steps" data-i18n="hero.cta2">انضم كمندوب</a>
           </div>
 
           <ul class="hero-chips">
             <li><span class="chip-dot" aria-hidden="true"></span><span data-i18n="hero.chip1">متابعة الطلب حتى الاستلام</span></li>
-            <li><span class="chip-dot" aria-hidden="true"></span><span data-i18n="hero.chip2">خيارات دفع داخل التطبيق</span></li>
+            <li><span class="chip-dot" aria-hidden="true"></span><span data-i18n="hero.chip2">تتبع حالة الطلب خطوة بخطوة</span></li>
             <li><span class="chip-dot" aria-hidden="true"></span><span data-i18n="hero.chip3">دعم وتذاكر داخل التطبيق</span></li>
           </ul>
         </div>
@@ -273,8 +274,8 @@
             <li data-reveal style="--d:3">
               <span class="check" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span>
               <div>
-                <h3 data-i18n="benefits.b4.title">خيارات الدفع داخل التطبيق</h3>
-                <p data-i18n="benefits.b4.desc">محفظة داخل التطبيق مع شحن رصيد وسجل واضح لكل عملية.</p>
+                <h3 data-i18n="benefits.b4.title">تفاصيل الرحلة والتسليم</h3>
+                <p data-i18n="benefits.b4.desc">تراجع حالة الطلب وحالة المندوب وتأكيدات التسليم من شاشة واحدة، دون معلومات دفع للعملاء غير مؤكدة.</p>
               </div>
             </li>
             <li data-reveal style="--d:4">
@@ -312,7 +313,7 @@
               <li data-i18n="couriers.p3">تابع عمليات محفظتك بشفافية</li>
             </ul>
             <div class="hero-actions">
-              <a class="btn btn-primary btn-lg" href="#contact" data-i18n="couriers.cta">انضم كمندوب</a>
+              <a class="btn btn-primary btn-lg" href="#courier-steps" data-i18n="couriers.cta">انضم كمندوب</a>
             </div>
             <p class="cta-note" data-i18n="couriers.note">تتم مراجعة طلبات الانضمام من فريق الإدارة قبل تفعيل حساب المندوب.</p>
           </div>
@@ -320,6 +321,20 @@
             <img src="assets/img/icon-512.png" width="256" height="256" loading="lazy" decoding="async" alt="">
           </div>
         </div>
+      </div>
+
+      <div class="courier-steps" id="courier-steps" aria-label="خطوات الانضمام كمندوب">
+        <header class="courier-steps-head">
+          <p class="eyebrow" data-i18n="couriers.stepsEyebrow">خطوات الانضمام كمندوب</p>
+          <h3 data-i18n="couriers.stepsTitle">من التسجيل إلى مراجعة الحساب</h3>
+        </header>
+        <ol class="courier-steps-list">
+          <li><span>1</span><div><strong data-i18n="couriers.step1Title">حمّل التطبيق</strong><p data-i18n="couriers.step1Desc">ثبّت التطبيق واختر إنشاء حساب بمهمة مندوب.</p></div></li>
+          <li><span>2</span><div><strong data-i18n="couriers.step2Title">اختر مندوب عند التسجيل</strong><p data-i18n="couriers.step2Desc">أدخل بيانات الحساب والمركبة الأساسية المطلوبة في النموذج.</p></div></li>
+          <li><span>3</span><div><strong data-i18n="couriers.step3Title">ارفع المستندات المطلوبة</strong><p data-i18n="couriers.step3Desc">وجه وظهر الرقم القومي، صورة شخصية، وجه وظهر رخصة القيادة، رخصة المركبة وجهًا وظهرًا، وصورة الموتوسيكل عند الطلب. أدخل رقم الرخصة ورقم اللوحة وبيانات المركبة.</p></div></li>
+          <li><span>4</span><div><strong data-i18n="couriers.step4Title">تراجَع من الإدارة</strong><p data-i18n="couriers.step4Desc">تراجع الإدارة بياناتك ومستنداتك، وقد تطلب استكمالها أو تعديلها قبل التفعيل.</p></div></li>
+          <li><span>5</span><div><strong data-i18n="couriers.step5Title">ابدأ بعد تفعيل الحساب</strong><p data-i18n="couriers.step5Desc">عند الموافقة، يمكنك استخدام شاشة المندوب واستقبال الطلبات المتاحة وفق شروط التطبيق.</p></div></li>
+        </ol>
       </div>
     </section>
 
@@ -335,6 +350,7 @@
           <p class="section-desc" data-i18n="download.desc">تطبيق واحد للعميل والمندوب. نعمل على إتاحة التطبيق عبر Google Play في أقرب وقت.</p>
 
           <div class="store-row">
+            <a class="btn btn-primary btn-lg download-main" href="/download" data-i18n="download.mainButton">تحميل التطبيق لأندرويد</a>
             <span class="store-badge is-pending" aria-disabled="true">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v10"/><path d="m8 10 4 4 4-4"/><path d="M4 17v2.5A1.5 1.5 0 0 0 5.5 21h13a1.5 1.5 0 0 0 1.5-1.5V17"/></svg>
               <span>
@@ -343,7 +359,12 @@
               </span>
             </span>
           </div>
-          <p class="download-note" data-i18n="download.note">سيُضاف رابط التحميل هنا فور اعتماده على المتجر. لا يتوفر رابط تحميل مباشر حالياً.</p>
+          <p class="download-note" data-i18n="download.note">بعد التحميل، قد يعرض جهازك تنبيهات الحماية؛ أكمل فقط إذا تعرفت على التطبيق والملف.</p>
+          <ol class="install-steps">
+            <li data-i18n="download.install1">السماح بالتثبيت من هذا المصدر.</li>
+            <li data-i18n="download.install2">فتح ملف التثبيت الذي تم تحميله على الجهاز.</li>
+            <li data-i18n="download.install3">اتّباع تنبيه Google Play Protect إن ظهر، والتحقق قبل المتابعة.</li>
+          </ol>
         </div>
       </div>
     </section>
@@ -427,6 +448,7 @@
         <h2 data-i18n="footer.colLegal">قانوني</h2>
         <a href="privacy.html" data-i18n="footer.privacy">سياسة الخصوصية</a>
         <a href="terms.html" data-i18n="footer.terms">شروط الاستخدام</a>
+        <a href="delete-account.html" data-i18n="footer.delete">حذف الحساب</a>
         <a href="#contact" data-i18n="nav.contact">تواصل معنا</a>
       </nav>
 

@@ -126,6 +126,17 @@ section[id] { scroll-margin-top: calc(var(--header-h) + 14px); }
   box-shadow: 0 20px 36px -14px rgba(19, 199, 106, .9);
 }
 
+.btn-secondary {
+  background: var(--white);
+  border-color: var(--white);
+  color: var(--navy);
+}
+.btn-secondary:hover {
+  background: var(--gray);
+  border-color: var(--gray);
+  transform: translateY(-2px);
+}
+
 .btn-ghost {
   background: rgba(255, 255, 255, .06);
   border-color: rgba(255, 255, 255, .38);
@@ -637,6 +648,42 @@ section[id] { scroll-margin-top: calc(var(--header-h) + 14px); }
     var(--green);
 }
 .cta-note { margin-top: 18px; font-size: .84rem; color: rgba(255, 255, 255, .6); }
+.courier-steps {
+  margin-top: 24px;
+  padding: clamp(24px, 4vw, 38px);
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  background: var(--white);
+}
+.courier-steps-head h3 { margin: 6px 0 18px; font-size: clamp(1.35rem, 1.05rem + 1vw, 1.9rem); }
+.courier-steps-list {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px;
+  counter-reset: courier-step;
+}
+.courier-steps-list li {
+  min-width: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+}
+.courier-steps-list li > span {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--green);
+  color: var(--navy);
+  font-weight: 900;
+}
+.courier-steps-list strong { display: block; margin-bottom: 5px; }
+.courier-steps-list p { font-size: .82rem; color: var(--muted); line-height: 1.55; }
 
 .cta-art { position: relative; z-index: 1; text-align: center; }
 .cta-art img {
@@ -671,7 +718,17 @@ section[id] { scroll-margin-top: calc(var(--header-h) + 14px); }
 .download-art img { width: 168px; border-radius: 34px; }
 .download-copy h2 { font-size: clamp(1.6rem, 1.15rem + 1.6vw, 2.3rem); }
 
-.store-row { margin-top: 26px; }
+.store-row { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 26px; }
+.download-main { text-decoration: none; }
+.install-steps {
+  max-width: 46ch;
+  margin-top: 12px;
+  padding-inline-start: 20px;
+  display: grid;
+  gap: 6px;
+  color: var(--muted);
+  font-size: .86rem;
+}
 .store-badge {
   display: inline-flex;
   align-items: center;
@@ -943,6 +1000,7 @@ html.js [data-reveal].is-visible { opacity: 1; transform: none; }
   .benefits-visual { order: -1; }
 
   .cta-panel { grid-template-columns: 1fr; }
+  .courier-steps-list { grid-template-columns: 1fr 1fr; }
   .cta-art { display: none; }
 
   .download-grid { grid-template-columns: 1fr; text-align: center; }
@@ -973,6 +1031,9 @@ html.js [data-reveal].is-visible { opacity: 1; transform: none; }
   .float-card-top { inset-inline-start: -6px; top: 14px; }
   .float-card-bottom { inset-inline-end: -6px; bottom: 18px; }
 
+  .courier-steps-list { grid-template-columns: 1fr; }
+  .store-row { justify-content: center; }
+  .download-main { width: 100%; }
   .footer-grid { grid-template-columns: 1fr; gap: 26px; }
   .footer-bottom { flex-direction: column; align-items: flex-start; }
   .error-actions .btn { width: 100%; }
