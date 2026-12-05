@@ -9,6 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../core/api_client.dart';
 import '../core/chat_config.dart';
+import '../core/fcm_service.dart';
 import '../core/json_utils.dart';
 import '../widgets/rating_input.dart';
 
@@ -38,8 +39,12 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen> {
   Map<String, dynamic>? _order;
   String? _error;
   Timer? _timer;
+  Duration? _pollingInterval;
   bool _canceling = false;
+  bool _confirmingDelivery = false;
   final MapController _mapController = MapController();
+  VoidCallback? _fcmListener;
+  FcmService? _fcmService;
 
   /// Resolves the other party from the order and the signed-in role.
   Map<String, String> _chatCounterpart(Map<String, dynamic> order) {
@@ -88,7 +93,26 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen> {
   void initState() {
     super.initState();
     _load();
-    _timer = Timer.periodic(const Duration(seconds: 15), (_) => _load());
+    _setPollingInterval('PENDING');
+
+    _fcmService = ref.read(fcmServiceProvider);
+    final foregroundMessage = _fcmService!.foregroundMessage;
+    _fcmListener = () {
+      final message = foregroundMessage.value;
+      final orderId = message?.data['orderId']?.toString();
+      if (orderId == widget.orderId) _load();
+    };
+    foregroundMessage.addListener(_fcmListener!);
+  }
+
+  void _setPollingInterval(String status) {
+    final interval = const {'PENDING', 'SEARCHING_CAPTAIN'}.contains(status)
+        ? const Duration(seconds: 5)
+        : const Duration(seconds: 15);
+    if (_pollingInterval == interval && _timer?.isActive == true) return;
+    _pollingInterval = interval;
+    _timer?.cancel();
+    _timer = Timer.periodic(interval, (_) => _load());
   }
 
   Future<void> _load() async {
@@ -101,6 +125,7 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen> {
           _order = data;
           _error = null;
         });
+        _setPollingInterval(data['status']?.toString() ?? 'PENDING');
       }
       _loadLocation();
       // The API accepts a rating from DELIVERED onward, so offer it as soon as
@@ -260,6 +285,8 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen> {
   }
 
   Future<void> _confirmDelivery() async {
+    if (_confirmingDelivery) return;
+    setState(() => _confirmingDelivery = true);
     try {
       await ref
           .read(apiClientProvider)
@@ -269,6 +296,8 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen> {
       if (mounted) {
         _showTrackMessage(context, ApiClient.errorMessage(error));
       }
+    } finally {
+      if (mounted) setState(() => _confirmingDelivery = false);
     }
   }
 
@@ -288,6 +317,10 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen> {
   @override
   void dispose() {
     _timer?.cancel();
+    final listener = _fcmListener;
+    if (listener != null) {
+      _fcmService?.foregroundMessage.removeListener(listener);
+    }
     _ratingComment.dispose();
     _mapController.dispose();
     super.dispose();
@@ -739,6 +772,7 @@ class _TBody extends ConsumerWidget {
             height: 50,
             width: double.infinity,
             child: ElevatedButton.icon(
+              key: const ValueKey('confirm-delivery-button'),
               onPressed: onConfirmDelivery,
               style: ElevatedButton.styleFrom(
                 backgroundColor: _tGreen,
@@ -749,7 +783,7 @@ class _TBody extends ConsumerWidget {
               ),
               icon: const Icon(Icons.check_circle_outline_rounded),
               label: const Text(
-                'تأكيد الاستلام',
+                'تأكيد استلام الشحنة',
                 style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
               ),
             ),
@@ -1552,7 +1586,7 @@ String trackStatusAr(String status) => switch (status) {
   'ARRIVED_AT_PICKUP' => 'المندوب عند الاستلام',
   'PICKED_UP' => 'تم استلام الشحنة',
   'ON_THE_WAY' => 'الشحنة في الطريق',
-  'DELIVERED' => 'تم التسليم',
+  'DELIVERED' => 'تم توصيل الشحنة',
   'COMPLETED' => 'اكتمل الطلب',
   'CANCELLED' => 'ملغي',
   _ => status,

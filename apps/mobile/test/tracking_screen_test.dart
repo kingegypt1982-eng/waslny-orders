@@ -176,7 +176,12 @@ void main() {
       ..order['captainId'] = 'captain-1';
     await _pumpTracking(tester, api);
 
-    expect(find.text('تأكيد الاستلام'), findsOneWidget);
+    expect(find.text('تم توصيل الشحنة'), findsOneWidget);
+    expect(find.text('تأكيد استلام الشحنة'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('confirm-delivery-button')),
+      findsOneWidget,
+    );
     expect(find.text('قيّم رحلتك'), findsOneWidget);
     expect(find.byKey(const ValueKey('submit-rating-button')), findsOneWidget);
   });
