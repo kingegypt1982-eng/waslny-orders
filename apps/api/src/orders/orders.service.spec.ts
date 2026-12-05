@@ -6,6 +6,7 @@ import { OrderEventsService } from '../order-events/order-events.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.module';
 import { OrdersService } from './orders.service';
+import { DEFAULT_ORDER_AUTO_COMPLETE_MINUTES, resolveOrderAutoCompleteMinutes } from './orders.constants';
 import { ChatService } from '../firebase/chat.service';
 import * as proofUpload from './proof-upload';
 
@@ -435,6 +436,65 @@ describe('OrdersService wallet rules', () => {
     await expect(service.complete('o1', 'client1')).rejects.toBeInstanceOf(UnprocessableEntityException);
   });
 
+  it('auto-completes due delivered orders once with a system event', async () => {
+    prisma.order.findMany.mockResolvedValue([{ id: 'o1' }, { id: 'o2' }]);
+    tx.order.updateMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 });
+    tx.order.findUnique.mockResolvedValue({ ...acceptedOrder, status: 'COMPLETED' });
+
+    const result = await service.autoCompleteDeliveredOrders();
+
+    expect(result).toEqual({ checked: 2, completed: 1 });
+    expect(tx.order.updateMany).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        where: expect.objectContaining({ id: 'o1', status: 'DELIVERED' }),
+        data: expect.objectContaining({ status: 'COMPLETED', completedAt: expect.any(Date) }),
+      }),
+    );
+    expect(tx.captainProfile.update).toHaveBeenCalledTimes(1);
+    expect(tx.captainProfile.update).toHaveBeenCalledWith({
+      where: { userId: 'cap1' },
+      data: { totalTrips: { increment: 1 } },
+    });
+    expect(tx.orderEvent.create).toHaveBeenCalledTimes(1);
+    expect(tx.orderEvent.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        orderId: 'o1', fromStatus: 'DELIVERED', toStatus: 'COMPLETED', actorId: null, actorRole: 'SYSTEM',
+      }),
+    });
+    expect(notifications.create).toHaveBeenCalledWith('cap1', expect.any(String), expect.any(String), 'ORDER', {
+      orderId: 'o1',
+    });
+    expect(chat.closeChatForOrder).toHaveBeenCalledWith('o1', 'COMPLETED');
+  });
+
+  it('honors ORDER_AUTO_COMPLETE_MINUTES when selecting due orders', async () => {
+    const previous = process.env.ORDER_AUTO_COMPLETE_MINUTES;
+    process.env.ORDER_AUTO_COMPLETE_MINUTES = '30';
+    try {
+      prisma.order.findMany.mockResolvedValue([]);
+
+      await service.autoCompleteDeliveredOrders();
+
+      const where = prisma.order.findMany.mock.calls[0][0].where;
+      const cutoff = where.OR[0].deliveredAt.lt as Date;
+      const expected = Date.now() - 30 * 60_000;
+      expect(Math.abs(cutoff.getTime() - expected)).toBeLessThan(5_000);
+    } finally {
+      if (previous === undefined) delete process.env.ORDER_AUTO_COMPLETE_MINUTES;
+      else process.env.ORDER_AUTO_COMPLETE_MINUTES = previous;
+    }
+  });
+
+  it('parses the auto-complete window with a safe default', () => {
+    expect(resolveOrderAutoCompleteMinutes('45')).toBe(45);
+    expect(resolveOrderAutoCompleteMinutes('45.9')).toBe(45);
+    expect(resolveOrderAutoCompleteMinutes('')).toBe(DEFAULT_ORDER_AUTO_COMPLETE_MINUTES);
+    expect(resolveOrderAutoCompleteMinutes('abc')).toBe(DEFAULT_ORDER_AUTO_COMPLETE_MINUTES);
+    expect(resolveOrderAutoCompleteMinutes('0')).toBe(DEFAULT_ORDER_AUTO_COMPLETE_MINUTES);
+    expect(resolveOrderAutoCompleteMinutes('-5')).toBe(DEFAULT_ORDER_AUTO_COMPLETE_MINUTES);
+  });
+
   it('records an event when an order is created', async () => {
     prisma.pricingSettings.upsert.mockResolvedValue({ basePrice: 30, pricePerKm: 8, commissionPercent: 10, minimumWalletBalance: 0 });
     tx.order.create.mockImplementation(async ({ data }: any) => ({ id: 'o9', ...data }));
@@ -650,6 +710,85 @@ describe('OrdersService wallet rules', () => {
     expect(prisma.orderEvent.findMany).not.toHaveBeenCalled();
   });
 
+  it('returns only public captain fields to the order client after acceptance', async () => {
+    prisma.order.findUnique.mockResolvedValue({
+      id: 'o1',
+      reference: 'WS-1',
+      clientId: 'client1',
+      captainId: 'cap1',
+      status: 'ACCEPTED',
+      client: { id: 'client1', name: 'Client', phone: '+201000000001' },
+      captain: {
+        id: 'cap1',
+        name: 'Ahmed',
+        phone: '+201000000002',
+        captain: {
+          rating: 4.8,
+          vehicleType: 'Motorcycle',
+          vehicleMake: 'Honda',
+          vehicleModel: 'CG125',
+          profilePhotoDocument: 'captains/cap1/photo.jpg',
+        },
+      },
+    });
+
+    const order = await service.getForUser(
+      'o1',
+      { id: 'client1', role: UserRole.CLIENT },
+      'https://api.example.test/',
+    );
+
+    expect(order.captain).toEqual({
+      id: 'cap1',
+      name: 'Ahmed',
+      phone: '+201000000002',
+      rating: 4.8,
+      vehicleType: 'Motorcycle',
+      vehicleMake: 'Honda',
+      vehicleModel: 'CG125',
+      profilePhotoUrl: 'https://api.example.test/api/v1/orders/o1/captain/photo',
+    });
+    expect(order.captain).not.toHaveProperty('captain');
+    expect(order.captain).not.toHaveProperty('profilePhotoDocument');
+  });
+
+  it('hides the captain card before acceptance', async () => {
+    prisma.order.findUnique.mockResolvedValue({
+      id: 'o1',
+      reference: 'WS-1',
+      clientId: 'client1',
+      captainId: null,
+      status: 'SEARCHING_CAPTAIN',
+      client: { id: 'client1', name: 'Client', phone: '+201000000001' },
+      captain: null,
+    });
+
+    const order = await service.getForUser('o1', { id: 'client1', role: UserRole.CLIENT }, 'https://api.example.test');
+
+    expect(order.captain).toBeNull();
+  });
+
+  it('serves the accepted captain photo only from that captain folder', async () => {
+    prisma.order.findUnique.mockResolvedValue({
+      id: 'o1', clientId: 'client1', captainId: 'cap1', status: 'ACCEPTED', client: null, captain: null,
+    });
+    prisma.captainProfile.findUnique.mockResolvedValue({
+      profilePhotoDocument: 'captains/cap1/photo.jpg',
+    });
+    jest.spyOn(fs, 'existsSync').mockReturnValue(true);
+
+    const file = await service.captainPhotoForUser('o1', { id: 'client1', role: UserRole.CLIENT });
+    expect(file.path.endsWith('photo.jpg')).toBe(true);
+    expect(file.mimeType).toBe('image/jpeg');
+
+    prisma.captainProfile.findUnique.mockResolvedValue({
+      profilePhotoDocument: 'captains/other/photo.jpg',
+    });
+    await expect(
+      service.captainPhotoForUser('o1', { id: 'client1', role: UserRole.CLIENT }),
+    ).rejects.toBeInstanceOf(NotFoundException);
+  });
+
   const arrivedOrder = { ...acceptedOrder, status: 'ARRIVED_AT_PICKUP' };
   const onTheWayOrder = { ...acceptedOrder, status: 'ON_THE_WAY' };
   const pngPhoto = {
@@ -700,13 +839,14 @@ describe('OrdersService wallet rules', () => {
   it('submits delivery proof and moves to DELIVERED', async () => {
     tx.order.findUnique.mockResolvedValue({ ...onTheWayOrder });
     tx.orderProof.findFirst.mockResolvedValue(null);
+    jest.spyOn(proofUpload, 'saveProofPhoto').mockResolvedValue({ relativePath: 'proofs/o1/x.jpg', mimeType: 'image/jpeg' });
     tx.orderProof.create.mockImplementation(async ({ data }: any) => ({ id: 'p2', ...data }));
     tx.order.update.mockImplementation(async ({ data }: any) => ({ ...onTheWayOrder, ...data }));
 
-    await service.submitDeliveryProof('o1', 'cap1');
+    await service.submitDeliveryProof('o1', 'cap1', pngPhoto);
 
     expect(tx.orderProof.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({ orderId: 'o1', type: 'DELIVERY', photoPath: null, capturedById: 'cap1' }),
+      data: expect.objectContaining({ orderId: 'o1', type: 'DELIVERY', photoPath: 'proofs/o1/x.jpg', capturedById: 'cap1' }),
     });
     expect(tx.order.update).toHaveBeenCalledWith({
       where: { id: 'o1' },
@@ -715,6 +855,19 @@ describe('OrdersService wallet rules', () => {
     expect(tx.orderEvent.create).toHaveBeenCalledWith({
       data: expect.objectContaining({ fromStatus: 'ON_THE_WAY', toStatus: 'DELIVERED', actorRole: 'CAPTAIN' }),
     });
+  });
+
+  it('rejects pickup and delivery proof without a real photo', async () => {
+    tx.order.findUnique.mockResolvedValue({ ...arrivedOrder });
+    tx.orderProof.findFirst.mockResolvedValue(null);
+
+    await expect(service.submitPickupProof('o1', 'cap1')).rejects.toBeInstanceOf(BadRequestException);
+    expect(tx.orderProof.create).not.toHaveBeenCalled();
+    expect(tx.order.update).not.toHaveBeenCalled();
+
+    tx.order.findUnique.mockResolvedValue({ ...onTheWayOrder });
+    await expect(service.submitDeliveryProof('o1', 'cap1')).rejects.toBeInstanceOf(BadRequestException);
+    expect(tx.order.update).not.toHaveBeenCalled();
   });
 
   it('rejects delivery proof in the wrong state or by a stranger captain', async () => {
@@ -731,9 +884,10 @@ describe('OrdersService wallet rules', () => {
   it('changes nothing when proof persistence fails', async () => {
     tx.order.findUnique.mockResolvedValue({ ...arrivedOrder });
     tx.orderProof.findFirst.mockResolvedValue(null);
+    jest.spyOn(proofUpload, 'saveProofPhoto').mockResolvedValue({ relativePath: 'proofs/o1/x.jpg', mimeType: 'image/jpeg' });
     tx.orderProof.create.mockRejectedValue(new Error('db down'));
 
-    await expect(service.submitPickupProof('o1', 'cap1')).rejects.toThrow('db down');
+    await expect(service.submitPickupProof('o1', 'cap1', pngPhoto)).rejects.toThrow('db down');
     expect(tx.order.update).not.toHaveBeenCalled();
     expect(tx.orderEvent.create).not.toHaveBeenCalled();
   });
@@ -741,10 +895,11 @@ describe('OrdersService wallet rules', () => {
   it('aborts the whole submission when the status move fails', async () => {
     tx.order.findUnique.mockResolvedValue({ ...arrivedOrder });
     tx.orderProof.findFirst.mockResolvedValue(null);
+    jest.spyOn(proofUpload, 'saveProofPhoto').mockResolvedValue({ relativePath: 'proofs/o1/x.jpg', mimeType: 'image/jpeg' });
     tx.orderProof.create.mockImplementation(async ({ data }: any) => ({ id: 'p1', ...data }));
     tx.order.update.mockRejectedValue(new Error('db down'));
 
-    await expect(service.submitPickupProof('o1', 'cap1')).rejects.toThrow('db down');
+    await expect(service.submitPickupProof('o1', 'cap1', pngPhoto)).rejects.toThrow('db down');
     // In production the surrounding transaction rolls the proof row back too.
     expect(tx.orderEvent.create).not.toHaveBeenCalled();
   });

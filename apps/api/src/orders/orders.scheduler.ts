@@ -3,8 +3,9 @@ import { Cron, CronExpression } from '@nestjs/schedule';
 import { OrdersService } from './orders.service';
 
 /**
- * Drives OrdersService.expireStaleSearches() and
- * OrdersService.processDueCommissionRefunds() every 60 seconds.
+ * Drives OrdersService.expireStaleSearches(),
+ * OrdersService.processDueCommissionRefunds(), and
+ * OrdersService.autoCompleteDeliveredOrders() every 60 seconds.
  * Overlap guard: a slow cycle skips instead of stacking (single instance;
  * multi-instance deployments would need a distributed lock instead).
  */
@@ -20,7 +21,11 @@ export class OrdersScheduler {
     if (this.running) return;
     this.running = true;
     try {
-      await Promise.all([this.expireSearches(), this.processCommissionRefunds()]);
+      await Promise.all([
+        this.expireSearches(),
+        this.processCommissionRefunds(),
+        this.autoCompleteDelivered(),
+      ]);
     } finally {
       this.running = false;
     }
@@ -48,6 +53,20 @@ export class OrdersScheduler {
       }
     } catch {
       this.logger.error('commission refund cycle failed');
+    }
+  }
+
+  async autoCompleteDelivered() {
+    try {
+      const result = await this.orders.autoCompleteDeliveredOrders();
+      if (result.completed > 0) {
+        this.logger.log(
+          `auto-completed delivered orders: checked=${result.checked} completed=${result.completed}`,
+        );
+      }
+    } catch {
+      // Static text only: error details could echo request internals.
+      this.logger.error('auto-complete cycle failed');
     }
   }
 }

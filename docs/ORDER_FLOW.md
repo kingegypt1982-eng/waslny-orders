@@ -35,6 +35,7 @@ stateDiagram-v2
     PICKED_UP --> ON_THE_WAY: CAPTAIN
     ON_THE_WAY --> DELIVERED: CAPTAIN delivery proof
     DELIVERED --> COMPLETED: CLIENT confirm (totalTrips += 1)
+    DELIVERED --> COMPLETED: SYSTEM auto-close after timeout (totalTrips += 1)
     SEARCHING_CAPTAIN --> COMPLETED: ADMIN override (no trip count)
     SEARCHING_CAPTAIN --> CANCELLED: ADMIN override
     ACCEPTED --> COMPLETED: ADMIN override (no trip count)
@@ -60,6 +61,7 @@ machine. `COMPLETED` and `CANCELLED` are immutable even for admins
 | `PICKED_UP` | `ON_THE_WAY` | CAPTAIN | `PATCH /orders/:id/status` | owner only |
 | `ON_THE_WAY` | `DELIVERED` | CAPTAIN | `POST /orders/:id/proof/delivery` | photo + one proof per type; plain PATCH returns 422 |
 | `DELIVERED` | `COMPLETED` | CLIENT | `POST /orders/:id/complete` | 422 unless exactly the owning client on `DELIVERED` |
+| `DELIVERED` | `COMPLETED` | SYSTEM | scheduler (`ORDER_AUTO_COMPLETE_MINUTES`, default 120) | idempotent status-guarded `updateMany`; skipped if the client confirmed first |
 | unassigned `SEARCHING_CAPTAIN` / `PENDING` | `CANCELLED` | CLIENT / SYSTEM | `POST /orders/:id/cancel`, expiry scheduler | no wallet movement |
 | assigned `ACCEPTED` / `ARRIVED_AT_PICKUP` | `CANCELLED` | CLIENT | `POST /orders/:id/cancel` | commission refunded |
 | `ACCEPTED` / `ARRIVED_AT_PICKUP` | `SEARCHING_CAPTAIN` | CAPTAIN | `POST /orders/:id/release` | commission refunded; `acceptedAt` cleared |
@@ -95,9 +97,12 @@ The single server-side state machine lives in `assertAllowedTransition()`
    `GET /orders/:id/location` every 15 s and draws the captain's last server
    position on the live map.
 7. **Completion** — CLIENT taps "تأكيد الاستلام" → `POST /orders/:id/complete`
-   (`DELIVERED → COMPLETED`). Both sides receive in-app notifications. The
-   client can then rate the captain once (`POST /orders/:id/rating`, 1–5,
-   optional comment; duplicate → 409).
+   (`DELIVERED → COMPLETED`). Both sides receive in-app notifications. If the
+   client never confirms, the minute scheduler auto-completes the order after
+   `ORDER_AUTO_COMPLETE_MINUTES` (default 120) with a `SYSTEM` event, the same
+   `totalTrips` increment, and chat closure. The client can then rate the
+   captain once (`POST /orders/:id/rating`, 1–5, optional comment; duplicate →
+   409).
 8. **Relaunch** — a saved session restores through `goToRelaunchRoute()`:
    captain to documents / active trip / approval panel, client to an unfinished
    order's `/track/:id`, otherwise home.
@@ -110,6 +115,7 @@ The single server-side state machine lives in `assertAllowedTransition()`
 | `POST /orders/:id/accept` | captain wallet debited by `commission`; gate uses `max(commission, minimumWalletBalance)`; `ORDER_COMMISSION` negative ledger row written after the atomic claim | yes; rolled back on 409 |
 | client cancel / captain release before `PICKED_UP` | wallet credited by `commission`; one `COMMISSION_REFUND` row | yes; refund happens at most once |
 | `DELIVERED → COMPLETED` by CLIENT | commission becomes company revenue: **no wallet update and no ledger row**; `captainProfile.totalTrips += 1` | yes |
+| `DELIVERED → COMPLETED` by SYSTEM auto-close | identical to client completion: no wallet movement, `totalTrips += 1`, chat closed | yes |
 | admin-forced `COMPLETED` | timestamps/events only; **no** `totalTrips` increment | yes |
 | any order status | no client/admin wallet is credited from an order commission | — |
 
@@ -124,6 +130,9 @@ failed transaction can leave an orphan file but never an inconsistent row.
   admin cancel is refused — the commission is treated as earned.
 - Search expiry (`ORDER_SEARCH_EXPIRY_MINUTES`) cancels only unassigned
   `PENDING`/`SEARCHING_CAPTAIN` orders, with a system event and client notice.
+- Auto-complete (`ORDER_AUTO_COMPLETE_MINUTES`, default 120) closes only
+  `DELIVERED` orders older than the window, with a `SYSTEM` event, captain
+  notice, chat closure, and the normal `totalTrips` increment.
 - Admin reassignment debits the new captain and refunds the previous holder in
   the same transaction; terminal orders cannot be reopened.
 
@@ -131,7 +140,8 @@ failed transaction can leave an orphan file but never an inconsistent row.
 
 In-app rows are created for order creation (client), acceptance (client +
 captain), every captain status update (client), client completion (captain),
-cancellation/release/expiry (affected side), and admin captain-review decisions
+auto-completion (captain), cancellation/release/expiry (affected side), and
+admin captain-review decisions
 (metadata `{screen: 'CAPTAIN_REVIEW', status}` so taps open
 `/captain-documents`). Location/rating endpoints do not create notifications.
 FCM push delivery is **not** part of this phase.
@@ -139,8 +149,9 @@ FCM push delivery is **not** part of this phase.
 ## Tests
 
 - API: `orders.service.spec.ts`, `order-flow-phase2.spec.ts` — state-machine
-  guards, 409 on second accept without a second debit, location authorization,
-  rating rules, refund on cancel, `totalTrips` timing and notifications.
+  guards, mandatory photo proof, 409 on second accept without a second debit,
+  location authorization, rating rules, refund on cancel, auto-completion,
+  `totalTrips` timing and notifications.
 - Flutter: `order_flow_phase2_test.dart` (relaunch and URL helpers),
   `captain_trip_screen_test.dart` (heartbeat, directions, `tel:`),
   `tracking_screen_test.dart` (live marker, rating), plus Phase 1 navigation

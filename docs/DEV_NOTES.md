@@ -78,6 +78,27 @@ npm run wallets:backfill-captains
 
 بطاقة «تشخيص الإشعارات» في الملف الشخصي تجمع إذن الإشعارات، تسجيل الرمز على الخادم، وحالة النظام الأصلية (`notificationHealth`: وجود قناة `trip_alerts_v2` وأهميتها وصوتها، وضع عدم الإزعاج، تقييد البطارية) في حالة واحدة «تعمل/لا تعمل مع السبب». زر الاختبار يشغّل نفس `TripAlertLoop` الحقيقي ويظهر «تم تشغيل الصوت» أو «فشل: السبب». آخر 10 أحداث تُخزَّن محليًا في `SharedPreferences` عبر `TripAlertEventLog` (الوقت، نوع الرسالة، foreground/background/terminated، هل ظهر إشعار محلي، هل بدأ الصوت، سبب الفشل) دون order id أو user id أو device token؛ أي نص يشبه توكنًا يُحجب قبل التخزين.
 
+## الإغلاق التلقائي بعد التسليم وحقول المندوب العامة
+
+بعد `DELIVERED` ينتظر الخادم تأكيد العميل. إن لم يؤكد، تُغلق الطلب تلقائيًا بعد `ORDER_AUTO_COMPLETE_MINUTES` (افتراضي 120 دقيقة) عبر مهمة الجدولة الدقيقة نفسها. لا حاجة لأي migration أو عمود جديد.
+
+- `ORDER_AUTO_COMPLETE_MINUTES` — عدد دقائق موجب. القيمة الفارغة أو غير الرقمية أو `<= 0` تعود إلى 120، فلا يوجد إغلاق فوري بالخطأ. تُقرأ عند كل دورة جدولة.
+- العملية idempotent: تحديث مشروط بـ `status=DELIVERED` و `deliveredAt` قبل الحد، لذلك يفوز تأكيد العميل المتزامن مرة واحدة فقط.
+- الأثر مطابق لتأكيد العميل: `captainProfile.totalTrips += 1` مرة واحدة، حدث `DELIVERED → COMPLETED` بفاعل `SYSTEM`، إشعار للمندوب، وإغلاق الشات. لا حركة محفظة إضافية.
+
+`GET /orders/:id` يعيد للعميل مالك الطلب بعد القبول حقل `captain` العام فقط: `id`, `name`, `phone`, `rating`, `vehicleType`, `vehicleMake`, `vehicleModel`, `profilePhotoUrl`. الصورة تُخدَّم عبر `GET /orders/:id/captain/photo` بعد التحقق من ملكية الطلب، ولا تُعاد أي مسارات ملفات أو أعمدة حساب حساسة. `profilePhotoUrl` يُبنى من host الطلب أو ترويسات `x-forwarded-*` على Railway، ولا يحتاج متغير بيئة جديدًا.
+
+إثبات الصورة في `POST /orders/:id/proof/pickup|delivery` أصبح إلزاميًا: الطلب بلا ملف صورة يُرفض، والملف يجب أن يكون JPEG/PNG/WebP حقيقيًا حسب magic bytes (الحد 5 MB). التخطي المباشر بالـ PATCH إلى `PICKED_UP` أو `DELIVERED` يبقى مرفوضًا بـ 422.
+
+الإعداد على Railway: أضف `ORDER_AUTO_COMPLETE_MINUTES` إن رغبت بقيمة غير 120، ثم أعد النشر. لا تشغّل أي migration لهذه الدفعة.
+
+```sh
+cd apps/api
+npm run build
+npx jest src/orders/orders.service.spec.ts src/orders/orders.scheduler.spec.ts src/orders/order-flow-phase2.spec.ts --runInBand
+# Railway start command (unchanged): prisma migrate deploy && node dist/src/main.js
+```
+
 ## تأجيل: دخول جوجل
 
 إعداد دخول Google مؤجل. عند استئناف العمل:

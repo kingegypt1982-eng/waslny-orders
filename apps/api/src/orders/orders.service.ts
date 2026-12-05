@@ -15,7 +15,12 @@ import { RespondInvoiceDto } from './dto/respond-invoice.dto';
 import { QuoteOrderDto } from './dto/quote-order.dto';
 import { RateOrderDto } from './dto/rate-order.dto';
 import { ListOrdersQueryDto } from './dto/list-orders-query.dto';
-import { DEFAULT_MAX_RADIUS_KM, DEFAULT_MIN_RADIUS_KM, ORDER_SEARCH_EXPIRY_MINUTES } from './orders.constants';
+import {
+  DEFAULT_MAX_RADIUS_KM,
+  DEFAULT_MIN_RADIUS_KM,
+  ORDER_SEARCH_EXPIRY_MINUTES,
+  resolveOrderAutoCompleteMinutes,
+} from './orders.constants';
 import { ProofPhotoInput, resolveUploadPath, saveProofPhoto, toPosixPath } from './proof-upload';
 
 const radians = (degrees: number) => degrees * Math.PI / 180;
@@ -492,13 +497,54 @@ export class OrdersService {
     };
   }
 
-  async getForUser(id: string, user: { id: string; role: UserRole }) {
-    const order = await this.prisma.order.findUnique({ where: { id }, include: { client: true, captain: true } });
+  async getForUser(id: string, user: { id: string; role: UserRole }, baseUrl?: string) {
+    const order = await this.prisma.order.findUnique({
+      where: { id },
+      include: {
+        client: { select: { id: true, name: true, phone: true } },
+        captain: {
+          select: {
+            id: true,
+            name: true,
+            phone: true,
+            captain: {
+              select: {
+                rating: true,
+                vehicleType: true,
+                vehicleMake: true,
+                vehicleModel: true,
+                profilePhotoDocument: true,
+              },
+            },
+          },
+        },
+      },
+    });
     if (!order) throw new NotFoundException('Order not found');
     if (user.role !== UserRole.ADMIN && order.clientId !== user.id && order.captainId !== user.id) {
       throw new ForbiddenException();
     }
-    return order;
+    const { captain, ...rest } = order;
+    const profile = captain?.captain;
+    // Public card for the order owner: only after acceptance, and never the
+    // raw User/CaptainProfile rows (they carry documents and password hashes).
+    const publicCaptain = captain && order.captainId
+      ? {
+          id: captain.id,
+          name: captain.name,
+          phone: captain.phone,
+          rating: profile?.rating ?? 0,
+          vehicleType: profile?.vehicleType ?? null,
+          vehicleMake: profile?.vehicleMake ?? null,
+          vehicleModel: profile?.vehicleModel ?? null,
+          profilePhotoUrl: profile?.profilePhotoDocument &&
+            profile.profilePhotoDocument !== 'PENDING_UPLOAD' &&
+            baseUrl
+            ? `${baseUrl.replace(/\/$/, '')}/api/v1/orders/${order.id}/captain/photo`
+            : null,
+        }
+      : null;
+    return { ...rest, captain: publicCaptain };
   }
 
   /** Captain heartbeat for one active trip. Coordinates live on the profile. */
@@ -916,6 +962,11 @@ export class OrdersService {
       if (existing) {
         throw new ConflictException(`${type === ProofType.PICKUP ? 'Pickup' : 'Delivery'} proof already submitted`);
       }
+      // Pickup and delivery confirmations are only valid with a real photo
+      // (the magic-byte check runs in saveProofPhoto before anything is stored).
+      if (!photo) {
+        throw new BadRequestException('A photo is required for pickup and delivery proof');
+      }
       let photoPath: string | null = null;
       if (photo) photoPath = (await saveProofPhoto(orderId, photo)).relativePath;
       await tx.orderProof.create({
@@ -1106,6 +1157,82 @@ export class OrdersService {
   }
 
   /**
+   * Idempotent safety net: a delivered order the client never confirms is
+   * completed after ORDER_AUTO_COMPLETE_MINUTES (default 120). The
+   * status-guarded updateMany means a concurrent client confirmation can win
+   * without double-counting the trip or writing a second event.
+   */
+  async autoCompleteDeliveredOrders(limit = 50) {
+    const minutes = resolveOrderAutoCompleteMinutes();
+    const cutoff = new Date(Date.now() - minutes * 60_000);
+    const due = await this.prisma.order.findMany({
+      where: {
+        status: OrderStatus.DELIVERED,
+        OR: [
+          { deliveredAt: { lt: cutoff } },
+          { deliveredAt: null, updatedAt: { lt: cutoff } },
+        ],
+      },
+      select: { id: true },
+      orderBy: { deliveredAt: 'asc' },
+      take: limit,
+    });
+
+    let completed = 0;
+    for (const { id } of due) {
+      const order = await this.prisma.$transaction(async (tx) => {
+        const changed = await tx.order.updateMany({
+          where: {
+            id,
+            status: OrderStatus.DELIVERED,
+            OR: [
+              { deliveredAt: { lt: cutoff } },
+              { deliveredAt: null, updatedAt: { lt: cutoff } },
+            ],
+          },
+          data: { status: OrderStatus.COMPLETED, completedAt: new Date() },
+        });
+        if (!changed.count) return null;
+        const completedOrder = await tx.order.findUnique({ where: { id } });
+        // Same accounting as a client confirmation: no wallet movement, the
+        // held commission stays with the company, and the trip is counted.
+        if (completedOrder?.captainId) {
+          await tx.captainProfile.update({
+            where: { userId: completedOrder.captainId },
+            data: { totalTrips: { increment: 1 } },
+          });
+        }
+        await this.orderEvents.record(tx, {
+          orderId: id,
+          fromStatus: OrderStatus.DELIVERED,
+          toStatus: OrderStatus.COMPLETED,
+          actorId: null,
+          actorRole: EventActor.SYSTEM,
+          note: 'Auto-completed after the delivery confirmation window',
+        });
+        return completedOrder;
+      });
+      if (!order) continue;
+      completed += 1;
+      if (order.captainId) {
+        await this.notify(
+          order.captainId,
+          'Delivery completed',
+          `Order ${order.reference} was completed. Thank you!`,
+          NotificationType.ORDER,
+          { orderId: order.id },
+        );
+        try {
+          await this.chat.closeChatForOrder(order.id, 'COMPLETED');
+        } catch {
+          // Chat is best-effort; the order state is already authoritative.
+        }
+      }
+    }
+    return { checked: due.length, completed };
+  }
+
+  /**
    * Client cancellation rules:
    * - Unassigned PENDING/SEARCHING_CAPTAIN -> CANCELLED, no money movement.
    * - Assigned but not yet picked up (ACCEPTED/ARRIVED_AT_PICKUP) -> CANCELLED
@@ -1283,6 +1410,39 @@ export class OrdersService {
       : photoPath.endsWith('.webp')
         ? 'image/webp'
         : 'image/jpeg';
+    return { path: resolved.path, mimeType };
+  }
+
+  /**
+   * Serves the captain's profile photo to the order owner (and admins) after
+   * acceptance. The stored path is confined to that captain's upload folder,
+   * and non-image documents are never exposed through this endpoint.
+   */
+  async captainPhotoForUser(orderId: string, user: { id: string; role: UserRole }) {
+    const order = await this.getForUser(orderId, user);
+    if (!order.captainId) throw new NotFoundException('Captain photo not found');
+    const profile = await this.prisma.captainProfile.findUnique({
+      where: { userId: order.captainId },
+      select: { profilePhotoDocument: true },
+    });
+    const stored = profile?.profilePhotoDocument
+      ? toPosixPath(profile.profilePhotoDocument)
+      : '';
+    if (
+      !stored ||
+      stored === 'PENDING_UPLOAD' ||
+      !stored.startsWith(`captains/${order.captainId}/`)
+    ) {
+      throw new NotFoundException('Captain photo not found');
+    }
+    const resolved = resolveUploadPath(stored);
+    if (!resolved || !existsSync(resolved.path)) throw new NotFoundException('Captain photo is missing');
+    const mimeType = stored.endsWith('.png')
+      ? 'image/png'
+      : stored.endsWith('.jpg') || stored.endsWith('.jpeg')
+        ? 'image/jpeg'
+        : null;
+    if (!mimeType) throw new NotFoundException('Captain photo not found');
     return { path: resolved.path, mimeType };
   }
 
