@@ -86,3 +86,12 @@
 .support-composer-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 .support-composer-closed { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: #8b978e; font-size: 11px; }
 @media (max-width: 900px) { .support-layout { grid-template-columns: 1fr; }.support-list { max-height: 320px; border-right: 0; border-bottom: 1px solid #eef1ed; }.support-conversation { min-height: 420px; }.support-search { min-width: 0; max-width: none; margin-left: 0; } }
+
+.status-new { color: #a47b3c; background: #fbf5e9; }
+.status-new i { background: #d5a348; }
+.status-contacted { color: #4b7d91; background: #edf4f6; }
+.status-contacted i { background: #5d98aa; }
+.status-converted { color: #34765b; background: #eaf4ed; }
+.status-converted i { background: #44a176; }
+.status-rejected { color: #ac665e; background: #faeeee; }
+.status-rejected i { background: #d17d73; }
