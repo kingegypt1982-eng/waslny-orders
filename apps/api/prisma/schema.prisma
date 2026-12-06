@@ -297,6 +297,50 @@ model AppBroadcast {
   @@index([createdAt])
 }
 
+enum SiteLeadType {
+  CLIENT
+  COURIER
+}
+
+enum SiteLeadStatus {
+  NEW
+  CONTACTED
+  CONVERTED
+  REJECTED
+}
+
+/// Singleton row (id = 'default') holding the public website contact/social
+/// links. Every column is optional so the site can hide a link that is unset.
+model SiteSettings {
+  id             String   @id @default("default")
+  facebookUrl    String?
+  instagramUrl   String?
+  tiktokUrl      String?
+  whatsappNumber String?
+  supportEmail   String?
+  updatedAt      DateTime @updatedAt
+}
+
+/// A registration/contact request submitted from the public website. Phone is
+/// personal data: only admins may read it, and it is never logged in full.
+model SiteLead {
+  id          String         @id @default(cuid())
+  type        SiteLeadType
+  name        String
+  phone       String
+  city        String
+  vehicleType String?
+  notes       String?
+  consent     Boolean        @default(false)
+  status      SiteLeadStatus @default(NEW)
+  adminNote   String?
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  @@index([status, createdAt])
+  @@index([phone, type])
+}
+
 /// One row per device token. A token is unique and is reassigned to the user
 /// who most recently registered it, so a reused token never leaks another
 /// account's pushes.
