@@ -21,13 +21,17 @@ import { WalletModule } from './wallet/wallet.module';
 import { AppUpdateModule } from './app-update/app-update.module';
 import { SosModule } from './sos/sos.module';
 import { SupportModule } from './support/support.module';
+import { SiteModule } from './site/site.module';
 
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
     ScheduleModule.forRoot(),
-    ThrottlerModule.forRoot([{ name: 'default', ttl: 60_000, limit: 100 }]),
-    PrismaModule, RedisModule, AuthModule, OrdersModule, CaptainsModule, AdminModule, NotificationsModule, TopupsModule, PoliciesModule, FirebaseModule, AdminNotificationsModule, RoutingModule, WalletModule, AppUpdateModule, SosModule, SupportModule,
+    ThrottlerModule.forRoot({
+      errorMessage: 'تم تجاوز عدد المحاولات المسموح. حاول مرة أخرى لاحقًا.',
+      throttlers: [{ name: 'default', ttl: 60_000, limit: 100 }],
+    }),
+    PrismaModule, RedisModule, AuthModule, OrdersModule, CaptainsModule, AdminModule, NotificationsModule, TopupsModule, PoliciesModule, FirebaseModule, AdminNotificationsModule, RoutingModule, WalletModule, AppUpdateModule, SosModule, SupportModule, SiteModule,
   ],
   controllers: [AppController],
   providers: [AppService, { provide: APP_GUARD, useClass: ThrottlerGuard }],
