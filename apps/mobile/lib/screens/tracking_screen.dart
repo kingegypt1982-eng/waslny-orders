@@ -11,7 +11,10 @@ import '../core/api_client.dart';
 import '../core/chat_config.dart';
 import '../core/fcm_service.dart';
 import '../core/json_utils.dart';
+import '../core/map_diagnostics.dart';
+import '../core/map_geo.dart';
 import '../core/routing_service.dart';
+import '../widgets/map_error_boundary.dart';
 import '../widgets/rating_input.dart';
 
 /// Dark premium RTL tracking screen for Waslny Orders.
@@ -206,16 +209,15 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen>
       final data = await ref
           .read(apiClientProvider)
           .getMap('/orders/${widget.orderId}/location');
-      final lat = asDoubleOrNull(data['latitude']);
-      final lon = asDoubleOrNull(data['longitude']);
+      final point = validLatLng(data['latitude'], data['longitude']);
       final seen = data['seenAt'] == null
           ? null
           : DateTime.tryParse(data['seenAt'].toString());
       if (!mounted) return;
-      final hasPoint = lat != null && lon != null;
+      final hasPoint = point != null;
       setState(() {
         if (hasPoint) {
-          _captainPoint = {'lat': lat, 'lon': lon};
+          _captainPoint = {'lat': point.latitude, 'lon': point.longitude};
           _captainSeenAt = seen ?? _captainSeenAt;
         }
         _locationError = hasPoint
@@ -225,7 +227,7 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen>
             : null;
       });
       if (hasPoint && isOnTrip) {
-        await _loadRoute(LatLng(lat, lon));
+        await _loadRoute(point);
       }
     } catch (_) {
       if (!mounted) return;
@@ -307,6 +309,12 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen>
         _routeLoading = false;
         _routeError = 'تعذر حساب المسار والوقت المتوقع. أعد المحاولة.';
       });
+      unawaited(
+        MapDiagnostics.record(
+          category: MapDiagnosticCategory.route,
+          message: 'tracking_route_failed',
+        ),
+      );
     }
   }
 
@@ -716,7 +724,7 @@ class _TLoadingState extends StatelessWidget {
   }
 }
 
-class _TMap extends StatelessWidget {
+class _TMap extends StatefulWidget {
   const _TMap({
     required this.order,
     required this.mapController,
@@ -731,7 +739,16 @@ class _TMap extends StatelessWidget {
   final RoutePreview? route;
 
   @override
+  State<_TMap> createState() => _TMapState();
+}
+
+class _TMapState extends State<_TMap> {
+  /// FlutterMap has attached its camera; `fitCamera` before this throws.
+  bool _ready = false;
+
+  @override
   Widget build(BuildContext context) {
+    final order = widget.order;
     final pickup = _tLatLng(order['pickupLatitude'], order['pickupLongitude']);
     final delivery = _tLatLng(
       order['deliveryLatitude'],
@@ -760,84 +777,103 @@ class _TMap extends StatelessWidget {
         ),
       );
     }
-    final captain = captainPoint == null
-        ? null
-        : LatLng(captainPoint!['lat']!, captainPoint!['lon']!);
-    final routePoints = route?.points ?? const <LatLng>[];
-    final points = [pickup, delivery, ?captain, ...routePoints];
-    final bounds = LatLngBounds.fromPoints(points);
+    final captain = validLatLng(
+      widget.captainPoint?['lat'],
+      widget.captainPoint?['lon'],
+    );
+    final routePoints = validMapPoints(
+      widget.route?.points ?? const <LatLng>[],
+    );
+    final points = validMapPoints([pickup, delivery, captain, ...routePoints]);
+    // A single point or two identical points give a zero-size box, which
+    // FlutterMap cannot fit without producing an invalid zoom.
+    final bounds = mapBoundsForPoints(points);
+    final center = points.isNotEmpty ? points.first : pickup;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(20),
         child: Stack(
           children: [
-            FlutterMap(
-              mapController: mapController,
-              options: MapOptions(
-                initialCameraFit: CameraFit.bounds(
-                  bounds: bounds,
-                  padding: const EdgeInsets.all(32),
-                  maxZoom: 15,
+            MapErrorBoundary(
+              dark: true,
+              onRetry: () => _ready = false,
+              builder: (context, boundary) => FlutterMap(
+                key: ValueKey('tracking-map-${boundary.epoch}'),
+                mapController: widget.mapController,
+                options: MapOptions(
+                  initialCenter: center,
+                  initialZoom: 13,
+                  initialCameraFit: bounds == null
+                      ? null
+                      : CameraFit.bounds(
+                          bounds: bounds,
+                          padding: const EdgeInsets.all(32),
+                          maxZoom: 15,
+                        ),
+                  onMapReady: () => _ready = true,
                 ),
-              ),
-              children: [
-                TileLayer(
-                  urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                  userAgentPackageName: 'com.waslny.orders',
-                ),
-                if (routePoints.length > 1)
-                  PolylineLayer(
-                    polylines: [
-                      Polyline(
-                        points: routePoints,
-                        color: _tGreen,
-                        strokeWidth: 5,
-                        // A straight-line fallback must never look like a road.
-                        pattern: routePattern(route?.isFallback ?? true),
-                      ),
-                    ],
-                  ),
-                MarkerLayer(
-                  markers: [
-                    if (captain != null)
+                children: [
+                  osmTileLayer(onError: boundary.reportTileError),
+                  if (routePoints.length > 1)
+                    PolylineLayer(
+                      polylines: [
+                        Polyline(
+                          points: routePoints,
+                          color: _tGreen,
+                          strokeWidth: 5,
+                          // A straight-line fallback must never look like a road.
+                          pattern: routePattern(
+                            widget.route?.isFallback ?? true,
+                          ),
+                        ),
+                      ],
+                    ),
+                  MarkerLayer(
+                    markers: [
+                      if (captain != null)
+                        Marker(
+                          key: const ValueKey('live-captain-marker'),
+                          point: captain,
+                          width: 40,
+                          height: 40,
+                          child: const Icon(
+                            Icons.two_wheeler_rounded,
+                            color: Color(0xFF4FA8FF),
+                            size: 32,
+                          ),
+                        ),
                       Marker(
-                        key: const ValueKey('live-captain-marker'),
-                        point: captain,
+                        point: pickup,
+                        width: 36,
+                        height: 36,
+                        child: const Icon(
+                          Icons.circle,
+                          color: _tGreen,
+                          size: 22,
+                        ),
+                      ),
+                      Marker(
+                        point: delivery,
                         width: 40,
                         height: 40,
                         child: const Icon(
-                          Icons.two_wheeler_rounded,
-                          color: Color(0xFF4FA8FF),
-                          size: 32,
+                          Icons.location_pin,
+                          color: _tDrop,
+                          size: 36,
                         ),
                       ),
-                    Marker(
-                      point: pickup,
-                      width: 36,
-                      height: 36,
-                      child: const Icon(Icons.circle, color: _tGreen, size: 22),
-                    ),
-                    Marker(
-                      point: delivery,
-                      width: 40,
-                      height: 40,
-                      child: const Icon(
-                        Icons.location_pin,
-                        color: _tDrop,
-                        size: 36,
-                      ),
-                    ),
-                  ],
-                ),
-                const RichAttributionWidget(
-                  attributions: [
-                    TextSourceAttribution('OpenStreetMap contributors'),
-                  ],
-                ),
-              ],
+                    ],
+                  ),
+                  const RichAttributionWidget(
+                    attributions: [
+                      TextSourceAttribution('OpenStreetMap contributors'),
+                    ],
+                  ),
+                ],
+              ),
             ),
-            if (captainSeenAt != null)
+            if (widget.captainSeenAt != null)
               Positioned(
                 top: 10,
                 right: 10,
@@ -851,7 +887,7 @@ class _TMap extends StatelessWidget {
                     borderRadius: BorderRadius.circular(8),
                   ),
                   child: Text(
-                    'آخر تحديث للموقع ${_tTime(captainSeenAt!)}',
+                    'آخر تحديث للموقع ${_tTime(widget.captainSeenAt!)}',
                     style: const TextStyle(color: Colors.white, fontSize: 10),
                   ),
                 ),
@@ -863,12 +899,12 @@ class _TMap extends StatelessWidget {
                 heroTag: 'recenter-tracking-map',
                 backgroundColor: _tCardLight,
                 foregroundColor: Colors.white,
-                onPressed: () => mapController.fitCamera(
-                  CameraFit.bounds(
-                    bounds: bounds,
-                    padding: const EdgeInsets.all(48),
-                    maxZoom: 15,
-                  ),
+                onPressed: () => safeMapFit(
+                  widget.mapController,
+                  points,
+                  ready: _ready,
+                  padding: const EdgeInsets.all(48),
+                  maxZoom: 15,
                 ),
                 child: const Icon(Icons.my_location_rounded),
               ),
@@ -2069,12 +2105,7 @@ Map<String, dynamic>? _trackCaptain(Map<String, dynamic> order) {
   return captain;
 }
 
-LatLng? _tLatLng(Object? lat, Object? lon) {
-  final la = asDoubleOrNull(lat);
-  final lo = asDoubleOrNull(lon);
-  if (la == null || lo == null) return null;
-  return LatLng(la, lo);
-}
+LatLng? _tLatLng(Object? lat, Object? lon) => validLatLng(lat, lon);
 
 double _tNum(Object? value) => asDouble(value);
 

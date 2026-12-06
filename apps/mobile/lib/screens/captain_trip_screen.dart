@@ -12,9 +12,12 @@ import '../core/api_client.dart';
 import '../core/chat_config.dart';
 import '../core/json_utils.dart';
 import '../core/location_service.dart';
+import '../core/map_diagnostics.dart';
+import '../core/map_geo.dart';
 import '../core/routing_service.dart';
 import '../core/texts.dart';
 import '../core/url_opener.dart';
+import '../widgets/map_error_boundary.dart';
 import '../widgets/rating_input.dart';
 import '../widgets/sos_button.dart';
 
@@ -283,7 +286,7 @@ class _CaptainTripScreenState extends ConsumerState<CaptainTripScreen>
     }
     final target = _etaTarget();
     final origin = ref.read(captainLocationProvider);
-    if (target == null || origin == null) {
+    if (target == null || origin == null || !isValidPoint(origin)) {
       // No GPS fix: hide the ETA instead of showing a made-up number.
       _clearEta();
       return;
@@ -344,6 +347,12 @@ class _CaptainTripScreenState extends ConsumerState<CaptainTripScreen>
         _etaFetchedAt = null;
         _etaFailedAt = DateTime.now();
       });
+      unawaited(
+        MapDiagnostics.record(
+          category: MapDiagnosticCategory.route,
+          message: 'trip_eta_failed',
+        ),
+      );
     } finally {
       if (token == _etaToken) _etaLoading = false;
     }
@@ -1344,7 +1353,8 @@ class _CaptainTripScreenState extends ConsumerState<CaptainTripScreen>
       _order['deliveryLatitude'],
       _order['deliveryLongitude'],
     );
-    final captain = ref.watch(captainLocationProvider);
+    final rawCaptain = ref.watch(captainLocationProvider);
+    final captain = isValidPoint(rawCaptain) ? rawCaptain : null;
     if (pickup == null) {
       return const DecoratedBox(
         decoration: BoxDecoration(
@@ -1356,63 +1366,68 @@ class _CaptainTripScreenState extends ConsumerState<CaptainTripScreen>
         ),
       );
     }
-    final route = [pickup, ?delivery];
-    return FlutterMap(
-      options: MapOptions(
-        initialCenter: captain ?? pickup,
-        initialZoom: 14,
-        initialCameraFit: route.length > 1
-            ? CameraFit.bounds(
-                bounds: LatLngBounds.fromPoints(route),
-                padding: EdgeInsets.fromLTRB(
-                  46,
-                  150,
-                  46,
-                  MediaQuery.sizeOf(context).height * 0.30,
+    // Ignore malformed/duplicate points: a one-point or zero-size box makes
+    // FlutterMap request an invalid zoom.
+    final points = validMapPoints([pickup, delivery, captain]);
+    final bounds = mapBoundsForPoints(points);
+    return MapErrorBoundary(
+      dark: true,
+      builder: (context, boundary) => FlutterMap(
+        key: ValueKey('captain-trip-map-${boundary.epoch}'),
+        options: MapOptions(
+          initialCenter: captain ?? pickup,
+          initialZoom: 14,
+          initialCameraFit: bounds == null
+              ? null
+              : CameraFit.bounds(
+                  bounds: bounds,
+                  padding: EdgeInsets.fromLTRB(
+                    46,
+                    150,
+                    46,
+                    MediaQuery.sizeOf(context).height * 0.30,
+                  ),
+                  maxZoom: 16,
                 ),
-              )
-            : null,
-        interactionOptions: const InteractionOptions(
-          flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
+          interactionOptions: const InteractionOptions(
+            flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
+          ),
         ),
-      ),
-      children: [
-        TileLayer(
-          urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-          userAgentPackageName: 'com.waslny.orders',
-        ),
-        if (route.length > 1)
-          PolylineLayer(
-            polylines: [
-              Polyline(points: route, strokeWidth: 5, color: _accent),
+        children: [
+          osmTileLayer(onError: boundary.reportTileError),
+          if (points.length > 1)
+            PolylineLayer(
+              polylines: [
+                Polyline(points: points, strokeWidth: 5, color: _accent),
+              ],
+            ),
+          MarkerLayer(
+            markers: [
+              if (captain != null)
+                Marker(
+                  point: captain,
+                  width: 44,
+                  height: 44,
+                  child: _captainMarker(),
+                ),
+              Marker(
+                point: pickup,
+                width: 40,
+                height: 40,
+                child: _pickupMarker(),
+              ),
+              if (delivery != null)
+                Marker(
+                  point: delivery,
+                  width: 120,
+                  height: 92,
+                  alignment: Alignment.topCenter,
+                  child: _deliveryMarker(),
+                ),
             ],
           ),
-        MarkerLayer(
-          markers: [
-            if (captain != null)
-              Marker(
-                point: captain,
-                width: 44,
-                height: 44,
-                child: _captainMarker(),
-              ),
-            Marker(
-              point: pickup,
-              width: 40,
-              height: 40,
-              child: _pickupMarker(),
-            ),
-            if (delivery != null)
-              Marker(
-                point: delivery,
-                width: 120,
-                height: 92,
-                alignment: Alignment.topCenter,
-                child: _deliveryMarker(),
-              ),
-          ],
-        ),
-      ],
+        ],
+      ),
     );
   }
 
@@ -1469,12 +1484,8 @@ class _CaptainTripScreenState extends ConsumerState<CaptainTripScreen>
     );
   }
 
-  LatLng? _point(Object? latitude, Object? longitude) {
-    final lat = asDoubleOrNull(latitude);
-    final lon = asDoubleOrNull(longitude);
-    if (lat == null || lon == null) return null;
-    return LatLng(lat, lon);
-  }
+  LatLng? _point(Object? latitude, Object? longitude) =>
+      validLatLng(latitude, longitude);
 
   Widget _routeCard() {
     final distance = asDoubleOrNull(_order['distanceKm']);

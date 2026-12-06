@@ -10,12 +10,15 @@ import 'package:latlong2/latlong.dart';
 import '../core/api_client.dart';
 import '../core/json_utils.dart';
 import '../core/location_service.dart';
+import '../core/map_diagnostics.dart';
+import '../core/map_geo.dart';
 import '../core/routing_service.dart';
 import 'notifications_screen.dart';
 import '../core/policy_acknowledgement.dart';
 import '../core/texts.dart';
 import '../core/trip_alert_feedback.dart';
 import '../core/trip_offer_focus.dart';
+import '../widgets/map_error_boundary.dart';
 import '../widgets/sos_button.dart';
 
 const _green = Color(0xFF19785F);
@@ -49,10 +52,6 @@ Future<void> startTripOfferAlert(String orderId, Duration duration) async {
 /// The captain's position is re-sent to the server on this cadence while she
 /// is online (the backend stores it as her last known location).
 const _heartbeatInterval = Duration(seconds: 20);
-
-/// Camera default used only until the device position resolves. It is never
-/// shown as the captain's location: no fix means an explicit error state.
-const _mapFallbackCenter = LatLng(30.0444, 31.2357);
 
 /// Deep-linkable page for `/captain/availability`.
 ///
@@ -144,6 +143,7 @@ class _CaptainAvailabilityViewState
 
   bool _loading = true;
   bool _saving = false;
+
   /// Guards against a second refresh overlapping the first one (poll tick,
   /// resume, manual tap and the initial locate can all fire at once).
   bool _refreshing = false;
@@ -250,26 +250,26 @@ class _CaptainAvailabilityViewState
       }
     });
     final point = result.point;
-    if (point == null) return;
+    if (point == null) {
+      unawaited(
+        MapDiagnostics.record(
+          category: MapDiagnosticCategory.location,
+          message: 'captain_location_unavailable',
+          error: result.failure?.name,
+        ),
+      );
+      return;
+    }
     _applyPoint(point);
     if (post) await _postLocation(point);
     await _refresh(silent: true);
   }
 
   void _applyPoint(LatLng point) {
-    final first = _point == null;
+    if (!isValidPoint(point)) return;
     if (mounted) setState(() => _point = point);
     ref.read(captainLocationProvider.notifier).state = point;
-    if (!_mapReady) return;
-    try {
-      if (first) {
-        _mapController.move(point, _mapController.camera.zoom);
-      } else {
-        _mapController.move(point, _mapController.camera.zoom);
-      }
-    } catch (_) {
-      // The map is not attached yet; it will pick the position up on build.
-    }
+    safeMapMove(_mapController, point, ready: _mapReady);
   }
 
   Future<void> _postLocation(LatLng point) async {
@@ -607,18 +607,14 @@ class _CaptainAvailabilityViewState
       '/map-picker?title=%D8%AA%D8%AD%D8%AF%D9%8A%D8%AF%20%D9%85%D9%86%D8%B7%D9%82%D8%A9%20%D8%A7%D9%84%D8%AE%D8%AF%D9%85%D8%A9',
     );
     if (result == null || !mounted) return;
-    final point = LatLng(asDouble(result['lat']), asDouble(result['lon']));
-    if (!mounted) return;
+    final point = validLatLng(result['lat'], result['lon']);
+    if (point == null) return;
     setState(() {
       _point = point;
       _locationFailure = null;
     });
     ref.read(captainLocationProvider.notifier).state = point;
-    if (_mapReady) {
-      try {
-        _mapController.move(point, _mapController.camera.zoom);
-      } catch (_) {}
-    }
+    safeMapMove(_mapController, point, ready: _mapReady);
     await _postLocation(point);
     await _refresh(silent: true);
   }
@@ -666,23 +662,27 @@ class _CaptainAvailabilityViewState
   /// Loads a short route once per selected offer, never on location ticks.
   Future<void> _loadRouteFor(Map<String, dynamic> order) async {
     final from = _point;
-    final lat = asDoubleOrNull(order['pickupLatitude']);
-    final lng = asDoubleOrNull(order['pickupLongitude']);
-    if (from == null || lat == null || lng == null) return;
+    final to = validLatLng(order['pickupLatitude'], order['pickupLongitude']);
+    if (from == null || to == null || !isValidPoint(from)) return;
     final id = order['id'] as String;
     if (_routeOrderId == id && _routePoints.isNotEmpty) return;
     try {
-      final preview = await ref
-          .read(routingClientProvider)
-          .preview(from, LatLng(lat, lng));
+      final preview = await ref.read(routingClientProvider).preview(from, to);
       if (!mounted || _highlightedId != id) return;
       setState(() {
-        _routePoints = preview.points;
+        _routePoints = validMapPoints(preview.points);
         _routeOrderId = id;
         _routeApproximate = preview.isFallback;
       });
-    } catch (_) {
+    } catch (error) {
       // Route is optional; the offer card still works without it.
+      unawaited(
+        MapDiagnostics.record(
+          category: MapDiagnosticCategory.route,
+          message: 'offer_route_failed',
+          error: error,
+        ),
+      );
     }
   }
 
@@ -733,37 +733,49 @@ class _CaptainAvailabilityViewState
 
   Widget _map() {
     final point = _point;
+    // No fix yet: never draw a map centred on a constant (it would look like
+    // the captain is online somewhere she is not). Show the location error
+    // and retry panel instead.
+    if (point == null) {
+      return Stack(
+        children: [
+          const Positioned.fill(child: ColoredBox(color: _line)),
+          _locationOverlay(),
+        ],
+      );
+    }
     return Stack(
       children: [
-        FlutterMap(
-          mapController: _mapController,
-          options: MapOptions(
-            initialCenter: point ?? _mapFallbackCenter,
-            initialZoom: 13,
-            minZoom: 4,
-            maxZoom: 18,
-            onMapReady: () => _mapReady = true,
-            onTap: (_, _) {
-              if (_highlightedId != null) setState(() => _highlightedId = null);
-            },
-          ),
-          children: [
-            TileLayer(
-              urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-              userAgentPackageName: 'com.waslny.orders',
+        MapErrorBoundary(
+          onRetry: () => _mapReady = false,
+          builder: (context, boundary) => FlutterMap(
+            key: ValueKey('availability-map-${boundary.epoch}'),
+            mapController: _mapController,
+            options: MapOptions(
+              initialCenter: point,
+              initialZoom: 13,
+              minZoom: 4,
+              maxZoom: 18,
+              onMapReady: () => _mapReady = true,
+              onTap: (_, _) {
+                if (_highlightedId != null) {
+                  setState(() => _highlightedId = null);
+                }
+              },
             ),
-            if (_routePoints.length > 1)
-              PolylineLayer(
-                polylines: [
-                  Polyline(
-                    points: _routePoints,
-                    color: _green,
-                    strokeWidth: 4,
-                    pattern: routePattern(_routeApproximate),
-                  ),
-                ],
-              ),
-            if (point != null)
+            children: [
+              osmTileLayer(onError: boundary.reportTileError),
+              if (_routePoints.length > 1)
+                PolylineLayer(
+                  polylines: [
+                    Polyline(
+                      points: _routePoints,
+                      color: _green,
+                      strokeWidth: 4,
+                      pattern: routePattern(_routeApproximate),
+                    ),
+                  ],
+                ),
               CircleLayer(
                 circles: [
                   CircleMarker(
@@ -776,41 +788,42 @@ class _CaptainAvailabilityViewState
                   ),
                 ],
               ),
-            MarkerLayer(
-              markers: [
-                if (point != null)
+              MarkerLayer(
+                markers: [
                   Marker(
                     point: point,
                     width: 46,
                     height: 46,
                     child: const _CaptainMarker(),
                   ),
-                for (final order in _orders) ..._orderMarkers(order),
-              ],
-            ),
-            RichAttributionWidget(
-              attributions: [
-                const TextSourceAttribution(
-                  '© openrouteservice.org by HeiGIT | Map data © OpenStreetMap contributors',
-                ),
-              ],
-            ),
-          ],
+                  for (final order in _orders) ..._orderMarkers(order),
+                ],
+              ),
+              RichAttributionWidget(
+                attributions: [
+                  const TextSourceAttribution(
+                    '© openrouteservice.org by HeiGIT | Map data © OpenStreetMap contributors',
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
-        if (point == null) _locationOverlay(),
       ],
     );
   }
 
   List<Marker> _orderMarkers(Map<String, dynamic> order) {
-    final latitude = asDoubleOrNull(order['pickupLatitude']);
-    final longitude = asDoubleOrNull(order['pickupLongitude']);
-    if (latitude == null || longitude == null) return const [];
+    final point = validLatLng(
+      order['pickupLatitude'],
+      order['pickupLongitude'],
+    );
+    if (point == null) return const [];
     final id = order['id'] as String;
     final selected = _highlightedId == id;
     return [
       Marker(
-        point: LatLng(latitude, longitude),
+        point: point,
         width: 40,
         height: 40,
         child: GestureDetector(

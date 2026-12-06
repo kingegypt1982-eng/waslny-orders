@@ -10,6 +10,7 @@ import 'package:go_router/go_router.dart';
 import '../core/api_client.dart';
 import '../core/app_settings_service.dart';
 import '../core/fcm_service.dart';
+import '../core/map_diagnostics.dart';
 import '../core/texts.dart';
 import '../core/trip_alert_event_log.dart';
 import '../core/trip_alert_feedback.dart';
@@ -249,6 +250,8 @@ class ProfileScreen extends ConsumerWidget {
               ),
               const SizedBox(height: 16),
               const _NotificationDiagnostics(),
+              const SizedBox(height: 10),
+              const _MapDiagnosticsCard(),
               const SizedBox(height: 20),
               Text(
                 tr(ar: 'اللغة', en: 'Language'),
@@ -869,6 +872,207 @@ class _NotificationDiagnosticsState
               en: 'If notifications stop when the app is closed, enable autostart and disable battery optimization for this app in the phone settings (especially Xiaomi, Huawei, Oppo and Samsung).',
             ),
             style: const TextStyle(color: _pMuted, fontSize: 11, height: 1.5),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MapDiagnosticsCard extends StatefulWidget {
+  const _MapDiagnosticsCard();
+
+  @override
+  State<_MapDiagnosticsCard> createState() => _MapDiagnosticsCardState();
+}
+
+/// General map health card: the last map/tile/route/location breadcrumbs.
+///
+/// It deliberately shows no coordinate, order id or token — only a category,
+/// a short message and the time — so it can be shared for support safely.
+class _MapDiagnosticsCardState extends State<_MapDiagnosticsCard> {
+  List<MapDiagnosticEvent> _events = const [];
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    if (mounted) setState(() => _loading = true);
+    final events = await MapDiagnostics.recent();
+    if (!mounted) return;
+    setState(() {
+      _events = events;
+      _loading = false;
+    });
+  }
+
+  Future<void> _clear() async {
+    await MapDiagnostics.clear();
+    await _load();
+  }
+
+  String _label(MapDiagnosticEvent event) => switch (event.message) {
+    'tile_load_failed' => tr(
+      ar: 'فشل تحميل بلاطة الخريطة',
+      en: 'Map tile failed',
+    ),
+    'map_move_failed' => tr(ar: 'فشل تحريك الخريطة', en: 'Map move failed'),
+    'map_fit_failed' => tr(ar: 'فشل ضبط الخريطة', en: 'Map fit failed'),
+    'map_render_failed' => tr(ar: 'فشل عرض الخريطة', en: 'Map render failed'),
+    'framework_error' => tr(ar: 'خطأ في الواجهة', en: 'UI error'),
+    'uncaught_async_error' => tr(ar: 'خطأ غير معالج', en: 'Uncaught error'),
+    'uncaught_platform_error' => tr(ar: 'خطأ من النظام', en: 'Platform error'),
+    'tracking_route_failed' => tr(
+      ar: 'فشل مسار التتبع',
+      en: 'Tracking route failed',
+    ),
+    'offer_route_failed' => tr(ar: 'فشل مسار العرض', en: 'Offer route failed'),
+    'trip_eta_failed' => tr(ar: 'فشل حساب الوصول', en: 'ETA failed'),
+    'captain_location_unavailable' => tr(
+      ar: 'الموقع غير متاح',
+      en: 'Location unavailable',
+    ),
+    _ => event.message,
+  };
+
+  String _time(DateTime at) {
+    final local = at.toLocal();
+    String two(int value) => value.toString().padLeft(2, '0');
+    return '${two(local.day)}/${two(local.month)} '
+        '${two(local.hour)}:${two(local.minute)}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // The card is most useful on client/captain devices; hide it on web.
+    if (kIsWeb) return const SizedBox.shrink();
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: _pCard,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: _pBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.map_outlined, color: _pGreen, size: 20),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  tr(ar: 'تشخيص الخرائط', en: 'Map diagnostics'),
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              if (_loading)
+                const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              else
+                IconButton(
+                  onPressed: _load,
+                  visualDensity: VisualDensity.compact,
+                  tooltip: tr(ar: 'تحديث', en: 'Refresh'),
+                  icon: const Icon(
+                    Icons.refresh_rounded,
+                    color: _pMuted,
+                    size: 20,
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          if (_events.isEmpty)
+            Text(
+              tr(
+                ar: 'لا توجد أخطاء خرائط مسجلة. يُحفظ آخر ٢٠ حدثًا هنا.',
+                en: 'No map errors recorded. The last 20 events are kept here.',
+              ),
+              style: const TextStyle(color: _pMuted, fontSize: 11, height: 1.5),
+            )
+          else ...[
+            for (final event in _events.take(8))
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(
+                      event.error == null
+                          ? Icons.info_outline_rounded
+                          : Icons.error_outline_rounded,
+                      color: event.error == null
+                          ? _pMuted
+                          : const Color(0xFFFFB020),
+                      size: 16,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            _label(event),
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          if (event.error != null)
+                            Text(
+                              event.error!,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: _pMuted,
+                                fontSize: 10.5,
+                                height: 1.4,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      _time(event.at),
+                      style: const TextStyle(color: _pMuted, fontSize: 10),
+                    ),
+                  ],
+                ),
+              ),
+            if (_events.length > 8)
+              Text(
+                tr(
+                  ar: 'ويُحفظ آخر ٢٠ حدثًا على الجهاز.',
+                  en: 'The last 20 events are kept on the device.',
+                ),
+                style: const TextStyle(color: _pMuted, fontSize: 10.5),
+              ),
+          ],
+          const SizedBox(height: 4),
+          TextButton(
+            onPressed: _loading ? null : _clear,
+            style: TextButton.styleFrom(
+              foregroundColor: _pMuted,
+              visualDensity: VisualDensity.compact,
+            ),
+            child: Text(
+              tr(ar: 'مسح السجل', en: 'Clear history'),
+              style: const TextStyle(fontSize: 11),
+            ),
           ),
         ],
       ),

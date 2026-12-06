@@ -14,6 +14,7 @@ import 'core/captain_profile.dart';
 import 'core/chat_config.dart';
 import 'core/fcm_service.dart';
 import 'core/firebase_bootstrap.dart';
+import 'core/map_diagnostics.dart';
 import 'core/route_payload.dart';
 import 'core/sos_service.dart';
 import 'core/texts.dart';
@@ -39,52 +40,97 @@ import 'screens/route_fallback_screen.dart';
 import 'screens/reset_password_screen.dart';
 import 'screens/splash_screen.dart';
 import 'screens/support_screen.dart';
+import 'widgets/map_error_boundary.dart';
 
 final _fcmMessengerKey = GlobalKey<ScaffoldMessengerState>();
 final _rootNavigatorKey = GlobalKey<NavigatorState>();
 final fcmPermissionRequest = ValueNotifier<Completer<bool>?>(null);
 bool _fcmPromptShown = false;
 
-void bootstrap() {
-  // A simple Arabic error screen instead of a white page on startup crashes.
-  // Binding initialization must happen in the same zone that calls runApp.
-  runZonedGuarded(() async {
-    WidgetsFlutterBinding.ensureInitialized();
-    FlutterError.onError = (details) {
-      FlutterError.presentError(details);
-      _showFatalScreen();
-    };
-    final preferences = await SharedPreferences.getInstance();
-    appLanguage.value = preferences.getString('app_language') == 'en'
-        ? 'en'
-        : 'ar';
-
-    // The UI is drawn first; Firebase (when enabled) is initialized later,
-    // off the startup path, with its own timeout.
-    runApp(
-      ProviderScope(
-        overrides: [preferencesProvider.overrideWithValue(preferences)],
-        child: const WasalnyApp(),
-      ),
-    );
-
-    if (kChatEnabled) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        unawaited(initializeChatFirebase());
-      });
-    }
-
-    // Capture a notification tap that launched a terminated app before
-    // any captain login, so the route survives until sign-in.
-    if (kFcmEnabled && !kIsWeb) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        unawaited(readInitialTripMessageOnStartup());
-      });
-    }
-  }, (_, _) => _showFatalScreen());
-}
-
+bool _appStarted = false;
 bool _fatalShown = false;
+
+void bootstrap() {
+  // A simple Arabic error screen instead of a white page only for startup
+  // crashes. Once the first frame is up, a map/tile/route error must stay
+  // local: replacing the whole app for every FlutterError is what surfaced
+  // "حدث خطأ أثناء تشغيل التطبيق" when a map was opened.
+  // Binding initialization must happen in the same zone that calls runApp.
+  runZonedGuarded(
+    () async {
+      WidgetsFlutterBinding.ensureInitialized();
+      FlutterError.onError = (details) {
+        FlutterError.presentError(details);
+        unawaited(
+          MapDiagnostics.record(
+            category: MapDiagnosticCategory.frame,
+            message: 'framework_error',
+            error: details.exception,
+          ),
+        );
+        // A mounted map screen owns the failure and shows a retry card.
+        if (MapErrorBoundary.handleFrameworkError(details)) return;
+        if (_appStarted) return;
+        _showFatalScreen();
+      };
+      // Errors outside a zone (platform channel callbacks) used to terminate the
+      // process. Record them and only fail the app during startup.
+      WidgetsBinding.instance.platformDispatcher.onError = (error, stack) {
+        unawaited(
+          MapDiagnostics.record(
+            category: MapDiagnosticCategory.frame,
+            message: 'uncaught_platform_error',
+            error: error,
+          ),
+        );
+        if (!_appStarted) _showFatalScreen();
+        return true;
+      };
+      // The default red/grey error widget is replaced by a neutral Arabic card.
+      // Local map boundaries provide their own retry button.
+      ErrorWidget.builder = (details) => const AppErrorPlaceholder();
+
+      final preferences = await SharedPreferences.getInstance();
+      appLanguage.value = preferences.getString('app_language') == 'en'
+          ? 'en'
+          : 'ar';
+
+      // The UI is drawn first; Firebase (when enabled) is initialized later,
+      // off the startup path, with its own timeout.
+      runApp(
+        ProviderScope(
+          overrides: [preferencesProvider.overrideWithValue(preferences)],
+          child: const WasalnyApp(),
+        ),
+      );
+      WidgetsBinding.instance.addPostFrameCallback((_) => _appStarted = true);
+
+      if (kChatEnabled) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          unawaited(initializeChatFirebase());
+        });
+      }
+
+      // Capture a notification tap that launched a terminated app before
+      // any captain login, so the route survives until sign-in.
+      if (kFcmEnabled && !kIsWeb) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          unawaited(readInitialTripMessageOnStartup());
+        });
+      }
+    },
+    (error, stack) {
+      unawaited(
+        MapDiagnostics.record(
+          category: MapDiagnosticCategory.frame,
+          message: 'uncaught_async_error',
+          error: error,
+        ),
+      );
+      if (!_appStarted) _showFatalScreen();
+    },
+  );
+}
 
 void _showFatalScreen() {
   if (_fatalShown) return;

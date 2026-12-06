@@ -16,10 +16,12 @@ import 'core/post_login_route.dart';
 import 'core/route_payload.dart';
 import 'core/json_utils.dart';
 import 'core/location_service.dart';
+import 'core/map_geo.dart';
 import 'core/routing_service.dart';
 import 'core/texts.dart';
 import 'core/trip_alert_feedback.dart';
 import 'core/url_opener.dart';
+import 'widgets/map_error_boundary.dart';
 import 'screens/achievements_screen.dart';
 import 'screens/captain_availability_screen.dart';
 import 'screens/forgot_password.dart';
@@ -31,7 +33,6 @@ import 'screens/profile_screen.dart';
 const _green = Color(0xFF19785F);
 const _ink = Color(0xFF23362C);
 const _muted = Color(0xFF829087);
-const _cairo = LatLng(30.0444, 31.2357);
 
 class HomeGate extends ConsumerWidget {
   const HomeGate({super.key});
@@ -2417,6 +2418,7 @@ class _CreateOrderScreenState extends ConsumerState<CreateOrderScreen> {
   final MapController _routeMapController = MapController();
   RoutePreview? _route;
   bool _routeLoading = false;
+  bool _routeMapReady = false;
   String? _routeError;
   Timer? _routeDebounce;
   int _routeToken = 0;
@@ -2468,7 +2470,8 @@ class _CreateOrderScreenState extends ConsumerState<CreateOrderScreen> {
       '/map-picker?title=${Uri.encodeComponent(title)}',
     );
     if (result == null || !mounted) return;
-    final point = LatLng(asDouble(result['lat']), asDouble(result['lon']));
+    final point = validLatLng(result['lat'], result['lon']);
+    if (point == null) return;
     setState(() {
       if (pickup) {
         _pickup = point;
@@ -2713,19 +2716,31 @@ class _CreateOrderScreenState extends ConsumerState<CreateOrderScreen> {
   );
 
   Widget _routeCard() {
-    final points = _route?.points ?? const <LatLng>[];
+    // Route payloads can contain null/NaN/duplicate points (or a single point).
+    final points = validMapPoints(_route?.points ?? const <LatLng>[]);
     final isFallback = _route?.isFallback ?? true;
-    final center = points.isNotEmpty
-        ? points.first
-        : (_pickup ?? _delivery ?? _cairo);
+    final center = points.isNotEmpty ? points.first : (_pickup ?? _delivery);
+    if (center == null) {
+      return Container(
+        height: 190,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: const Color(0xFFE6EBE6)),
+        ),
+        child: const Center(
+          child: Text('اختر موقعي الاستلام والتسليم لعرض المسار'),
+        ),
+      );
+    }
     if (points.length > 1) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        _routeMapController.fitCamera(
-          CameraFit.bounds(
-            bounds: LatLngBounds.fromPoints(points),
-            padding: const EdgeInsets.all(24),
-          ),
+        safeMapFit(
+          _routeMapController,
+          points,
+          ready: _routeMapReady,
+          padding: const EdgeInsets.all(24),
+          maxZoom: 16,
         );
       });
     }
@@ -2738,60 +2753,64 @@ class _CreateOrderScreenState extends ConsumerState<CreateOrderScreen> {
       clipBehavior: Clip.antiAlias,
       child: Stack(
         children: [
-          FlutterMap(
-            mapController: _routeMapController,
-            options: MapOptions(initialCenter: center, initialZoom: 12),
-            children: [
-              TileLayer(
-                urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                userAgentPackageName: 'com.waslny.orders',
+          MapErrorBoundary(
+            builder: (context, boundary) => FlutterMap(
+              key: ValueKey('create-route-map-${boundary.epoch}'),
+              mapController: _routeMapController,
+              options: MapOptions(
+                initialCenter: center,
+                initialZoom: 12,
+                onMapReady: () => _routeMapReady = true,
               ),
-              if (points.length > 1)
-                PolylineLayer(
-                  polylines: [
-                    Polyline(
-                      points: points,
-                      color: _green,
-                      strokeWidth: 4,
-                      // A straight-line fallback must not look like a real road.
-                      pattern: routePattern(isFallback),
+              children: [
+                osmTileLayer(onError: boundary.reportTileError),
+                if (points.length > 1)
+                  PolylineLayer(
+                    polylines: [
+                      Polyline(
+                        points: points,
+                        color: _green,
+                        strokeWidth: 4,
+                        // A straight-line fallback must not look like a real road.
+                        pattern: routePattern(isFallback),
+                      ),
+                    ],
+                  ),
+                MarkerLayer(
+                  markers: [
+                    if (_pickup != null)
+                      Marker(
+                        point: _pickup!,
+                        width: 32,
+                        height: 32,
+                        child: const Icon(
+                          Icons.trip_origin,
+                          color: _green,
+                          size: 28,
+                        ),
+                      ),
+                    if (_delivery != null)
+                      Marker(
+                        point: _delivery!,
+                        width: 32,
+                        height: 32,
+                        child: const Icon(
+                          Icons.location_on,
+                          color: Colors.red,
+                          size: 30,
+                        ),
+                      ),
+                  ],
+                ),
+                const RichAttributionWidget(
+                  attributions: [
+                    TextSourceAttribution(
+                      '© openrouteservice.org by HeiGIT | Map data © OpenStreetMap contributors',
                     ),
                   ],
                 ),
-              MarkerLayer(
-                markers: [
-                  if (_pickup != null)
-                    Marker(
-                      point: _pickup!,
-                      width: 32,
-                      height: 32,
-                      child: const Icon(
-                        Icons.trip_origin,
-                        color: _green,
-                        size: 28,
-                      ),
-                    ),
-                  if (_delivery != null)
-                    Marker(
-                      point: _delivery!,
-                      width: 32,
-                      height: 32,
-                      child: const Icon(
-                        Icons.location_on,
-                        color: Colors.red,
-                        size: 30,
-                      ),
-                    ),
-                ],
-              ),
-              const RichAttributionWidget(
-                attributions: [
-                  TextSourceAttribution(
-                    '© openrouteservice.org by HeiGIT | Map data © OpenStreetMap contributors',
-                  ),
-                ],
-              ),
-            ],
+              ],
+            ),
           ),
           if (_routeLoading)
             const Center(child: CircularProgressIndicator())
@@ -2888,34 +2907,63 @@ class MapPickerScreen extends ConsumerStatefulWidget {
 class _MapPickerScreenState extends ConsumerState<MapPickerScreen> {
   final _mapController = MapController();
   final _searchController = TextEditingController();
-  LatLng _selected = _cairo;
+
+  /// Null until the user actually taps/chooses a place. The screen used to
+  /// start on a fixed Cairo point, so "use this location" could return a
+  /// fabricated position.
+  LatLng? _selected;
+
+  /// Where the map starts before any selection: the device's own position
+  /// (never a constant). If unavailable, the map stays hidden until a search.
+  LatLng? _center;
+  bool _mapReady = false;
   List<Map<String, dynamic>> _results = const [];
   String? _error;
   bool _searching = false;
   bool _locating = false;
 
   @override
+  void initState() {
+    super.initState();
+    _locating = true;
+    unawaited(_locateCenter(notify: false));
+  }
+
+  @override
   void dispose() {
     _searchController.dispose();
+    _mapController.dispose();
     super.dispose();
   }
 
-  Future<void> _useCurrentLocation() async {
-    if (_locating) return;
-    setState(() {
-      _locating = true;
-      _error = null;
-    });
+  Future<void> _locateCenter({bool notify = true}) async {
+    if (notify) {
+      if (_locating) return;
+      setState(() {
+        _locating = true;
+        _error = null;
+      });
+    }
     final result = await ref.read(locationServiceProvider).current();
     if (!mounted) return;
-    setState(() => _locating = false);
     final point = result.point;
-    if (point == null) {
-      setState(() => _error = LocationService.message(result.failure!));
-      return;
-    }
-    setState(() => _selected = point);
-    _mapController.move(point, 14);
+    setState(() {
+      _locating = false;
+      if (isValidPoint(point)) {
+        _center = point;
+      } else if (result.failure != null) {
+        _error = LocationService.message(result.failure!);
+      }
+    });
+  }
+
+  Future<void> _useCurrentLocation() async {
+    await _locateCenter();
+    if (!mounted) return;
+    final center = _center;
+    if (center == null) return;
+    setState(() => _selected = center);
+    safeMapMove(_mapController, center, ready: _mapReady, zoom: 14);
   }
 
   Future<void> _searchPlaces() async {
@@ -2928,7 +2976,7 @@ class _MapPickerScreenState extends ConsumerState<MapPickerScreen> {
     try {
       final results = await ref
           .read(routingClientProvider)
-          .search(query, near: _selected);
+          .search(query, near: _selected ?? _center);
       if (!mounted) return;
       setState(() => _results = results);
     } catch (error) {
@@ -2939,147 +2987,190 @@ class _MapPickerScreenState extends ConsumerState<MapPickerScreen> {
   }
 
   void _chooseResult(Map<String, dynamic> item) {
-    final lat = (item['lat'] as num?)?.toDouble();
-    final lng = (item['lng'] as num?)?.toDouble();
-    if (lat == null || lng == null) return;
-    final point = LatLng(lat, lng);
+    final point = validLatLng(item['lat'], item['lng']);
+    if (point == null) return;
     setState(() {
+      _center = point;
       _selected = point;
       _results = const [];
       _searchController.text = '${item['label'] ?? ''}';
     });
-    _mapController.move(point, 14);
+    safeMapMove(_mapController, point, ready: _mapReady, zoom: 14);
   }
 
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: Text(widget.title),
-      actions: [
-        IconButton(
-          tooltip: 'موقعي الحالي',
-          onPressed: _locating ? null : _useCurrentLocation,
-          icon: _locating
-              ? const SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              : const Icon(Icons.my_location),
-        ),
-      ],
-    ),
-    body: Stack(
+  Widget _map(LatLng center) => MapErrorBoundary(
+    builder: (context, boundary) => FlutterMap(
+      key: ValueKey('map-picker-${boundary.epoch}'),
+      mapController: _mapController,
+      options: MapOptions(
+        initialCenter: center,
+        initialZoom: _selected == null ? 14 : 12,
+        onMapReady: () => _mapReady = true,
+        onTap: (tap, point) {
+          if (!isValidPoint(point)) return;
+          setState(() => _selected = point);
+        },
+        onMapEvent: (event) {
+          if (event is MapEventMoveEnd && isValidPoint(event.camera.center)) {
+            final center = event.camera.center;
+            setState(() {
+              _center = center;
+              _selected = center;
+            });
+          }
+        },
+      ),
       children: [
-        FlutterMap(
-          mapController: _mapController,
-          options: MapOptions(
-            initialCenter: _selected,
-            initialZoom: 12,
-            onTap: (tap, point) => setState(() => _selected = point),
-            onMapEvent: (event) {
-              if (event is MapEventMoveEnd) {
-                setState(() => _selected = event.camera.center);
-              }
-            },
-          ),
-          children: [
-            TileLayer(
-              urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-              userAgentPackageName: 'com.waslny.orders',
-            ),
-            MarkerLayer(
-              markers: [
-                Marker(
-                  point: _selected,
-                  width: 45,
-                  height: 45,
-                  child: const Icon(
-                    Icons.location_pin,
-                    size: 42,
-                    color: _green,
-                  ),
-                ),
-              ],
-            ),
-            const RichAttributionWidget(
-              attributions: [
-                TextSourceAttribution(
-                  '© openrouteservice.org by HeiGIT | Map data © OpenStreetMap contributors',
-                ),
-              ],
-            ),
+        osmTileLayer(onError: boundary.reportTileError),
+        MarkerLayer(
+          markers: [
+            if (_selected != null)
+              Marker(
+                point: _selected!,
+                width: 45,
+                height: 45,
+                child: const Icon(Icons.location_pin, size: 42, color: _green),
+              ),
           ],
         ),
-        Positioned(
-          left: 12,
-          right: 12,
-          top: 12,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: _searchController,
-                decoration: InputDecoration(
-                  hintText: 'ابحث عن عنوان أو مكان',
-                  prefixIcon: const Icon(Icons.search),
-                  suffixIcon: IconButton(
-                    tooltip: 'بحث',
-                    onPressed: _searching ? null : _searchPlaces,
-                    icon: const Icon(Icons.arrow_forward),
-                  ),
-                ),
-                onSubmitted: (_) => _searchPlaces(),
-              ),
-              if (_error != null)
-                Container(
-                  margin: const EdgeInsets.only(top: 6),
-                  padding: const EdgeInsets.all(8),
-                  color: Colors.white,
-                  child: Text(
-                    _error!,
-                    style: const TextStyle(color: Colors.red),
-                  ),
-                ),
-              if (_results.isNotEmpty)
-                Container(
-                  margin: const EdgeInsets.only(top: 6),
-                  constraints: const BoxConstraints(maxHeight: 180),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: ListView.builder(
-                    shrinkWrap: true,
-                    itemCount: _results.length,
-                    itemBuilder: (context, index) {
-                      final item = _results[index];
-                      return ListTile(
-                        title: Text('${item['label'] ?? ''}'),
-                        onTap: () => _chooseResult(item),
-                      );
-                    },
-                  ),
-                ),
-            ],
-          ),
-        ),
-        Positioned(
-          left: 16,
-          right: 16,
-          bottom: 20,
-          child: _PrimaryButton(
-            label: 'استخدم هذا الموقع',
-            icon: Icons.check,
-            onPressed: () => context.pop({
-              'lat': _selected.latitude,
-              'lon': _selected.longitude,
-            }),
-          ),
+        const RichAttributionWidget(
+          attributions: [
+            TextSourceAttribution(
+              '© openrouteservice.org by HeiGIT | Map data © OpenStreetMap contributors',
+            ),
+          ],
         ),
       ],
     ),
   );
+
+  @override
+  Widget build(BuildContext context) {
+    final center = _selected ?? _center;
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(widget.title),
+        actions: [
+          IconButton(
+            tooltip: 'موقعي الحالي',
+            onPressed: _locating ? null : _useCurrentLocation,
+            icon: _locating
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.my_location),
+          ),
+        ],
+      ),
+      body: Stack(
+        children: [
+          if (center != null)
+            _map(center)
+          else
+            Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (_locating)
+                      const CircularProgressIndicator()
+                    else
+                      const Icon(
+                        Icons.location_off_outlined,
+                        size: 40,
+                        color: _muted,
+                      ),
+                    const SizedBox(height: 10),
+                    Text(
+                      _locating
+                          ? 'جارٍ تحديد موقعك...'
+                          : 'ابحث عن مكان أو اسمح بالوصول إلى الموقع لبدء الاختيار.',
+                      textAlign: TextAlign.center,
+                    ),
+                    if (!_locating)
+                      TextButton(
+                        onPressed: _useCurrentLocation,
+                        child: const Text('إعادة المحاولة'),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          Positioned(
+            left: 12,
+            right: 12,
+            top: 12,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: _searchController,
+                  decoration: InputDecoration(
+                    hintText: 'ابحث عن عنوان أو مكان',
+                    prefixIcon: const Icon(Icons.search),
+                    suffixIcon: IconButton(
+                      tooltip: 'بحث',
+                      onPressed: _searching ? null : _searchPlaces,
+                      icon: const Icon(Icons.arrow_forward),
+                    ),
+                  ),
+                  onSubmitted: (_) => _searchPlaces(),
+                ),
+                if (_error != null)
+                  Container(
+                    margin: const EdgeInsets.only(top: 6),
+                    padding: const EdgeInsets.all(8),
+                    color: Colors.white,
+                    child: Text(
+                      _error!,
+                      style: const TextStyle(color: Colors.red),
+                    ),
+                  ),
+                if (_results.isNotEmpty)
+                  Container(
+                    margin: const EdgeInsets.only(top: 6),
+                    constraints: const BoxConstraints(maxHeight: 180),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: _results.length,
+                      itemBuilder: (context, index) {
+                        final item = _results[index];
+                        return ListTile(
+                          title: Text('${item['label'] ?? ''}'),
+                          onTap: () => _chooseResult(item),
+                        );
+                      },
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          Positioned(
+            left: 16,
+            right: 16,
+            bottom: 20,
+            child: _PrimaryButton(
+              label: 'استخدم هذا الموقع',
+              icon: Icons.check,
+              onPressed: _selected == null
+                  ? null
+                  : () => context.pop({
+                      'lat': _selected!.latitude,
+                      'lon': _selected!.longitude,
+                    }),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class _OrderFeed extends ConsumerWidget {

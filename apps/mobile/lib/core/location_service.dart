@@ -73,41 +73,71 @@ class GeolocatorLocationService implements LocationService {
   @override
   Future<LocationResult> current() async {
     try {
-      if (!await Geolocator.isLocationServiceEnabled()) {
-        return const LocationResult.failed(LocationFailure.serviceDisabled);
-      }
-      var permission = await Geolocator.checkPermission();
-      if (permission == LocationPermission.denied) {
-        permission = await Geolocator.requestPermission();
-      }
-      if (permission == LocationPermission.denied) {
-        return const LocationResult.failed(LocationFailure.permissionDenied);
-      }
-      if (permission == LocationPermission.deniedForever) {
-        return const LocationResult.failed(
-          LocationFailure.permissionDeniedForever,
-        );
-      }
-
-      try {
-        final position = await Geolocator.getCurrentPosition(
-          locationSettings: _settings,
-        );
-        return LocationResult.ok(LatLng(position.latitude, position.longitude));
-      } on TimeoutException {
-        // A stale fix is still the device's own position, never a constant.
-        final last = await Geolocator.getLastKnownPosition();
-        if (last != null) {
-          return LocationResult.ok(LatLng(last.latitude, last.longitude));
-        }
-        return const LocationResult.failed(LocationFailure.timeout);
-      }
+      // Geolocator's own timeLimit is not honoured by every OEM build, so keep
+      // an outer ceiling as well. A late fix must never hang a map screen.
+      return await _locate().timeout(const Duration(seconds: 20));
+    } on TimeoutException {
+      return _lastKnownOr(LocationFailure.timeout);
     } on MissingPluginException {
       return const LocationResult.failed(LocationFailure.unsupported);
     } on UnimplementedError {
       return const LocationResult.failed(LocationFailure.unsupported);
+    } on LocationServiceDisabledException {
+      return const LocationResult.failed(LocationFailure.serviceDisabled);
     } catch (_) {
       return const LocationResult.failed(LocationFailure.unknown);
+    }
+  }
+
+  Future<LocationResult> _locate() async {
+    if (!await Geolocator.isLocationServiceEnabled()) {
+      return const LocationResult.failed(LocationFailure.serviceDisabled);
+    }
+    var permission = await Geolocator.checkPermission();
+    if (permission == LocationPermission.denied) {
+      permission = await Geolocator.requestPermission();
+    }
+    if (permission == LocationPermission.denied) {
+      return const LocationResult.failed(LocationFailure.permissionDenied);
+    }
+    if (permission == LocationPermission.deniedForever) {
+      return const LocationResult.failed(
+        LocationFailure.permissionDeniedForever,
+      );
+    }
+
+    try {
+      final position = await Geolocator.getCurrentPosition(
+        locationSettings: _settings,
+      );
+      return _valid(position) ?? await _lastKnownOr(LocationFailure.unknown);
+    } on TimeoutException {
+      // A stale fix is still the device's own position, never a constant.
+      return _lastKnownOr(LocationFailure.timeout);
+    } on LocationServiceDisabledException {
+      return const LocationResult.failed(LocationFailure.serviceDisabled);
+    }
+  }
+
+  /// The OS can return 0/NaN coordinates when a fix is incomplete. Those are
+  /// rejected instead of being drawn as a fake point in the Gulf of Guinea.
+  LocationResult? _valid(Position? position) {
+    if (position == null) return null;
+    final lat = position.latitude;
+    final lon = position.longitude;
+    if (!lat.isFinite || !lon.isFinite) return null;
+    if (lat < -90 || lat > 90 || lon < -180 || lon > 180) return null;
+    return LocationResult.ok(LatLng(lat, lon));
+  }
+
+  Future<LocationResult> _lastKnownOr(LocationFailure failure) async {
+    try {
+      final last = await Geolocator.getLastKnownPosition().timeout(
+        const Duration(seconds: 5),
+      );
+      return _valid(last) ?? LocationResult.failed(failure);
+    } catch (_) {
+      return LocationResult.failed(failure);
     }
   }
 }

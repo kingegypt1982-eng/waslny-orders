@@ -7,8 +7,10 @@ import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart';
 
 import '../core/location_service.dart';
+import '../core/map_geo.dart';
 import '../core/routing_service.dart';
 import '../core/texts.dart';
+import '../widgets/map_error_boundary.dart';
 import 'notifications_screen.dart';
 
 class WaslnyHomeScreen extends ConsumerStatefulWidget {
@@ -43,6 +45,10 @@ class _WaslnyHomeScreenState extends ConsumerState<WaslnyHomeScreen> {
   String _pickupLabel = 'حدد موقع الاستلام';
   String _deliveryLabel = 'حدد موقع التسليم';
   final MapController _mapController = MapController();
+
+  /// True only after FlutterMap has attached to [_mapController]; calling
+  /// `move` before that throws and used to reach the zone handler.
+  bool _mapReady = false;
 
   final List<Map<String, dynamic>> parcelTypes = [
     {
@@ -113,16 +119,21 @@ class _WaslnyHomeScreenState extends ConsumerState<WaslnyHomeScreen> {
     if (!mounted) return;
     setState(() {
       _locating = false;
-      if (result.ok) {
+      if (result.ok && isValidPoint(result.point)) {
         _clientLocation = result.point;
         _pickupLocation ??= result.point;
         _pickupLabel = 'موقع الاستلام الحالي';
         _locationError = null;
-        _mapController.move(result.point!, 14);
       } else {
-        _locationError = LocationService.message(result.failure!);
+        _locationError = LocationService.message(
+          result.failure ?? LocationFailure.unknown,
+        );
       }
     });
+    final point = result.point;
+    if (isValidPoint(point)) {
+      safeMapMove(_mapController, point!, ready: _mapReady, zoom: 14);
+    }
   }
 
   Future<void> _pickLocation(bool pickup) async {
@@ -131,10 +142,9 @@ class _WaslnyHomeScreenState extends ConsumerState<WaslnyHomeScreen> {
     );
     if (result == null || !mounted) return;
 
-    final point = LatLng(
-      (result['lat'] as num).toDouble(),
-      (result['lon'] as num).toDouble(),
-    );
+    // A malformed picker result used to become a fake (0, 0) point.
+    final point = validLatLng(result['lat'], result['lon']);
+    if (point == null) return;
     String label =
         '${point.latitude.toStringAsFixed(4)}، ${point.longitude.toStringAsFixed(4)}';
     try {
@@ -152,7 +162,7 @@ class _WaslnyHomeScreenState extends ConsumerState<WaslnyHomeScreen> {
         _deliveryLabel = label;
       }
     });
-    _mapController.move(point, 14);
+    safeMapMove(_mapController, point, ready: _mapReady, zoom: 14);
   }
 
   void showMessage(String message) {
@@ -335,64 +345,66 @@ class _WaslnyHomeScreenState extends ConsumerState<WaslnyHomeScreen> {
       child: Stack(
         children: [
           if (center != null)
-            FlutterMap(
-              mapController: _mapController,
-              options: MapOptions(
-                initialCenter: center,
-                initialZoom: 14,
-                onTap: (tapPosition, point) async {
-                  await _pickLocation(_pickupLocation == null);
-                },
+            MapErrorBoundary(
+              dark: true,
+              builder: (context, boundary) => FlutterMap(
+                key: ValueKey('home-map-${boundary.epoch}'),
+                mapController: _mapController,
+                options: MapOptions(
+                  initialCenter: center,
+                  initialZoom: 14,
+                  onMapReady: () => _mapReady = true,
+                  onTap: (tapPosition, point) async {
+                    await _pickLocation(_pickupLocation == null);
+                  },
+                ),
+                children: [
+                  osmTileLayer(onError: boundary.reportTileError),
+                  MarkerLayer(
+                    markers: [
+                      if (_clientLocation != null)
+                        Marker(
+                          key: const ValueKey('client-location-marker'),
+                          point: _clientLocation!,
+                          width: 42,
+                          height: 42,
+                          child: const Icon(
+                            Icons.my_location_rounded,
+                            color: Color(0xFF4FA8FF),
+                            size: 34,
+                          ),
+                        ),
+                      if (_pickupLocation != null)
+                        Marker(
+                          point: _pickupLocation!,
+                          width: 42,
+                          height: 42,
+                          child: const Icon(
+                            Icons.trip_origin_rounded,
+                            color: green,
+                            size: 34,
+                          ),
+                        ),
+                      if (_deliveryLocation != null)
+                        Marker(
+                          point: _deliveryLocation!,
+                          width: 42,
+                          height: 42,
+                          child: const Icon(
+                            Icons.location_pin,
+                            color: Color(0xFFFF697C),
+                            size: 40,
+                          ),
+                        ),
+                    ],
+                  ),
+                  const RichAttributionWidget(
+                    attributions: [
+                      TextSourceAttribution('OpenStreetMap contributors'),
+                    ],
+                  ),
+                ],
               ),
-              children: [
-                TileLayer(
-                  urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                  userAgentPackageName: 'com.waslny.orders',
-                ),
-                MarkerLayer(
-                  markers: [
-                    if (_clientLocation != null)
-                      Marker(
-                        key: const ValueKey('client-location-marker'),
-                        point: _clientLocation!,
-                        width: 42,
-                        height: 42,
-                        child: const Icon(
-                          Icons.my_location_rounded,
-                          color: Color(0xFF4FA8FF),
-                          size: 34,
-                        ),
-                      ),
-                    if (_pickupLocation != null)
-                      Marker(
-                        point: _pickupLocation!,
-                        width: 42,
-                        height: 42,
-                        child: const Icon(
-                          Icons.trip_origin_rounded,
-                          color: green,
-                          size: 34,
-                        ),
-                      ),
-                    if (_deliveryLocation != null)
-                      Marker(
-                        point: _deliveryLocation!,
-                        width: 42,
-                        height: 42,
-                        child: const Icon(
-                          Icons.location_pin,
-                          color: Color(0xFFFF697C),
-                          size: 40,
-                        ),
-                      ),
-                  ],
-                ),
-                const RichAttributionWidget(
-                  attributions: [
-                    TextSourceAttribution('OpenStreetMap contributors'),
-                  ],
-                ),
-              ],
             )
           else
             Center(

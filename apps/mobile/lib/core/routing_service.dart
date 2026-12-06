@@ -3,11 +3,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:latlong2/latlong.dart';
 
 import 'api_client.dart';
+import 'json_utils.dart';
+import 'map_geo.dart';
 
 /// A degraded route must never look like a real road on the map.
-StrokePattern routePattern(bool fallback) => fallback
-    ? const StrokePattern.dotted()
-    : const StrokePattern.solid();
+StrokePattern routePattern(bool fallback) =>
+    fallback ? const StrokePattern.dotted() : const StrokePattern.solid();
 
 class RoutePreview {
   final List<LatLng> points;
@@ -30,30 +31,31 @@ class RoutePreview {
   bool get isFallback => provider != 'ors' || approximate;
 
   factory RoutePreview.fromMap(Map<String, dynamic> data) => RoutePreview(
-        points: (data['points'] as List<dynamic>? ?? [])
-            .whereType<Map<String, dynamic>>()
-            .map(
-              (point) => LatLng(
-                (point['lat'] as num).toDouble(),
-                (point['lng'] as num).toDouble(),
-              ),
-            )
-            .toList(),
-        distanceMeters: (data['distanceMeters'] as num?)?.toInt() ?? 0,
-        durationSeconds: (data['durationSeconds'] as num?)?.toInt() ?? 0,
-        approximate: data['approximate'] == true,
-        provider: data['provider'] == 'ors' ? 'ors' : 'fallback',
-        fallbackReason: data['fallbackReason']?.toString(),
-      );
+    points: (data['points'] as List<dynamic>? ?? [])
+        .whereType<Map>()
+        .map((point) => validLatLng(point['lat'], point['lng']))
+        .whereType<LatLng>()
+        .toList(),
+    distanceMeters: _nonNegativeInt(data['distanceMeters']),
+    durationSeconds: _nonNegativeInt(data['durationSeconds']),
+    approximate: data['approximate'] == true,
+    provider: data['provider'] == 'ors' ? 'ors' : 'fallback',
+    fallbackReason: data['fallbackReason']?.toString(),
+  );
+}
+
+/// A malformed route payload must not throw while parsing; a missing or NaN
+/// distance simply becomes zero so the map can still draw the line.
+int _nonNegativeInt(Object? value) {
+  final number = asDoubleOrNull(value);
+  if (number == null || !number.isFinite || number < 0) return 0;
+  return number.round();
 }
 
 abstract class RoutingClient {
   Future<RoutePreview> preview(LatLng pickup, LatLng dropoff);
   Future<String?> reverse(LatLng point);
-  Future<List<Map<String, dynamic>>> search(
-    String query, {
-    LatLng? near,
-  });
+  Future<List<Map<String, dynamic>>> search(String query, {LatLng? near});
 }
 
 class ApiRoutingClient implements RoutingClient {
