@@ -332,6 +332,7 @@ model SiteLead {
   vehicleType String?
   notes       String?
   consent     Boolean        @default(false)
+  consentAt   DateTime?
   status      SiteLeadStatus @default(NEW)
   adminNote   String?
   createdAt   DateTime       @default(now())

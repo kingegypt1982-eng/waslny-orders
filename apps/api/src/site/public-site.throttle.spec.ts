@@ -1,5 +1,6 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
+import { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import * as request from 'supertest';
@@ -8,7 +9,7 @@ import { SiteLeadsService } from './site-leads.service';
 import { SiteSettingsService } from './site-settings.service';
 
 describe('Public lead throttling', () => {
-  let app: INestApplication;
+  let app: NestExpressApplication;
   const leads = { create: jest.fn().mockResolvedValue({ ok: true }) };
   const settings = { getPublicSettings: jest.fn().mockResolvedValue({}) };
 
@@ -27,7 +28,8 @@ describe('Public lead throttling', () => {
         { provide: APP_GUARD, useClass: ThrottlerGuard },
       ],
     }).compile();
-    app = module.createNestApplication();
+    app = module.createNestApplication<NestExpressApplication>();
+    app.set('trust proxy', 1);
     app.setGlobalPrefix('api/v1');
     app.useGlobalPipes(
       new ValidationPipe({ whitelist: true, transform: true, forbidNonWhitelisted: true }),
@@ -61,5 +63,38 @@ describe('Public lead throttling', () => {
       'تم تجاوز عدد المحاولات المسموح. حاول مرة أخرى لاحقًا.',
     );
     expect(leads.create).toHaveBeenCalledTimes(5);
+  });
+
+  it('limits each X-Forwarded-For visitor separately once trust proxy is on', async () => {
+    const body = {
+      type: 'CLIENT',
+      name: 'Mona',
+      phone: '01112345678',
+      city: 'Giza',
+      consent: true,
+    };
+    leads.create.mockClear();
+
+    for (let i = 0; i < 5; i += 1) {
+      await request(app.getHttpServer())
+        .post('/api/v1/public/leads')
+        .set('X-Forwarded-For', '203.0.113.10')
+        .send(body)
+        .expect(201);
+    }
+    await request(app.getHttpServer())
+      .post('/api/v1/public/leads')
+      .set('X-Forwarded-For', '203.0.113.10')
+      .send(body)
+      .expect(429);
+
+    // A different real visitor behind the same proxy is not affected.
+    await request(app.getHttpServer())
+      .post('/api/v1/public/leads')
+      .set('X-Forwarded-For', '203.0.113.11')
+      .send(body)
+      .expect(201);
+
+    expect(leads.create).toHaveBeenCalledTimes(6);
   });
 });

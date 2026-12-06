@@ -10,9 +10,15 @@ const DUPLICATE_WINDOW_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_TAKE = 25;
 const MAX_EXPORT_ROWS = 5000;
 
+/**
+ * Excel/LibreOffice treat cells starting with `= + - @`, tab or CR as
+ * formulas. Prefix such values with a single quote so an exported note can
+ * never execute in a spreadsheet.
+ */
 function csvCell(value: unknown): string {
   if (value === null || value === undefined) return '';
-  const text = String(value);
+  let text = String(value);
+  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
   return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
@@ -70,6 +76,7 @@ export class SiteLeadsService {
             : null,
         notes: input.notes?.trim() || null,
         consent: true,
+        consentAt: new Date(),
       },
     });
     return { ok: true };
@@ -134,6 +141,7 @@ export class SiteLeadsService {
       'vehicleType',
       'notes',
       'consent',
+      'consentAt',
       'status',
       'adminNote',
       'createdAt',
@@ -151,6 +159,7 @@ export class SiteLeadsService {
           row.vehicleType,
           row.notes,
           row.consent,
+          row.consentAt?.toISOString(),
           row.status,
           row.adminNote,
           row.createdAt.toISOString(),

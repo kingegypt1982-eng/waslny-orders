@@ -58,8 +58,30 @@ describe('SiteLeadsService.create', () => {
         vehicleType: 'BIKE',
         notes: 'please call',
         consent: true,
+        consentAt: expect.any(Date),
       },
     });
+  });
+
+  it('records the consent timestamp and never logs the full phone', async () => {
+    const { service, prisma } = build();
+    const log = jest.spyOn(console, 'log').mockImplementation(() => undefined);
+    const error = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    await service.create(validInput);
+
+    const stored = prisma.siteLead.create.mock.calls[0][0].data;
+    expect(stored.consentAt).toBeInstanceOf(Date);
+    expect(Date.now() - stored.consentAt.getTime()).toBeLessThan(5000);
+
+    const logged = [...log.mock.calls, ...error.mock.calls]
+      .flat()
+      .map((value) => String(value))
+      .join(' ');
+    expect(logged).not.toContain('+201012345678');
+    expect(logged).not.toContain('1012345678');
+    log.mockRestore();
+    error.mockRestore();
   });
 
   it('ignores vehicleType for client leads', async () => {
@@ -171,5 +193,28 @@ describe('SiteLeadsService admin helpers', () => {
       orderBy: { createdAt: 'desc' },
       take: 5000,
     });
+  });
+
+  it('neutralises spreadsheet formula injection in every text cell', async () => {
+    const { service, prisma } = build();
+    prisma.siteLead.findMany.mockResolvedValue([
+      lead({
+        name: '=HYPERLINK("http://evil.example")',
+        city: '+Cairo',
+        notes: '@SUM(1,1)',
+        adminNote: '-2+3',
+        vehicleType: '\tTAB',
+      }),
+    ]);
+
+    const csv = await service.exportCsv({});
+    const dataLine = csv.split('\r\n')[1];
+
+    expect(dataLine).toContain('"\'=HYPERLINK(""http://evil.example"")"');
+    expect(dataLine).toContain("'+Cairo");
+    expect(dataLine).toContain("'@SUM(1,1)");
+    expect(dataLine).toContain("'-2+3");
+    expect(dataLine).toContain("'\tTAB");
+    expect(dataLine).not.toMatch(/(^|,)=/);
   });
 });

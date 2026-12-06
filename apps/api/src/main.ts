@@ -1,10 +1,12 @@
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
+import { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import helmet from 'helmet';
 import { AppModule } from './app.module';
 import { AllExceptionsFilter } from './common/http-exception.filter';
 import { assertSecretsAreNotDefaults } from './security/secret-guard';
+import { publicSiteCors } from './site/public-site-cors';
 import { validateKashierEnvironment } from './topups/kashier-config';
 
 function parseOrigins(value: string | undefined): string[] {
@@ -29,9 +31,19 @@ async function bootstrap() {
   if (!process.env.KASHIER_WEBHOOK_URL && isProduction) {
     throw new Error('KASHIER_WEBHOOK_URL is not set. Refusing to boot production without a webhook destination.');
   }
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  // Railway terminates TLS in front of the container. Trusting exactly one
+  // proxy hop makes Express (and therefore @nestjs/throttler's `req.ip`)
+  // resolve the visitor's real address from X-Forwarded-For instead of the
+  // proxy socket, so per-IP limits are not shared by every visitor.
+  app.set('trust proxy', 1);
   app.setGlobalPrefix('api/v1');
   app.use(helmet());
+  // The public website endpoints get their own origin lock (SITE_URL) before
+  // the global CORS middleware, without widening CORS for the rest of the API.
+  const siteUrl = process.env.SITE_URL;
+  app.use('/api/v1/public/site-settings', publicSiteCors(siteUrl));
+  app.use('/api/v1/public/leads', publicSiteCors(siteUrl));
   // CORS_ORIGINS takes precedence; CLIENT_ORIGIN is kept as a fallback.
   // An unset value must not break startup: CORS headers are simply disabled
   // instead of falling back to a wildcard origin.
