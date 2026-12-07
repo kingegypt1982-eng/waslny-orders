@@ -4,5 +4,8 @@
 User-agent: *
 Allow: /
 Disallow: /health
+Disallow: /healthz
+Disallow: /download
+Disallow: /links
 
 Sitemap: {{SITE_URL}}/sitemap.xml

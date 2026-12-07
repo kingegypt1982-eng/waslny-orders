@@ -7,26 +7,35 @@
   <title data-i18n="meta.titlePrivacy">سياسة الخصوصية | وصلني أوردر</title>
   <meta name="description" data-i18n-attr="content meta.descPrivacy" content="سياسة خصوصية وصلني أوردر: البيانات التي نعالجها، مزودو الاستضافة، والأذونات، وطريقة طلب الوصول أو التصحيح أو الحذف.">
   <meta name="robots" content="index, follow">
-  <link rel="canonical" href="{{SITE_URL}}/privacy.html">
+  <link rel="canonical" href="{{SITE_URL}}/privacy">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Waslny Orders">
   <meta property="og:locale" content="ar_EG">
+  <meta property="og:locale:alternate" content="en_US">
   <meta property="og:title" data-i18n-attr="content meta.titlePrivacy" content="سياسة الخصوصية | وصلني أوردر">
   <meta property="og:description" data-i18n-attr="content meta.descPrivacy" content="سياسة خصوصية وصلني أوردر: البيانات التي نعالجها، مزودو الاستضافة، والأذونات، وطريقة طلب الوصول أو التصحيح أو الحذف.">
-  <meta property="og:url" content="{{SITE_URL}}/privacy.html">
+  <meta property="og:url" content="{{SITE_URL}}/privacy">
   <meta property="og:image" content="{{SITE_URL}}/assets/img/og-image.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" data-i18n-attr="content meta.imageAlt" content="مندوب وصلني أوردر على دراجة نارية بحقيبة التوصيل في المدينة">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" data-i18n-attr="content meta.titlePrivacy" content="سياسة الخصوصية | وصلني أوردر">
+  <meta name="twitter:description" data-i18n-attr="content meta.descPrivacy" content="سياسة خصوصية وصلني أوردر: البيانات التي نعالجها، مزودو الاستضافة، والأذونات، وطريقة طلب الوصول أو التصحيح أو الحذف.">
+  <meta name="twitter:image" content="{{SITE_URL}}/assets/img/og-image.jpg">
+  <meta name="twitter:image:alt" data-i18n-attr="content meta.imageAlt" content="مندوب وصلني أوردر على دراجة نارية بحقيبة التوصيل في المدينة">
   <link rel="icon" href="assets/img/favicon.ico" sizes="any">
   <link rel="icon" type="image/png" href="assets/img/favicon-32.png" sizes="32x32">
   <link rel="apple-touch-icon" href="assets/img/apple-touch.png">
   <link rel="manifest" href="site.webmanifest">
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=20261208">
 </head>
 <body>
   <a class="skip-link" href="#main" data-i18n="a11y.skip">تخطي إلى المحتوى</a>
 
   <header class="site-header is-stuck" id="siteHeader">
     <div class="container header-inner">
-      <a class="brand" href="index.html" aria-label="وصلني أوردر">
+      <a class="brand" href="/" aria-label="وصلني أوردر">
         <img class="brand-logo" src="assets/img/logo.png" width="44" height="44" alt="شعار وصلني أوردر" data-i18n-attr="alt a11y.logoAlt">
         <span class="brand-text">
           <strong data-i18n="brand.name">وصلني أوردر</strong>
@@ -34,7 +43,7 @@
         </span>
       </a>
       <div class="header-actions">
-        <a class="btn btn-soft btn-sm" href="index.html" data-i18n="doc.backHome">الصفحة الرئيسية</a>
+        <a class="btn btn-soft btn-sm" href="/" data-i18n="doc.backHome">الصفحة الرئيسية</a>
         <button class="lang-toggle" id="langToggle" type="button"
                 aria-label="تبديل اللغة إلى الإنجليزية" data-i18n-attr="aria-label a11y.langSwitch">
           <span data-lang-opt="ar" class="is-active">AR</span>
@@ -48,8 +57,8 @@
     <article class="doc doc-shell">
       <p class="eyebrow" data-i18n="doc.privacyEyebrow">الخصوصية والبيانات</p>
       <h1 data-i18n="doc.privacyTitle">سياسة الخصوصية</h1>
-      <p class="lede" data-i18n="doc.privacyLede">توضح هذه الصفحة البيانات التي يعالجها تطبيق وصلني لتشغيل خدمات توصيل الطلبات والشحنات في مصر، والجهات التقنية التي تتعامل معها.</p>
-      <p class="updated" data-i18n="doc.updated">آخر تحديث: 28 نوفمبر 2026</p>
+      <p class="lede" data-i18n="doc.privacyLede">توضح هذه الصفحة البيانات التي يعالجها تطبيق وصلني وموقعنا لتشغيل خدمات توصيل الطلبات والشحنات في مصر، والجهات التقنية التي تتعامل معها.</p>
+      <p class="updated" data-i18n="doc.updated">آخر تحديث: 6 ديسمبر 2026</p>
 
       <nav class="language-nav" aria-label="أقسام السياسة" data-i18n-attr="aria-label a11y.docNav">
         <a href="#arabic" data-i18n="doc.langAr">العربية</a>
@@ -75,6 +84,17 @@
             <li><strong>المحادثات:</strong> إذا فُعّلت ميزة المحادثة في إعدادات التشغيل، تُعالج رسائل الطلب النصية وبيانات أطراف المحادثة وتوقيتها في Firebase Realtime Database. الميزة معطلة افتراضياً في إعداد API الظاهر في الكود.</li>
             <li><strong>بيانات تشغيلية إضافية:</strong> قد تسجل موافقات السياسات المرتبطة بالطلب وقت الموافقة وإصدار السياسة، وقد يتضمن سجلها عنوان IP. تُستخدم لحفظ سجل الموافقة والامتثال للمتطلبات ذات الصلة.</li>
           </ul>
+        </section>
+
+        <section>
+          <h2>بيانات الموقع وطلبات التسجيل</h2>
+          <p>عند استخدام صفحات الموقع أو إرسال نموذج «اطلب تواصلاً» للعملاء أو المناديب، نعالج البيانات التي تدخلها بنفسك: الاسم، رقم الهاتف، المدينة، نوع المركبة للمندوب، والملاحظات الاختيارية، إضافة إلى وقت الموافقة وسجل تقني محدود للطلب. لا نطلب عبر الموقع صورة بطاقة أو رخصة أو أي مستند؛ رفع المستندات يتم داخل التطبيق بعد التسجيل.</p>
+          <ul>
+            <li><strong>الغرض:</strong> التواصل معك بخصوص التسجيل أو الخدمة، ومراجعة طلب الانضمام كمندوب. لا نستخدم بيانات النموذج لإرسال تسويق لم توافق عليه.</li>
+            <li><strong>مصدر الطلب:</strong> قد نسجّل الصفحة أو الرابط الذي جاء منه الطلب (مثل رابط تحميل أو حساب تواصل) لمعرفة أي قناة وصلت منها، دون تسجيل عنوان IP الخاص بك في هذا السجل.</li>
+            <li><strong>مدة الاحتفاظ:</strong> تُراجع طلبات التسجيل دورياً؛ تُحذف أو تُخفى الطلبات المكررة وغير الجدية، ويُحتفظ بالطلب النشط فقط للمدة اللازمة للمتابعة. المدة النهائية موضحة في قسم «بنود تحتاج قراراً» أدناه.</li>
+          </ul>
+          <p>صور الموقع (مثل صورة المندوب ولقطات التطبيق) هي صور توضيحية للخدمة، ولا نستخدمها للتعرف على أشخاص أو لتحديد موقعك. لا يحتوي الموقع على تحليلات إعلانية أو أدوات تتبع خارجية.</p>
         </section>
 
         <section>
@@ -107,7 +127,24 @@
 
         <section>
           <h2>مدة الاحتفاظ</h2>
-          <p>لا يظهر في الكود جدول زمني عام لحذف الحسابات أو سجلات الطلبات والمدفوعات أو الملفات المرفوعة. تُراجع مدة الاحتفاظ المناسبة لهذه البيانات وتُعتمد قبل النشر، مع مراعاة أي التزامات نظامية.</p>
+          <p>نحتفظ ببيانات الحساب والطلبات والمحفظة والمستندات للمدة اللازمة لتشغيل الخدمة والوفاء بالالتزامات النظامية والمحاسبية وحل النزاعات. تُحذف بيانات طلبات التسجيل من الموقع أو تُخفى بعد انتهاء المتابعة، وتُراجع الطلبات غير المكتملة دورياً. لا يظهر في الكود جدول زمني نهائي لكل نوع بيانات، لذلك تُعتمد المدد التالية قبل الإطلاق التجاري:</p>
+          <ul>
+            <li>طلبات التسجيل غير المكتملة: تُحذف بعد 90 يوماً من آخر تواصل.</li>
+            <li>طلبات التسجيل التي تم التعامل معها: تُحذف بعد 12 شهراً من آخر نشاط.</li>
+            <li>سجلات الطلبات والمدفوعات: تُحفظ للمدة التي تتطلبها المحاسبة وحل النزاعات، ثم تُخفى البيانات الشخصية غير اللازمة.</li>
+            <li>المستندات المرفوعة للمندوب: تُحذف عند إغلاق الحساب أو بعد انتهاء الحاجة إليها، مع الاحتفاظ بما يلزم نظامياً فقط.</li>
+          </ul>
+        </section>
+
+        <section>
+          <h2>بنود تحتاج قراراً قبل النشر التجاري</h2>
+          <p>هذه قائمة عمل داخلية وليست التزاماً نهائياً. يجب اعتمادها وتحديث النص قبل الإطلاق التجاري:</p>
+          <ul>
+            <li><strong>TODO:</strong> تحديد اسم الجهة القانونية المشغلة للمنصة ورقم السجل التجاري أو البيانات النظامية المطلوبة، وإضافتها هنا وفي الشروط.</li>
+            <li><strong>TODO:</strong> اعتماد بريد رسمي مخصص للخصوصية وطلبات البيانات (بدلاً من بريد الدعم العام) وإضافته في الموقع والتطبيق.</li>
+            <li><strong>TODO:</strong> اعتماد مدة الاحتفاظ النهائية لكل نوع بيانات (طلبات التسجيل، المستندات، سجلات الطلبات والمدفوعات) ومراجعتها مع المستشار القانوني.</li>
+            <li><strong>TODO:</strong> تحديد الجهة المسؤولة عن طلبات أصحاب البيانات ومدة الاستجابة، وآلية التحقق من الهوية.</li>
+          </ul>
         </section>
 
         <section>
@@ -118,7 +155,7 @@
         <section>
           <h2>حقوقك وطلب حذف الحساب</h2>
           <p>يمكنك طلب معرفة البيانات المرتبطة بحسابك أو تصحيحها أو طلب حذف الحساب والبيانات عبر <a href="mailto:wasalnyordars2026@outlook.sa">wasalnyordars2026@outlook.sa</a>. أرسل الطلب من البريد الإلكتروني نفسه المسجل في التطبيق، وسنتحقق من هويتك قبل التنفيذ. لا ترسل الرقم القومي أو كلمات المرور عبر البريد. سنحذف البيانات الشخصية أو نُخفيها خلال مدة معقولة، مع الاحتفاظ بما يلزم نظامياً أو للسجلات المالية وحل النزاعات. لا يظهر في التطبيق حالياً مسار حذف ذاتي للحساب.</p>
-          <p>لخطوات مختصرة، راجع صفحة <a href="delete-account.html">طلب حذف الحساب</a>.</p>
+          <p>لخطوات مختصرة، راجع صفحة <a href="/delete-account">طلب حذف الحساب</a>.</p>
         </section>
 
         <section>
@@ -141,8 +178,9 @@
       <section id="english" class="english-block" lang="en" dir="ltr" aria-labelledby="englishTitle">
         <p class="eyebrow">English</p>
         <h2 id="englishTitle">Privacy summary</h2>
-        <p class="updated">Last updated: 28 November 2026</p>
+        <p class="updated">Last updated: 6 December 2026</p>
         <p>Waslny processes account details (name, email, phone, role and Google account identifier), captain identity and vehicle details, order and delivery information, location updates from captains only while they are using the availability or trip screens, wallet and payment-session records, FCM device tokens, and uploaded documents or delivery proofs. The app does not request background location permission.</p>
+        <p>The website stores the details you submit in the “Request a callback” form — name, phone, city, vehicle type for couriers, optional notes and consent time — to contact you about registration. It never asks for identity documents; those are uploaded inside the app after sign-up. The site uses no advertising analytics or third-party tracking pixels.</p>
         <p>Our API is hosted on Railway and the PostgreSQL database is hosted on Supabase. Captain and order files are stored on the API server. Google is used for sign-in, Kashier hosts wallet top-up checkout, and Firebase Cloud Messaging handles push routing. Firebase Realtime Database stores order chats only when chat is enabled (disabled by default in the reviewed API configuration).</p>
         <p>Pickup/drop-off coordinates and address search text are sent to openrouteservice (HeiGIT) through our API to calculate routes, distance and address suggestions. The ORS key is never included in the app.</p>
         <p>Permissions are requested only when needed: location while the captain uses the availability or trip screens (never in the background), notifications after sign-in with a short in-app explanation, and camera or photo library only when you choose to upload documents or delivery proofs. Internet access is needed for the API and payments. All permissions can be revoked in your device settings; the app keeps working with reduced features.</p>
@@ -155,7 +193,7 @@
   <footer class="site-footer" id="footer">
     <div class="container footer-grid">
       <div class="footer-brand">
-        <a class="brand" href="index.html" aria-label="وصلني أوردر">
+        <a class="brand" href="/" aria-label="وصلني أوردر">
           <img class="brand-logo" src="assets/img/logo.png" width="44" height="44" alt="شعار وصلني أوردر" data-i18n-attr="alt a11y.logoAlt" loading="lazy">
           <span class="brand-text">
             <strong data-i18n="brand.name">وصلني أوردر</strong>
@@ -167,23 +205,35 @@
 
       <nav class="footer-col" aria-label="أقسام الصفحة" data-i18n-attr="aria-label a11y.footerNav">
         <h2 data-i18n="footer.colSections">الأقسام</h2>
-        <a href="index.html#services" data-i18n="nav.services">خدماتنا</a>
-        <a href="index.html#how" data-i18n="nav.how">كيف تعمل الخدمة؟</a>
-        <a href="index.html#couriers" data-i18n="nav.couriers">للمندوبين</a>
-        <a href="index.html#contact" data-i18n="nav.contact">تواصل معنا</a>
+        <a href="/#services" data-i18n="nav.services">خدماتنا</a>
+        <a href="/#how" data-i18n="nav.how">كيف تعمل الخدمة؟</a>
+        <a href="/#couriers" data-i18n="nav.couriers">للمندوبين</a>
+        <a href="/#contact" data-i18n="nav.contact">تواصل معنا</a>
       </nav>
 
       <nav class="footer-col" aria-label="روابط قانونية" data-i18n-attr="aria-label a11y.footerLegal">
         <h2 data-i18n="footer.colLegal">قانوني</h2>
-        <a href="privacy.html" data-i18n="footer.privacy">سياسة الخصوصية</a>
-        <a href="terms.html" data-i18n="footer.terms">شروط الاستخدام</a>
-        <a href="delete-account.html" data-i18n="footer.delete">حذف الحساب</a>
+        <a href="/privacy" data-i18n="footer.privacy">سياسة الخصوصية</a>
+        <a href="/terms" data-i18n="footer.terms">شروط الاستخدام</a>
+        <a href="/delete-account" data-i18n="footer.delete">حذف الحساب</a>
+        <a href="/links" data-i18n="footer.links">روابط سريعة</a>
       </nav>
 
       <div class="footer-col">
         <h2 data-i18n="footer.colContact">التواصل</h2>
-        <a href="mailto:wasalnyordars2026@outlook.sa" dir="ltr" class="footer-mail">wasalnyordars2026@outlook.sa</a>
-        <button class="footer-coming" type="button" data-coming-soon data-i18n="footer.wa">واتساب: قريباً</button>
+        <a href="mailto:wasalnyordars2026@outlook.sa" dir="ltr" class="footer-mail" data-support-email data-support-email-text>wasalnyordars2026@outlook.sa</a>
+        <a href="#" data-whatsapp hidden data-i18n="footer.wa">واتساب</a>
+        <div class="social-row footer-socials">
+          <a class="social" href="#" data-social="facebook" hidden aria-label="فيسبوك" data-i18n-attr="aria-label contact.fbAria">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><text x="12" y="17.5" text-anchor="middle" font-size="15" font-weight="700" font-family="Segoe UI, sans-serif" fill="currentColor">f</text></svg>
+          </a>
+          <a class="social" href="#" data-social="instagram" hidden aria-label="إنستجرام" data-i18n-attr="aria-label contact.igAria">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4.5"/><circle cx="12" cy="12" r="3.6"/><circle cx="16.8" cy="7.2" r="1.1" fill="currentColor" stroke="none"/></svg>
+          </a>
+          <a class="social" href="#" data-social="tiktok" hidden aria-label="تيك توك" data-i18n-attr="aria-label contact.ttAria">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 4c.4 2.3 1.9 3.7 4.2 3.9v2.7c-1.6 0-3-.5-4.2-1.4v5.5a5.3 5.3 0 1 1-5.3-5.3c.3 0 .6 0 .9.1v2.8a2.5 2.5 0 1 0 1.7 2.4V4z"/></svg>
+          </a>
+        </div>
       </div>
     </div>
 
@@ -194,6 +244,7 @@
   </footer>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  <script src="main.js" defer></script>
+  <script id="siteConfig" type="application/json" nonce="{{CSP_NONCE}}">{{SITE_CONFIG_JSON}}</script>
+  <script src="main.js?v=20261208" defer></script>
 </body>
 </html>

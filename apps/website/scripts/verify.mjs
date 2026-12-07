@@ -25,16 +25,25 @@ fs.writeFileSync(QR_PATH, await QRCode.toString(`${SITE_URL}/download`, {
 }));
 
 const REQUIRED = [
-  'index.html', 'privacy.html', 'terms.html', 'delete-account.html', '404.html',
+  'index.html', 'privacy.html', 'terms.html', 'delete-account.html', 'links.html', '404.html',
   'styles.css', 'main.js', 'server.mjs', 'package.json', 'railway.json',
   'robots.txt', 'sitemap.xml', 'site.webmanifest',
   'assets/img/logo.png', 'assets/img/hero-480.jpg', 'assets/img/hero-916.jpg',
   'assets/img/og-image.jpg', 'assets/img/favicon.ico', 'assets/img/favicon-32.png',
   'assets/qr-download.svg',
-  'assets/img/apple-touch.png', 'assets/img/icon-192.png', 'assets/img/icon-512.png'
+  'assets/img/apple-touch.png', 'assets/img/icon-192.png', 'assets/img/icon-512.png',
+  'assets/brand/avatar-square.svg', 'assets/brand/avatar-1080.png',
+  'assets/brand/facebook-cover-820x312.png', 'assets/brand/post-1080x1080.png'
 ];
 
-const PAGES = ['index.html', 'privacy.html', 'terms.html', 'delete-account.html', '404.html'];
+const PAGES = ['index.html', 'privacy.html', 'terms.html', 'delete-account.html', 'links.html', '404.html'];
+
+const CLEAN_URLS = {
+  '/privacy': 'privacy.html',
+  '/terms': 'terms.html',
+  '/delete-account': 'delete-account.html',
+  '/links': 'links.html',
+};
 
 const errors = [];
 const warnings = [];
@@ -64,6 +73,8 @@ for (const language of ['ar', 'en']) {
 const runtimeKeys = [
   'download.errorTitle', 'download.errorDesc', 'download.errorHome',
   'screens.eyebrow', 'screens.title', 'screens.imageAlt',
+  'lead.sending', 'lead.success', 'lead.errorValidation', 'lead.errorRate',
+  'lead.errorNetwork', 'lead.errorGeneric',
 ];
 for (const language of ['ar', 'en']) {
   for (const key of runtimeKeys) {
@@ -127,13 +138,41 @@ for (const [page, html] of htmlSources) {
       errors.push(`${page}: missing internal page ${m[1]}`);
     }
   }
+  for (const m of html.matchAll(/\shref="(\/[a-z-]+)(?:[?"#][^"]*)?"/g)) {
+    if (CLEAN_URLS[m[1]] && !fs.existsSync(path.join(ROOT, CLEAN_URLS[m[1]]))) {
+      errors.push(`${page}: missing clean-URL target ${m[1]}`);
+    }
+  }
   if (/\sstyle\s*=/.test(html)) errors.push(`${page}: inline style attribute prevents strict CSP`);
 }
 
 const homeHtml = htmlSources.get('index.html') || '';
 if (!homeHtml.includes('id="faq"')) errors.push('index.html is missing the FAQ section');
-if (/<script(?![^>]*\bsrc=)(?![^>]*type="application\/ld\+json")/i.test(homeHtml)) {
-  errors.push('index.html contains an executable inline script');
+for (const [page, html] of htmlSources) {
+  if (/<script(?![^>]*\bsrc=)(?![^>]*type="application\/ld\+json")(?![^>]*type="application\/json")/i.test(html)) {
+    errors.push(`${page} contains an executable inline script`);
+  }
+}
+for (const page of ['index.html', 'links.html', 'privacy.html', 'terms.html', 'delete-account.html']) {
+  const html = htmlSources.get(page) || '';
+  if (!/<script[^>]*id="siteConfig"[^>]*type="application\/json"[^>]*nonce="\{\{CSP_NONCE\}\}"[^>]*>\{\{SITE_CONFIG_JSON\}\}<\/script>/.test(html)) {
+    errors.push(`${page}: missing nonce-protected siteConfig JSON script`);
+  }
+}
+if ((homeHtml.match(/data-lead-form\b/g) || []).length !== 2) {
+  errors.push('index.html must contain exactly two lead forms');
+}
+if (!/data-lead-type="CLIENT"/.test(homeHtml) || !/data-lead-type="COURIER"/.test(homeHtml)) {
+  errors.push('index.html lead forms must cover CLIENT and COURIER');
+}
+if ((homeHtml.match(/name="honeypot"/g) || []).length !== 2) {
+  errors.push('index.html lead forms must each contain a honeypot field');
+}
+if ((homeHtml.match(/name="consent"[^>]*required/g) || []).length !== 2) {
+  errors.push('index.html lead forms must each require consent');
+}
+if ((homeHtml.match(/href="\/privacy"/g) || []).length < 2) {
+  errors.push('index.html lead forms must link to /privacy');
 }
 const jsonLdBlocks = [];
 for (const match of homeHtml.matchAll(/<script[^>]*type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/gi)) {
@@ -181,10 +220,53 @@ for (const full of walkFiles(ROOT)) {
 
 /* -------------------------------- sitemap -------------------------------- */
 const sitemap = fs.readFileSync(path.join(ROOT, 'sitemap.xml'), 'utf8');
-for (const page of ['index.html', 'privacy.html', 'terms.html', 'delete-account.html']) {
-  const loc = page === 'index.html' ? '/' : `/${page}`;
-  if (!sitemap.includes(`{{SITE_URL}}${loc}`)) {
+for (const loc of ['/', '/privacy', '/terms', '/delete-account']) {
+  if (!sitemap.includes(`{{SITE_URL}}${loc}<`)) {
     errors.push(`sitemap.xml is missing ${loc}`);
+  }
+}
+for (const excluded of ['/links', '/download']) {
+  if (sitemap.includes(`{{SITE_URL}}${excluded}<`)) {
+    errors.push(`sitemap.xml must not list ${excluded}`);
+  }
+}
+const robotsTxt = fs.readFileSync(path.join(ROOT, 'robots.txt'), 'utf8');
+for (const excluded of ['/download', '/links']) {
+  if (!new RegExp(`^Disallow: ${excluded}$`, 'm').test(robotsTxt)) {
+    errors.push(`robots.txt must disallow ${excluded}`);
+  }
+}
+
+/* ------------------------------ image sizes ------------------------------ */
+function imageSize(file) {
+  const buffer = fs.readFileSync(path.join(ROOT, file));
+  if (buffer.toString('latin1', 1, 4) === 'PNG') {
+    return { width: buffer.readUInt32BE(16), height: buffer.readUInt32BE(20) };
+  }
+  if (buffer[0] === 0xFF && buffer[1] === 0xD8) {
+    let offset = 2;
+    while (offset < buffer.length) {
+      if (buffer[offset] !== 0xFF) { offset += 1; continue; }
+      const marker = buffer[offset + 1];
+      const length = buffer.readUInt16BE(offset + 2);
+      if (marker >= 0xC0 && marker <= 0xC3) {
+        return { height: buffer.readUInt16BE(offset + 5), width: buffer.readUInt16BE(offset + 7) };
+      }
+      offset += 2 + length;
+    }
+  }
+  return null;
+}
+const expectedSizes = {
+  'assets/img/og-image.jpg': [1200, 630],
+  'assets/brand/avatar-1080.png': [1080, 1080],
+  'assets/brand/facebook-cover-820x312.png': [820, 312],
+  'assets/brand/post-1080x1080.png': [1080, 1080],
+};
+for (const [file, [width, height]] of Object.entries(expectedSizes)) {
+  const size = fs.existsSync(path.join(ROOT, file)) ? imageSize(file) : null;
+  if (!size || size.width !== width || size.height !== height) {
+    errors.push(`${file}: expected ${width}x${height}, got ${size ? `${size.width}x${size.height}` : 'unreadable'}`);
   }
 }
 
@@ -291,10 +373,35 @@ async function runHttpTests() {
 
     const homePlain = await request(website.port, '/');
     if (!homePlain.body.includes('https://website-check.example/')) errors.push('SITE_URL was not substituted in HTML');
+    if (!homePlain.body.includes('id="siteConfig"') || homePlain.body.includes('{{SITE_CONFIG_JSON}}')) {
+      errors.push('siteConfig JSON was not injected into index.html');
+    }
+    if (!homePlain.body.includes('"apiBaseUrl"')) errors.push('siteConfig is missing apiBaseUrl');
     const robots = await request(website.port, '/robots.txt');
     const sitemapResponse = await request(website.port, '/sitemap.xml');
     if (!robots.body.includes('https://website-check.example/sitemap.xml')) errors.push('SITE_URL was not substituted in robots.txt');
+    if (!/^Disallow: \/download$/m.test(robots.body) || !/^Disallow: \/links$/m.test(robots.body)) errors.push('robots.txt is missing download/links exclusions');
     if (!sitemapResponse.body.includes('https://website-check.example/')) errors.push('SITE_URL was not substituted in sitemap.xml');
+    if (sitemapResponse.body.includes('/links<') || sitemapResponse.body.includes('/download<')) errors.push('sitemap.xml lists /links or /download');
+
+    const cleanPages = {
+      '/privacy': 'data-i18n="doc.privacyTitle"',
+      '/terms': 'data-i18n="doc.termsTitle"',
+      '/delete-account': 'data-i18n="doc.deleteTitle"',
+      '/links': 'class="links-shell"',
+    };
+    for (const [cleanPath, marker] of Object.entries(cleanPages)) {
+      const page = await request(website.port, cleanPath);
+      if (page.status !== 200 || !page.body.includes(marker)) {
+        errors.push(`${cleanPath} did not serve the expected clean page`);
+      }
+      assertSecurityHeaders(page, cleanPath);
+      const pageCsp = page.headers['content-security-policy'] || '';
+      if (pageCsp.includes('connect-src') && !pageCsp.includes(new URL(mock.url).origin)) {
+        errors.push(`${cleanPath}: CSP connect-src does not allow the API origin`);
+      }
+      if (page.body.includes('{{SITE_CONFIG_JSON}}')) errors.push(`${cleanPath}: siteConfig placeholder not replaced`);
+    }
 
     const asset = await request(website.port, '/assets/img/logo.png');
     if (!String(asset.headers['cache-control']).includes('immutable')) errors.push('fixed image asset is not immutable-cached');

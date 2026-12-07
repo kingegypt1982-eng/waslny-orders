@@ -164,13 +164,63 @@
       'contact.emailTitle': 'البريد الإلكتروني',
       'contact.emailHint': 'للاستفسارات وطلبات الدعم والخصوصية',
       'contact.waTitle': 'واتساب',
-      'contact.waBtn': 'رقم الواتساب قريباً',
-      'contact.pendingHint': 'سيتم إضافة الرقم الرسمي لاحقاً',
+      'contact.waBtn': 'تواصل عبر واتساب',
+      'contact.pendingHint': 'يتوفر الرقم عند إضافته من لوحة الإدارة.',
       'contact.socialTitle': 'تابعنا',
-      'contact.socialHint': 'روابط الحسابات الرسمية قريباً',
-      'contact.fbAria': 'فيسبوك — قريباً',
-      'contact.igAria': 'إنستجرام — قريباً',
-      'contact.ttAria': 'تيك توك — قريباً',
+      'contact.socialHint': 'تظهر الحسابات الرسمية عند إضافتها من لوحة الإدارة.',
+      'contact.fbAria': 'فيسبوك',
+      'contact.igAria': 'إنستجرام',
+      'contact.ttAria': 'تيك توك',
+
+      'join.eyebrow': 'اختر طريقك',
+      'join.title': 'ابدأ كعميل أو انضم كمندوب',
+      'join.desc': 'حمّل التطبيق وأكمل التسجيل من داخله، أو اترك بياناتك هنا ليتواصل معك الفريق.',
+      'join.clientsTitle': 'للعملاء',
+      'join.clientsCardTitle': 'اطلب مندوبك من التطبيق',
+      'join.clientsDesc': 'اطلب مندوباً لنقل الأوراق والمستندات والخامات ومستلزمات العمل والمشتريات، وتابع حالة الطلب داخل التطبيق.',
+      'join.clientsF1': 'إنشاء الطلب بتحديد مكان الاستلام والتسليم ووصف الشحنة.',
+      'join.clientsF2': 'متابعة حالة الطلب خطوة بخطوة حتى الاستلام.',
+      'join.clientsF3': 'تذاكر دعم داخل التطبيق عند الحاجة.',
+      'join.clientsCta': 'حمّل التطبيق',
+      'join.couriersTitle': 'للمناديب',
+      'join.couriersCardTitle': 'سجّل كمندوب وارفع مستنداتك',
+      'join.couriersDesc': 'سجّل كمندوب من التطبيق، وارفع مستنداتك، ثم انتظر مراجعة الإدارة قبل تفعيل الحساب.',
+      'join.couriersF1': 'استقبال الطلبات المتاحة أثناء تفعيل حالة التوفر.',
+      'join.couriersF2': 'رفع مستندات الحساب والمركبة من التطبيق.',
+      'join.couriersF3': 'متابعة عمليات المحفظة وسجلها.',
+      'join.couriersCta': 'حمّل وسجّل كمندوب',
+
+      'lead.formTitle': 'اطلب تواصلاً',
+      'lead.formHint': 'اترك بياناتك وسيتواصل معك الفريق. التسجيل النهائي يتم داخل التطبيق.',
+      'lead.name': 'الاسم',
+      'lead.phone': 'رقم الهاتف',
+      'lead.city': 'المدينة',
+      'lead.vehicle': 'نوع المركبة',
+      'lead.vehicleChoose': 'اختر نوع المركبة',
+      'lead.vehicleBike': 'دراجة هوائية',
+      'lead.vehicleMotorcycle': 'دراجة نارية',
+      'lead.vehicleCar': 'سيارة',
+      'lead.vehicleOther': 'أخرى',
+      'lead.notes': 'ملاحظات',
+      'lead.consent': 'أوافق على معالجة بياناتي للتواصل معي وفق',
+      'lead.privacyLink': 'سياسة الخصوصية',
+      'lead.submit': 'إرسال الطلب',
+      'lead.sending': 'جارٍ الإرسال…',
+      'lead.success': 'تم استلام طلبك. سيتواصل معك الفريق قريباً.',
+      'lead.errorValidation': 'راجع البيانات المدخلة وحاول مرة أخرى.',
+      'lead.errorRate': 'عدد المحاولات كبير. حاول مرة أخرى بعد قليل.',
+      'lead.errorNetwork': 'تعذر الاتصال بالخادم. تحقق من الإنترنت وحاول مرة أخرى.',
+      'lead.errorGeneric': 'تعذر إرسال الطلب. حاول مرة أخرى.',
+
+      'links.title': 'وصلني أوردر',
+      'links.desc': 'توصيل الأوراق والخامات ومستلزمات العمل والمشتريات داخل مصر.',
+      'links.download': 'تحميل التطبيق',
+      'links.courier': 'انضم كمندوب',
+      'links.courierDesc': 'سجّل من التطبيق وارفع مستنداتك لمراجعة الإدارة.',
+      'links.whatsapp': 'تواصل عبر واتساب',
+      'links.email': 'راسلنا بالبريد',
+      'meta.titleLinks': 'وصلني أوردر | روابط التحميل والتواصل',
+      'meta.descLinks': 'روابط تحميل تطبيق وصلني أوردر، والانضمام كمندوب، وحسابات التواصل الرسمية.',
 
       'footer.desc': 'خدمة توصيل ونقل الأوراق والخامات ومستلزمات العمل والمشتريات، تربط العملاء بالمندوبين داخل مصر.',
       'footer.colSections': 'الأقسام',
@@ -180,15 +230,16 @@
       'footer.privacy': 'سياسة الخصوصية',
       'footer.terms': 'شروط الاستخدام',
       'footer.delete': 'حذف الحساب',
+      'footer.links': 'روابط سريعة',
       'footer.colContact': 'التواصل',
-      'footer.wa': 'واتساب: قريباً',
+      'footer.wa': 'واتساب',
       'footer.rights': '© 2026 وصلني أوردر — جميع الحقوق محفوظة.',
       'footer.country': 'صُنع في مصر 🇪🇬',
 
       'doc.backHome': 'الصفحة الرئيسية',
       'doc.privacyEyebrow': 'الخصوصية والبيانات',
       'doc.privacyTitle': 'سياسة الخصوصية',
-      'doc.privacyLede': 'توضح هذه الصفحة البيانات التي يعالجها تطبيق وصلني لتشغيل خدمات توصيل الطلبات والشحنات في مصر، والجهات التقنية التي تتعامل معها.',
+      'doc.privacyLede': 'توضح هذه الصفحة البيانات التي يعالجها تطبيق وصلني وموقعنا لتشغيل خدمات توصيل الطلبات والشحنات في مصر، والجهات التقنية التي تتعامل معها.',
       'doc.deleteTitle': 'طلب حذف الحساب والبيانات',
       'doc.deleteLede': 'إذا أردت إغلاق حسابك أو طلب حذف بياناتك المرتبطة به، أرسل طلباً إلى بريد الدعم الخاص بنا من البريد الإلكتروني المسجل في التطبيق.',
       'doc.deleteStepsTitle': 'خطوات الطلب',
@@ -197,8 +248,8 @@
       'doc.deleteLinksTitle': 'صلات ذات صلة',
       'doc.termsEyebrow': 'الشروط والأحكام',
       'doc.termsTitle': 'شروط الاستخدام',
-      'doc.termsLede': 'توضح هذه الصفحة كيف تعمل خدمة وصلني أوردر، وما الذي يُطلب منك عند استخدام التطبيق بصفتك عميلاً أو مندوباً.',
-      'doc.updated': 'آخر تحديث: 28 نوفمبر 2026',
+      'doc.termsLede': 'توضح هذه الصفحة كيف تعمل خدمة وصلني أوردر وموقعها، وما الذي يُطلب منك عند استخدام التطبيق بصفتك عميلاً أو مندوباً.',
+      'doc.updated': 'آخر تحديث: 6 ديسمبر 2026',
       'doc.langAr': 'العربية',
 
       'e404.title': 'الصفحة غير موجودة',
@@ -358,13 +409,63 @@
       'contact.emailTitle': 'Email',
       'contact.emailHint': 'For enquiries, support and privacy requests',
       'contact.waTitle': 'WhatsApp',
-      'contact.waBtn': 'WhatsApp number coming soon',
-      'contact.pendingHint': 'The official number will be added later',
+      'contact.waBtn': 'Contact us on WhatsApp',
+      'contact.pendingHint': 'The number appears once it is set in the admin panel.',
       'contact.socialTitle': 'Follow us',
-      'contact.socialHint': 'Official account links coming soon',
-      'contact.fbAria': 'Facebook — coming soon',
-      'contact.igAria': 'Instagram — coming soon',
-      'contact.ttAria': 'TikTok — coming soon',
+      'contact.socialHint': 'Official accounts appear once they are set in the admin panel.',
+      'contact.fbAria': 'Facebook',
+      'contact.igAria': 'Instagram',
+      'contact.ttAria': 'TikTok',
+
+      'join.eyebrow': 'Choose your path',
+      'join.title': 'Start as a customer or join as a courier',
+      'join.desc': 'Download the app and finish registration inside it, or leave your details here and the team will reach out.',
+      'join.clientsTitle': 'For customers',
+      'join.clientsCardTitle': 'Request your courier in the app',
+      'join.clientsDesc': 'Request a courier to move documents, materials, work supplies and purchases, and follow the order inside the app.',
+      'join.clientsF1': 'Create an order with a pickup point, a drop-off point and a shipment description.',
+      'join.clientsF2': 'Follow the order status step by step until it is received.',
+      'join.clientsF3': 'Support tickets inside the app when needed.',
+      'join.clientsCta': 'Download the app',
+      'join.couriersTitle': 'For couriers',
+      'join.couriersCardTitle': 'Register as a courier and upload your documents',
+      'join.couriersDesc': 'Register as a courier in the app, upload your documents, then wait for admin review before the account is activated.',
+      'join.couriersF1': 'Receive available requests while your availability is on.',
+      'join.couriersF2': 'Upload account and vehicle documents from the app.',
+      'join.couriersF3': 'Follow your wallet transactions and history.',
+      'join.couriersCta': 'Download and register',
+
+      'lead.formTitle': 'Request a callback',
+      'lead.formHint': 'Leave your details and the team will contact you. Final registration happens inside the app.',
+      'lead.name': 'Name',
+      'lead.phone': 'Phone number',
+      'lead.city': 'City',
+      'lead.vehicle': 'Vehicle type',
+      'lead.vehicleChoose': 'Choose a vehicle type',
+      'lead.vehicleBike': 'Bicycle',
+      'lead.vehicleMotorcycle': 'Motorcycle',
+      'lead.vehicleCar': 'Car',
+      'lead.vehicleOther': 'Other',
+      'lead.notes': 'Notes',
+      'lead.consent': 'I agree to my details being used to contact me under the',
+      'lead.privacyLink': 'privacy policy',
+      'lead.submit': 'Send request',
+      'lead.sending': 'Sending…',
+      'lead.success': 'Your request was received. The team will contact you soon.',
+      'lead.errorValidation': 'Please check the entered details and try again.',
+      'lead.errorRate': 'Too many attempts. Please try again shortly.',
+      'lead.errorNetwork': 'Could not reach the server. Check your connection and try again.',
+      'lead.errorGeneric': 'The request could not be sent. Please try again.',
+
+      'links.title': 'Waslny Orders',
+      'links.desc': 'Delivery of documents, materials, work supplies and purchases across Egypt.',
+      'links.download': 'Download the app',
+      'links.courier': 'Join as a courier',
+      'links.courierDesc': 'Register in the app and upload your documents for admin review.',
+      'links.whatsapp': 'Contact us on WhatsApp',
+      'links.email': 'Email us',
+      'meta.titleLinks': 'Waslny Orders | Download and contact links',
+      'meta.descLinks': 'Download links for the Waslny Orders app, courier registration and official social accounts.',
 
       'footer.desc': 'A delivery service moving documents, raw materials, work supplies and purchases, connecting customers with couriers across Egypt.',
       'footer.colSections': 'Sections',
@@ -374,15 +475,16 @@
       'footer.privacy': 'Privacy Policy',
       'footer.terms': 'Terms of Use',
       'footer.delete': 'Delete Account',
+      'footer.links': 'Quick links',
       'footer.colContact': 'Contact',
-      'footer.wa': 'WhatsApp: coming soon',
+      'footer.wa': 'WhatsApp',
       'footer.rights': '© 2026 Waslny Orders — All rights reserved.',
       'footer.country': 'Made in Egypt 🇪🇬',
 
       'doc.backHome': 'Home page',
       'doc.privacyEyebrow': 'Privacy & Data',
       'doc.privacyTitle': 'Privacy Policy',
-      'doc.privacyLede': 'This page explains the data processed by the Waslny app to run delivery services in Egypt, and the technical providers involved.',
+      'doc.privacyLede': 'This page explains the data processed by the Waslny app and website to run delivery services in Egypt, and the technical providers involved.',
       'doc.deleteTitle': 'Delete your account and data',
       'doc.deleteLede': 'To close your account or request deletion of its data, email our support address from the email registered in the app.',
       'doc.deleteStepsTitle': 'How to request deletion',
@@ -391,8 +493,8 @@
       'doc.deleteLinksTitle': 'Related links',
       'doc.termsEyebrow': 'Terms & Conditions',
       'doc.termsTitle': 'Terms of Use',
-      'doc.termsLede': 'This page explains how the Waslny Orders service works and what is expected of you when you use the app as a customer or a courier.',
-      'doc.updated': 'Last updated: 28 November 2026',
+      'doc.termsLede': 'This page explains how the Waslny Orders service and website work, and what is expected of you when you use the app as a customer or a courier.',
+      'doc.updated': 'Last updated: 6 December 2026',
       'doc.langAr': 'العربية',
 
       'e404.title': 'Page not found',
@@ -418,6 +520,16 @@
 
   const readStoredLang = () => (store.get() === 'en' ? 'en' : DEFAULT_LANG);
 
+  /** Social/SEO metadata keys for the current document. */
+  function pageMetaKeys() {
+    const page = location.pathname.replace(/\/+$/, '').replace(/\.html$/, '');
+    if (page.endsWith('/privacy')) return ['meta.titlePrivacy', 'meta.descPrivacy'];
+    if (page.endsWith('/terms')) return ['meta.titleTerms', 'meta.descTerms'];
+    if (page.endsWith('/delete-account')) return ['meta.titleDelete', 'meta.descDelete'];
+    if (page.endsWith('/links')) return ['meta.titleLinks', 'meta.descLinks'];
+    return ['meta.title', 'meta.description'];
+  }
+
   /* ---------------------------- language switch -------------------------- */
   function applyLang(lang) {
     const dict = DICT[lang] || DICT[DEFAULT_LANG];
@@ -440,12 +552,15 @@
       }
     });
 
-    // Social meta tags follow the active language.
-    setMeta('property', 'og:title', dict['meta.title']);
-    setMeta('property', 'og:description', dict['meta.description']);
-    setMeta('name', 'twitter:title', dict['meta.title']);
-    setMeta('name', 'twitter:description', dict['meta.description']);
-    setMeta('name', 'description', dict['meta.description']);
+    // Social meta tags follow the active language and the current page.
+    const [titleKey, descriptionKey] = pageMetaKeys();
+    const pageTitle = dict[titleKey] || dict['meta.title'];
+    const pageDescription = dict[descriptionKey] || dict['meta.description'];
+    setMeta('property', 'og:title', pageTitle);
+    setMeta('property', 'og:description', pageDescription);
+    setMeta('name', 'twitter:title', pageTitle);
+    setMeta('name', 'twitter:description', pageDescription);
+    setMeta('name', 'description', pageDescription);
     updateFaqJsonLd(dict);
 
     $$('[data-lang-opt]').forEach((el) => {
@@ -581,6 +696,9 @@
   }
 
   function initScreenshots() {
+    // Optional gallery: only probe for assets when a page opts in with
+    // [data-screens-gallery]. Probing unconditionally creates console 404 noise.
+    if (!document.querySelector('[data-screens-gallery]')) return;
     const candidates = Array.from({ length: 8 }, (_, index) => {
       const number = String(index + 1).padStart(2, '0');
       return ['png', 'jpg', 'webp'].map((extension) => `assets/screens/screen-${number}.${extension}`);
@@ -648,6 +766,185 @@
     });
   }
 
+  /* ------------------------- site config & links ------------------------ */
+  function readSiteConfig() {
+    const el = $('#siteConfig');
+    if (!el) return { apiBaseUrl: '', settings: {} };
+    try {
+      const parsed = JSON.parse(el.textContent || '{}');
+      return {
+        apiBaseUrl: typeof parsed.apiBaseUrl === 'string'
+          ? parsed.apiBaseUrl.replace(/\/+$/, '')
+          : '',
+        settings: parsed.settings && typeof parsed.settings === 'object' ? parsed.settings : {}
+      };
+    } catch (_) {
+      return { apiBaseUrl: '', settings: {} };
+    }
+  }
+
+  function isHttpsUrl(value) {
+    try {
+      return new URL(value).protocol === 'https:';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function initSiteLinks() {
+    const config = readSiteConfig();
+    const settings = config.settings;
+    const socialUrls = [];
+
+    $$('[data-social]').forEach((el) => {
+      const key = el.getAttribute('data-social');
+      const url = settings[`${key}Url`];
+      if (!url || !isHttpsUrl(url)) {
+        el.hidden = true;
+        return;
+      }
+      el.hidden = false;
+      el.setAttribute('href', url);
+      el.setAttribute('target', '_blank');
+      el.setAttribute('rel', 'noopener noreferrer');
+      socialUrls.push(url);
+    });
+
+    const whatsappNumber = String(settings.whatsappNumber || '').replace(/\D/g, '');
+    $$('[data-whatsapp]').forEach((el) => {
+      if (whatsappNumber.length < 8 || whatsappNumber.length > 15) {
+        el.hidden = true;
+        return;
+      }
+      el.hidden = false;
+      el.setAttribute('href', `https://wa.me/${whatsappNumber}`);
+      el.setAttribute('target', '_blank');
+      el.setAttribute('rel', 'noopener noreferrer');
+    });
+
+    const supportEmail = typeof settings.supportEmail === 'string' ? settings.supportEmail.trim() : '';
+    if (supportEmail) {
+      $$('[data-support-email]').forEach((el) => {
+        el.setAttribute('href', `mailto:${supportEmail}`);
+      });
+      $$('[data-support-email-text]').forEach((el) => {
+        el.textContent = supportEmail;
+      });
+    }
+
+    if (socialUrls.length) {
+      $$('script[type="application/ld+json"]').forEach((script) => {
+        try {
+          const schema = JSON.parse(script.textContent || '{}');
+          if (schema['@type'] !== 'Organization') return;
+          schema.sameAs = [...new Set([...(schema.sameAs || []), ...socialUrls])];
+          script.textContent = JSON.stringify(schema);
+        } catch (_) { /* leave malformed JSON-LD alone */ }
+      });
+    }
+  }
+
+  /* ------------------------------ lead forms ---------------------------- */
+  function initLeadForms() {
+    const forms = $$('form[data-lead-form]');
+    if (!forms.length) return;
+    const config = readSiteConfig();
+    const dict = () => DICT[currentLang()];
+
+    forms.forEach((form) => {
+      const status = form.querySelector('.lead-status');
+      const button = form.querySelector('button[type="submit"]');
+
+      const setStatus = (key, state) => {
+        if (!status) return;
+        status.textContent = key ? dict()[key] : '';
+        status.dataset.state = state || '';
+      };
+
+      const finish = () => {
+        form.dataset.submitting = 'false';
+        form.removeAttribute('aria-busy');
+        if (button) {
+          button.disabled = false;
+          button.textContent = dict()['lead.submit'];
+        }
+      };
+
+      form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        if (form.dataset.submitting === 'true') return;
+
+        const data = new FormData(form);
+        const type = form.getAttribute('data-lead-type');
+        if (!type || data.get('consent') !== 'on') {
+          setStatus('lead.errorValidation', 'error');
+          return;
+        }
+        if (!config.apiBaseUrl) {
+          setStatus('lead.errorNetwork', 'error');
+          return;
+        }
+
+        const payload = {
+          type,
+          name: String(data.get('name') || '').trim(),
+          phone: String(data.get('phone') || '').trim(),
+          city: String(data.get('city') || '').trim(),
+          notes: String(data.get('notes') || '').trim(),
+          consent: true,
+          honeypot: String(data.get('honeypot') || '').trim()
+        };
+        const vehicleType = String(data.get('vehicleType') || '').trim();
+        if (type === 'COURIER' && vehicleType) payload.vehicleType = vehicleType;
+
+        form.dataset.submitting = 'true';
+        form.setAttribute('aria-busy', 'true');
+        if (button) {
+          button.disabled = true;
+          button.textContent = dict()['lead.sending'];
+        }
+        setStatus('lead.sending', 'pending');
+
+        try {
+          const response = await fetch(`${config.apiBaseUrl}/public/leads`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+
+          if (response.status === 429) {
+            setStatus('lead.errorRate', 'error');
+          } else if (!response.ok) {
+            let message = '';
+            if (response.status === 400) {
+              try {
+                const body = await response.json();
+                message = Array.isArray(body?.message) ? body.message[0] : body?.message;
+              } catch (_) { /* ignore malformed error body */ }
+            }
+            const arabicMessage = typeof message === 'string' && /[\u0600-\u06FF]/.test(message);
+            if (arabicMessage && status) {
+              status.textContent = message;
+              status.dataset.state = 'error';
+            } else {
+              setStatus(
+                response.status === 400 ? 'lead.errorValidation' : 'lead.errorGeneric',
+                'error'
+              );
+            }
+          } else {
+            form.reset();
+            setStatus('lead.success', 'success');
+          }
+        } catch (_) {
+          setStatus('lead.errorNetwork', 'error');
+        } finally {
+          finish();
+        }
+      });
+    });
+  }
+
   /* -------------------------------- boot -------------------------------- */
   function init() {
     applyLang(readStoredLang());
@@ -657,6 +954,8 @@
     initReveal();
     initScreenshots();
     initComingSoon();
+    initSiteLinks();
+    initLeadForms();
 
     const toggle = $('#langToggle');
     if (toggle) toggle.addEventListener('click', toggleLang);

@@ -21,12 +21,28 @@ const HOST = process.env.HOST || '0.0.0.0';
 const PLACEHOLDER_ORIGIN = 'https://waslny-orders.up.railway.app';
 const SITE_URL = (process.env.SITE_URL || PLACEHOLDER_ORIGIN).replace(/\/+$/, '');
 const API_BASE_URL = (process.env.API_BASE_URL || '').replace(/\/+$/, '');
+let API_ORIGIN = '';
+try {
+  if (API_BASE_URL) API_ORIGIN = new URL(API_BASE_URL).origin;
+} catch {
+  API_ORIGIN = '';
+}
 const DOWNLOAD_ALLOWED_HOSTS = (process.env.DOWNLOAD_ALLOWED_HOSTS || '')
   .split(',')
   .map((host) => host.trim().toLowerCase())
   .filter(Boolean);
 const DOWNLOAD_CACHE_MS = 60_000;
+const SITE_SETTINGS_CACHE_MS = 60_000;
+const DOWNLOAD_SOURCES = new Set(['facebook', 'instagram', 'tiktok', 'qr', 'site']);
+const CLEAN_URLS = {
+  '/privacy': '/privacy.html',
+  '/terms': '/terms.html',
+  '/delete-account': '/delete-account.html',
+  '/links': '/links.html',
+};
 let downloadCache = null;
+let siteSettingsCache = null;
+let siteSettingsLastGood = null;
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -63,12 +79,19 @@ function cacheFor(urlPath, ext) {
   return CACHE.asset;
 }
 
-function securityHeaders(req, res, nonce = '') {
+function securityHeaders(req, res, nonce = '', includeCsp = true) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Permissions-Policy', 'camera=(), geolocation=(), microphone=(), payment=()');
-  res.setHeader('Content-Security-Policy', `default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; script-src 'self' 'nonce-${nonce}'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-src 'none'; form-action 'self'`);
+  const connectSrc = ["'self'", API_ORIGIN].filter(Boolean).join(' ');
+  // CSP only applies to documents. Non-document responses use a policy
+  // without a nonce, and sitemap.xml skips CSP entirely because Chrome's XML
+  // viewer injects inline styles that a strict policy would block.
+  if (includeCsp) {
+    const scriptSrc = nonce ? `'self' 'nonce-${nonce}'` : `'self'`;
+    res.setHeader('Content-Security-Policy', `default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; script-src ${scriptSrc}; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src ${connectSrc}; frame-src 'none'; form-action 'self'`);
+  }
   const forwardedProto = (req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
   if (req.socket?.encrypted || forwardedProto === 'https') {
     res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
@@ -102,14 +125,9 @@ async function readSafe(urlPath) {
 }
 
 function isAllowedDownloadHost(hostname) {
-  const host = hostname.toLowerCase();
-  return DOWNLOAD_ALLOWED_HOSTS.some((entry) => {
-    if (entry.startsWith('*.')) {
-      const suffix = entry.slice(1);
-      return host.endsWith(suffix) && host !== suffix.slice(1);
-    }
-    return host === entry;
-  });
+  // Exact host match only. Wildcards are not accepted so a typo in the
+  // environment variable cannot silently trust an unexpected subdomain.
+  return DOWNLOAD_ALLOWED_HOSTS.includes(hostname.toLowerCase());
 }
 
 function validateDownloadUrl(value) {
@@ -149,9 +167,68 @@ async function fetchDownloadUrl() {
   }
 }
 
+const PUBLIC_SETTINGS_FIELDS = [
+  'facebookUrl', 'instagramUrl', 'tiktokUrl', 'whatsappNumber', 'supportEmail',
+];
+
+function sanitizeSettings(raw) {
+  if (!raw || typeof raw !== 'object') return {};
+  const result = {};
+  for (const field of PUBLIC_SETTINGS_FIELDS) {
+    const value = raw[field];
+    if (typeof value === 'string' && value.trim()) result[field] = value.trim();
+  }
+  return result;
+}
+
+/**
+ * Public site settings, cached for 60 seconds. A failed API call keeps the
+ * last successful snapshot so contact links never disappear for a visitor.
+ */
+async function fetchSiteSettings() {
+  if (!API_BASE_URL) return {};
+  const now = Date.now();
+  if (siteSettingsCache && siteSettingsCache.expiresAt > now) {
+    return siteSettingsCache.data;
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 5000);
+  try {
+    const response = await fetch(`${API_BASE_URL}/public/site-settings`, {
+      headers: { accept: 'application/json' },
+      signal: controller.signal,
+    });
+    if (!response.ok) throw new Error('site settings unavailable');
+    const data = sanitizeSettings(await response.json());
+    siteSettingsLastGood = data;
+    siteSettingsCache = { data, expiresAt: now + SITE_SETTINGS_CACHE_MS };
+    return data;
+  } catch {
+    return siteSettingsLastGood || {};
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+function escapeJsonForHtml(value) {
+  return JSON.stringify(value).replace(/[<>&\u2028\u2029]/g, (char) => {
+    if (char === '<') return '\\u003c';
+    if (char === '>') return '\\u003e';
+    if (char === '&') return '\\u0026';
+    if (char === '\u2028') return '\\u2028';
+    return '\\u2029';
+  });
+}
+
+async function buildSiteConfigJson() {
+  const settings = await fetchSiteSettings();
+  return escapeJsonForHtml({ apiBaseUrl: API_BASE_URL, settings });
+}
+
 function sendDownloadUnavailable(req, res, headOnly, nonce) {
   securityHeaders(req, res, nonce);
-  const body = Buffer.from(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title data-i18n="download.errorTitle">تعذر تحميل التطبيق</title><link rel="stylesheet" href="/styles.css"></head><body><main class="download-error"><h1 data-i18n="download.errorTitle">تعذر تحميل التطبيق حاليًا</h1><p data-i18n="download.errorDesc">التنزيل غير متاح مؤقتًا. حاول مرة أخرى لاحقًا.</p><a class="btn btn-primary" href="/" data-i18n="download.errorHome">العودة إلى الصفحة الرئيسية</a><script src="/main.js" defer></script></main></body></html>`);
+  const body = Buffer.from(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title data-i18n="download.errorTitle">تعذر تحميل التطبيق</title><link rel="icon" href="/assets/img/favicon.ico" sizes="any"><link rel="stylesheet" href="/styles.css"></head><body><main class="download-error"><h1 data-i18n="download.errorTitle">تعذر تحميل التطبيق حاليًا</h1><p data-i18n="download.errorDesc">التنزيل غير متاح مؤقتًا. حاول مرة أخرى لاحقًا.</p><a class="btn btn-primary" href="/" data-i18n="download.errorHome">العودة إلى الصفحة الرئيسية</a><script src="/main.js" defer></script></main></body></html>`);
   send(res, 503, {
     'Content-Type': 'text/html; charset=utf-8',
     'Cache-Control': 'no-store',
@@ -174,7 +251,14 @@ async function serveFile(req, res, filePath, headOnly, status = 200) {
   if (TEXTUAL.has(ext)) body = rewriteSiteUrl(body);
   const nonce = ext === '.html' ? randomBytes(18).toString('base64') : '';
   if (nonce) body = Buffer.from(body.toString('utf8').replaceAll('{{CSP_NONCE}}', nonce), 'utf8');
-  securityHeaders(req, res, nonce);
+  if (ext === '.html' && body.includes('{{SITE_CONFIG_JSON}}')) {
+    const config = await buildSiteConfigJson();
+    body = Buffer.from(body.toString('utf8').replaceAll('{{SITE_CONFIG_JSON}}', config), 'utf8');
+  }
+  // CSP only governs documents. Chrome's built-in XML viewer injects inline
+  // styles into sitemap.xml, so sending a strict policy with it only produces
+  // console violations for a file humans never read in the browser.
+  securityHeaders(req, res, nonce, ext !== '.xml');
 
   const headers = {
     'Content-Type': type,
@@ -209,7 +293,7 @@ const server = http.createServer(async (req, res) => {
 
   try {
     const url = req.url || '/';
-    const pathname = url.split('?')[0];
+    let pathname = url.split('?')[0];
 
     if (pathname === '/download') {
       const nonce = randomBytes(18).toString('base64');
@@ -217,6 +301,7 @@ const server = http.createServer(async (req, res) => {
       const downloadUrl = await fetchDownloadUrl();
       if (!downloadUrl) {
         sendDownloadUnavailable(req, res, headOnly, nonce);
+        logDownload(downloadSource(url), 'unavailable');
         log(req, res, pathname, started);
         return;
       }
@@ -227,6 +312,7 @@ const server = http.createServer(async (req, res) => {
         'Pragma': 'no-cache',
         'Content-Length': '0',
       }, '', headOnly);
+      logDownload(downloadSource(url), 'redirect');
       log(req, res, pathname, started);
       return;
     }
@@ -242,6 +328,13 @@ const server = http.createServer(async (req, res) => {
       }, body, headOnly);
       return;
     }
+
+    // Browsers and crawlers still probe /favicon.ico directly.
+    if (pathname === '/favicon.ico') pathname = '/assets/img/favicon.ico';
+
+    // Clean, extension-less legal and bio URLs. The `.html` files stay
+    // reachable for old links, but canonical URLs use the clean form.
+    if (CLEAN_URLS[pathname]) pathname = CLEAN_URLS[pathname];
 
     let target = await readSafe(pathname);
     if (!target) {
@@ -288,6 +381,25 @@ const server = http.createServer(async (req, res) => {
 
 function log(req, res, pathname, started) {
   console.log(`${req.method} ${pathname} ${res.statusCode} ${Date.now() - started}ms`);
+}
+
+function downloadSource(requestUrl) {
+  try {
+    const source = (new URL(requestUrl, 'http://localhost').searchParams.get('src') || '').toLowerCase();
+    return DOWNLOAD_SOURCES.has(source) ? source : 'other';
+  } catch {
+    return 'other';
+  }
+}
+
+/** One line per download attempt. No IP, no cookies, no analytics. */
+function logDownload(src, result) {
+  console.log(JSON.stringify({
+    time: new Date().toISOString(),
+    event: 'download',
+    src,
+    result,
+  }));
 }
 
 server.listen(PORT, HOST, () => {
