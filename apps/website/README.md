@@ -64,7 +64,7 @@ npm run build:images
 |---|---|---|
 | `PORT` | تلقائي | يوفّره Railway؛ الخادم يستخدمه تلقائياً |
 | `SITE_URL` | موصى به | أصل الموقع العام، مثل `https://example.com`. يبني canonical وOpen Graph و`robots.txt` و`sitemap.xml` |
-| `DOWNLOAD_QR_URL` | اختياري | رابط APK المباشر الذي يفتحه رمز QR. الافتراضي هو رابط Supabase الحالي؛ غيّره عند تغيير ملف التطبيق |
+| `DOWNLOAD_QR_URL` | اختياري | رابط APK المباشر الذي يفتحه رمز QR. لازم ينتهي بـ `?download=waslny-orders.apk` عشان المتصفح ينزّل الملف مباشرة بدون فتح صفحة. الافتراضي هو رابط Supabase الحالي؛ غيّره عند تغيير ملف التطبيق |
 | `API_BASE_URL` | مطلوب | عنوان API العام، مثل `https://waslny-orders-production.up.railway.app/api/v1` (لاحظ `waslny` بدون ألف بعد الواو). يُستخدم لمسار `/download` ولنموذج الانضمام، ويظهر في `siteConfig` داخل الصفحة |
 | `DOWNLOAD_ALLOWED_HOSTS` | مطلوب لمسار `/download` | مضيفات HTTPS مسموح بها مفصولة بفاصلة، مثل `files.example.com,*.supabase.co` |
 | `PROMO_VIDEO_URL` | اختياري | رابط فيديو تعريفي HTTPS على مضيف مسموح. عند تركه فارغاً لا يظهر قسم الفيديو |
@@ -76,7 +76,8 @@ npm run build:images
 
 1. بعد شراء الدومين: أضفه في Railway (Settings → Networking → Custom Domain) وفعّل HTTPS.
 2. اضبط `SITE_URL` على الرابط الرسمي ثم أعد النشر؛ يعاد بناء canonical/OG/sitemap/robots تلقائيًا.
-   رمز QR يفتح رابط APK المباشر المضبوط في `DOWNLOAD_QR_URL` ويُعاد بناؤه أثناء البناء.
+   رمز QR يفتح رابط APK المباشر المضبوط في `DOWNLOAD_QR_URL` ويُعاد بناؤه أثناء البناء؛
+   ووجود `?download=waslny-orders.apk` يخلّي المتصفح ينزّل الملف فورًا بدون فتح صفحة.
 3. أنشئ حساباً في **Google Search Console**، تحقق ملكية الدومين، ثم أرسل `sitemap.xml`.
 4. لا يُدّعى أن الموقع مفهرس قبل إتمام هذه الخطوات فعلياً.
 
