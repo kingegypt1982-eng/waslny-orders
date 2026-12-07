@@ -40,29 +40,18 @@
       'brand.name': 'وصلني أوردر',
 
       'nav.home': 'الرئيسية',
-      'nav.services': 'خدماتنا',
-      'nav.how': 'كيف تعمل الخدمة؟',
+      'nav.benefits': 'المزايا',
+      'nav.how': 'كيف يعمل؟',
       'nav.couriers': 'للمندوبين',
       'nav.faq': 'الأسئلة الشائعة',
-      'nav.contact': 'تواصل معنا',
-      'nav.download': 'تحميل التطبيق',
 
-      'hero.eyebrow': 'خدمة توصيل متعددة الأغراض في مصر',
-      'hero.title': 'احتياجاتك توصل بسهولة وأمان',
-      'hero.desc': 'مع وصلني أوردر، اطلب مندوبك لنقل الأوراق والخامات والمستلزمات وطلباتك من مكان إلى آخر بسهولة.',
-      'hero.cta1': 'اطلب توصيل',
-      'hero.cta2': 'انضم كمندوب',
-      'hero.ctaDownload': 'تحميل التطبيق',
-      'hero.chip1': 'متابعة الطلب حتى الاستلام',
-      'hero.chip2': 'تتبع حالة الطلب خطوة بخطوة',
-      'hero.chip3': 'دعم وتذاكر داخل التطبيق',
-      'hero.imageAlt': 'مندوب وصلني أوردر على دراجة نارية يحمل حقيبة التوصيل في المدينة',
-      'hero.badge1': 'قبل المندوب طلبك',
-      'hero.badge2': 'في الطريق إلى التسليم',
+      'hero.eyebrow': 'توصيل متعدد الأغراض في مصر',
+      'hero.title': 'أرسل أي شيء… ويصل بأمان',
+      'hero.desc': 'وصلني أوردر يوصّل الأوراق والمستندات والخامات والمستلزمات والمشتريات عبر مندوبين موثّقين، مع متابعة مباشرة لكل طلب.',
+      'hero.ctaDownload': 'حمّل التطبيق',
+      'hero.ctaNote': 'متاح لأندرويد — تحميل مباشر من الموقع',
+      'hero.badge1': 'تتبع مباشر لحالة الطلب',
 
-      'services.eyebrow': 'خدماتنا',
-      'services.title': 'نوصل ما تحتاجه من مكان إلى آخر',
-      'services.desc': 'أربع فئات تغطي احتياجات العمل والمشاريع والطلبات الشخصية، ينفذها مندوبون عبر التطبيق.',
       'services.s1.title': 'توصيل الأوراق والمستندات',
       'services.s1.desc': 'نقل العقود والمستندات والمعاملات بين المكاتب والأماكن بوضوح وتتبّع كامل.',
       'services.s2.title': 'نقل الخامات',
@@ -72,33 +61,19 @@
       'services.s4.title': 'نقل المشتريات والطلبات',
       'services.s4.desc': 'استلم مشترياتك وطلباتك من أي مكان آخر في المدينة عبر مندوب يوصلك بها إلى بابك.',
 
-      'how.eyebrow': 'كيف تعمل الخدمة؟',
-      'how.title': 'أربع خطوات من الطلب إلى الاستلام',
-      'how.desc': 'نفس النظام يجمع العميل والمندوب في تطبيق واحد، تسجّل فيه بحسب دورك.',
-      'how.s1.title': 'افتح التطبيق',
-      'how.s1.desc': 'سجّل دخولك كعميل أو كمندوب في ثوانٍ وابدأ.',
-      'how.s2.title': 'حدد مكان الاستلام والتسليم',
-      'how.s2.desc': 'أضف نقطة الاستلام ونقطة التسليم ووصف الشحنة وفئتها.',
-      'how.s3.title': 'استقبل قبول المندوب للطلب',
-      'how.s3.desc': 'يصل طلبك للمندوبين المتاحين ويقبله منهم واحد لتنفيذها.',
-      'how.s4.title': 'تابع عملية التوصيل حتى الاستلام',
-      'how.s4.desc': 'شاهد حالة الطلب وموقع المندوب حتى وصول الشحنة لمستلمها.',
+      'how.eyebrow': 'كيف يعمل؟',
+      'how.title': 'ثلاث خطوات فقط',
+      'how.desc': 'من الطلب إلى الاستلام، كل شيء واضح وسريع داخل التطبيق.',
+      'how.s1.title': 'اطلب من التطبيق',
+      'how.s1.desc': 'سجّل دخولك وحدد نقطة الاستلام والتسليم ووصف الشحنة.',
+      'how.s2.title': 'تابع حالة الطلب',
+      'how.s2.desc': 'اعرف متى يقبل المندوب الطلب وتتابع رحلته لحظة بلحظة.',
+      'how.s3.title': 'استلم بأمان',
+      'how.s3.desc': 'أكّد التسليم وقيّم تجربتك من داخل التطبيق.',
 
-      'benefits.eyebrow': 'مميزات العملاء',
-      'benefits.title': 'كل ما تحتاجه لمتابعة طلبك',
-      'benefits.desc': 'مزايا موجودة داخل تطبيق وصلني أوردر اليوم، لا وعوداً لاحقة.',
-      'benefits.b1.title': 'سهولة إنشاء الطلب',
-      'benefits.b1.desc': 'نموذج واضح: نقطة الاستلام والتسليم، وصف الشحنة، الفئة، وبيانات المستلم.',
-      'benefits.b2.title': 'متابعة الطلب',
-      'benefits.b2.desc': 'شاشة تتبع تعرض حالة الطلب وأحداثها خطوة بخطوة حتى التسليم.',
-      'benefits.b3.title': 'معرفة حالة المندوب',
-      'benefits.b3.desc': 'تعرف متى قبل المندوب الطلب ووصل إلى مكان الاستلام وتحرك حتى التسليم.',
-      'benefits.b4.title': 'تفاصيل الرحلة والتسليم',
-      'benefits.b4.desc': 'تراجع حالة الطلب وحالة المندوب وتأكيدات التسليم من شاشة واحدة، دون معلومات دفع للعملاء غير مؤكدة.',
-      'benefits.b5.title': 'سهولة التواصل',
-      'benefits.b5.desc': 'محادثة مرتبطة بالطلب عند تفعيلها، وتذاكر دعم يتابعها فريق الإدارة.',
-      'benefits.imageAlt': 'مندوب وصلني أوردر ينفّذ طلب توصيل في المدينة',
-      'benefits.badge': 'تتبع الطلب حتى الاستلام',
+      'benefits.eyebrow': 'لماذا وصلني أوردر؟',
+      'benefits.title': 'كل ما تحتاجه في مكان واحد',
+      'benefits.desc': 'توصيل المستندات والخامات والمستلزمات والمشتريات، مع متابعة واضحة لكل طلب داخل التطبيق.',
 
       'couriers.eyebrow': 'للمندوبين',
       'couriers.title': 'انضم إلى فريق وصلني أوردر',
@@ -106,38 +81,15 @@
       'couriers.p1': 'استقبل الطلبات المتاحة من موقعك',
       'couriers.p2': 'تحكّم في حالة التوفر من التطبيق',
       'couriers.p3': 'تابع عمليات محفظتك بشفافية',
-      'couriers.cta': 'انضم كمندوب',
       'couriers.note': 'تتم مراجعة طلبات الانضمام من فريق الإدارة قبل تفعيل حساب المندوب.',
-      'couriers.stepsEyebrow': 'خطوات الانضمام كمندوب',
-      'couriers.stepsTitle': 'من التسجيل إلى مراجعة الحساب',
-      'couriers.step1Title': 'حمّل التطبيق',
-      'couriers.step1Desc': 'ثبّت التطبيق واختر إنشاء حساب بمهمة مندوب.',
-      'couriers.step2Title': 'اختر مندوب عند التسجيل',
-      'couriers.step2Desc': 'أدخل بيانات الحساب والمركبة الأساسية المطلوبة في النموذج.',
-      'couriers.step3Title': 'ارفع المستندات المطلوبة',
-      'couriers.step3Desc': 'وجه وظهر الرقم القومي، صورة شخصية، وجه وظهر رخصة القيادة، رخصة المركبة وجهًا وظهرًا، وصورة الموتوسيكل عند الطلب. أدخل رقم الرخصة ورقم اللوحة وبيانات المركبة.',
-      'couriers.step4Title': 'تراجَع من الإدارة',
-      'couriers.step4Desc': 'تراجع الإدارة بياناتك ومستنداتك، وقد تطلب استكمالها أو تعديلها قبل التفعيل.',
-      'couriers.step5Title': 'ابدأ بعد تفعيل الحساب',
-      'couriers.step5Desc': 'عند الموافقة، يمكنك استخدام شاشة المندوب واستقبال الطلبات المتاحة وفق شروط التطبيق.',
 
-      'download.eyebrow': 'تحميل التطبيق',
-      'download.title': 'حمّل وصلني أوردر وابدأ التوصيل',
-      'download.desc': 'تطبيق واحد للعميل والمندوب. نعمل على إتاحة التطبيق عبر Google Play في أقرب وقت.',
-      'download.badgeSmall': 'قريباً على',
-      'download.badgeBig': 'Google Play',
-      'download.mainButton': 'تحميل التطبيق لأندرويد',
-      'download.note': 'بعد التحميل، قد يعرض جهازك تنبيهات الحماية؛ أكمل فقط إذا تعرفت على التطبيق والملف.',
-      'download.install1': 'السماح بالتثبيت من هذا المصدر.',
-      'download.install2': 'فتح ملف التثبيت الذي تم تحميله على الجهاز.',
-      'download.install3': 'اتّباع تنبيه Google Play Protect إن ظهر، والتحقق قبل المتابعة.',
-      'download.qrAlt': 'رمز QR لفتح رابط تحميل تطبيق وصلني أوردر',
-      'download.qrCaption': 'امسح الرمز لفتح رابط التحميل',
+      'download.cta': 'حمّل التطبيق',
       'download.errorTitle': 'تعذر تحميل التطبيق حاليًا',
       'download.errorDesc': 'التنزيل غير متاح مؤقتًا. حاول مرة أخرى لاحقًا.',
       'download.errorHome': 'العودة إلى الصفحة الرئيسية',
       'screens.eyebrow': 'من داخل التطبيق',
-      'screens.title': 'لقطات من التطبيق',
+      'screens.title': 'واجهة بسيطة لكل طلب',
+      'screens.desc': 'لقطات حقيقية من تطبيق وصلني أوردر.',
       'screens.imageAlt': 'لقطة شاشة من تطبيق وصلني أوردر',
       'video.eyebrow': 'فيديو تعريفي',
       'video.title': 'شاهد وصلني أوردر أثناء العمل',
@@ -163,37 +115,10 @@
       'faq.q7': 'ما مستندات المندوب المطلوبة؟',
       'faq.a7': 'تشمل وجه وظهر بطاقة الرقم القومي، صورة شخصية، وجه وظهر رخصة القيادة، ومستند المركبة من الوجهين، مع صورة للموتوسيكل عند طلبها.',
 
-      'contact.eyebrow': 'تواصل معنا',
-      'contact.title': 'نسعد بسؤالك أو ملاحظتك',
-      'contact.desc': 'اختر الطريقة الأنسب للتواصل مع فريق وصلني أوردر.',
-      'contact.emailTitle': 'البريد الإلكتروني',
-      'contact.emailHint': 'للاستفسارات وطلبات الدعم والخصوصية',
-      'contact.waTitle': 'واتساب',
-      'contact.waBtn': 'تواصل عبر واتساب',
-      'contact.pendingHint': 'يتوفر الرقم عند إضافته من لوحة الإدارة.',
-      'contact.socialTitle': 'تابعنا',
-      'contact.socialHint': 'تظهر الحسابات الرسمية عند إضافتها من لوحة الإدارة.',
       'contact.fbAria': 'فيسبوك',
       'contact.igAria': 'إنستجرام',
       'contact.ttAria': 'تيك توك',
 
-      'join.eyebrow': 'اختر طريقك',
-      'join.title': 'ابدأ كعميل أو انضم كمندوب',
-      'join.desc': 'حمّل التطبيق وأكمل التسجيل من داخله، أو اترك بياناتك هنا ليتواصل معك الفريق.',
-      'join.clientsTitle': 'للعملاء',
-      'join.clientsCardTitle': 'اطلب مندوبك من التطبيق',
-      'join.clientsDesc': 'اطلب مندوباً لنقل الأوراق والمستندات والخامات ومستلزمات العمل والمشتريات، وتابع حالة الطلب داخل التطبيق.',
-      'join.clientsF1': 'إنشاء الطلب بتحديد مكان الاستلام والتسليم ووصف الشحنة.',
-      'join.clientsF2': 'متابعة حالة الطلب خطوة بخطوة حتى الاستلام.',
-      'join.clientsF3': 'تذاكر دعم داخل التطبيق عند الحاجة.',
-      'join.clientsCta': 'حمّل التطبيق',
-      'join.couriersTitle': 'للمناديب',
-      'join.couriersCardTitle': 'سجّل كمندوب وارفع مستنداتك',
-      'join.couriersDesc': 'سجّل كمندوب من التطبيق، وارفع مستنداتك، ثم انتظر مراجعة الإدارة قبل تفعيل الحساب.',
-      'join.couriersF1': 'استقبال الطلبات المتاحة أثناء تفعيل حالة التوفر.',
-      'join.couriersF2': 'رفع مستندات الحساب والمركبة من التطبيق.',
-      'join.couriersF3': 'متابعة عمليات المحفظة وسجلها.',
-      'join.couriersCta': 'حمّل وسجّل كمندوب',
 
       'lead.formTitle': 'اطلب تواصلاً',
       'lead.formHint': 'اترك بياناتك وسيتواصل معك الفريق. التسجيل النهائي يتم داخل التطبيق.',
@@ -229,7 +154,6 @@
 
       'footer.desc': 'خدمة توصيل ونقل الأوراق والخامات ومستلزمات العمل والمشتريات، تربط العملاء بالمندوبين داخل مصر.',
       'footer.colSections': 'الأقسام',
-      'footer.benefits': 'مميزات العملاء',
       'footer.download': 'تحميل التطبيق',
       'footer.colLegal': 'قانوني',
       'footer.privacy': 'سياسة الخصوصية',
@@ -290,29 +214,18 @@
       'brand.name': 'Waslny Orders',
 
       'nav.home': 'Home',
-      'nav.services': 'Our Services',
+      'nav.benefits': 'Benefits',
       'nav.how': 'How It Works',
       'nav.couriers': 'For Couriers',
       'nav.faq': 'FAQ',
-      'nav.download': 'Download App',
-      'nav.contact': 'Contact Us',
 
-      'hero.eyebrow': 'Multi-purpose delivery service in Egypt',
-      'hero.title': 'Your deliveries arrive safely and easily',
-      'hero.desc': 'With Waslny Orders, request a courier to move your documents, materials, supplies and orders from one place to another with ease.',
-      'hero.cta1': 'Request a Delivery',
-      'hero.cta2': 'Join as a Courier',
-      'hero.ctaDownload': 'Download App',
-      'hero.chip1': 'Track your order until it is received',
-      'hero.chip2': 'Track order status step by step',
-      'hero.chip3': 'Support and tickets inside the app',
-      'hero.imageAlt': 'A Waslny Orders courier riding a motorbike with a delivery bag in the city',
-      'hero.badge1': 'The courier accepted your order',
-      'hero.badge2': 'On the way to delivery',
+      'hero.eyebrow': 'Multi-purpose delivery in Egypt',
+      'hero.title': 'Send anything… it arrives safely',
+      'hero.desc': 'Waslny Orders delivers documents, materials, supplies and purchases through verified couriers, with live tracking for every order.',
+      'hero.ctaDownload': 'Download the app',
+      'hero.ctaNote': 'Available on Android — direct download from the site',
+      'hero.badge1': 'Live order tracking',
 
-      'services.eyebrow': 'Our Services',
-      'services.title': 'We move what you need, anywhere',
-      'services.desc': 'Four categories covering business, project and personal needs, carried out by couriers through the app.',
       'services.s1.title': 'Documents & Paperwork',
       'services.s1.desc': 'Move contracts, documents and transactions between offices and locations with clarity and full tracking.',
       'services.s2.title': 'Raw Materials',
@@ -323,32 +236,18 @@
       'services.s4.desc': 'Collect your purchases and orders from anywhere else in the city with a courier who brings them to your door.',
 
       'how.eyebrow': 'How It Works',
-      'how.title': 'Four steps from request to receipt',
-      'how.desc': 'One system brings the customer and the courier together in a single app — you sign up for your role.',
-      'how.s1.title': 'Open the app',
-      'how.s1.desc': 'Sign in as a customer or a courier in seconds and start.',
-      'how.s2.title': 'Set pickup and drop-off',
-      'how.s2.desc': 'Add the pickup point, the drop-off point, the shipment description and its category.',
-      'how.s3.title': 'Wait for the courier to accept',
-      'how.s3.desc': 'Your request reaches the available couriers and one of them accepts it.',
-      'how.s4.title': 'Follow it until it is received',
-      'how.s4.desc': 'Watch the order status and the courier location until the shipment reaches its recipient.',
+      'how.title': 'Three simple steps',
+      'how.desc': 'From request to receipt, everything is clear and fast inside the app.',
+      'how.s1.title': 'Request in the app',
+      'how.s1.desc': 'Sign in, set the pickup and drop-off points, and describe the shipment.',
+      'how.s2.title': 'Track your order',
+      'how.s2.desc': 'See when a courier accepts the request and follow the trip in real time.',
+      'how.s3.title': 'Receive safely',
+      'how.s3.desc': 'Confirm delivery and rate your experience inside the app.',
 
-      'benefits.eyebrow': 'Customer Benefits',
-      'benefits.title': 'Everything you need to follow your order',
-      'benefits.desc': 'Features that exist inside the Waslny Orders app today, not promises for later.',
-      'benefits.b1.title': 'Easy order creation',
-      'benefits.b1.desc': 'A clear form: pickup and drop-off points, shipment description, category and recipient details.',
-      'benefits.b2.title': 'Order tracking',
-      'benefits.b2.desc': 'A tracking screen showing the order status and events step by step until delivery.',
-      'benefits.b3.title': 'Know the courier status',
-      'benefits.b3.desc': 'See when the courier accepted the order, reached pickup and moved toward delivery.',
-      'benefits.b4.title': 'Trip and delivery details',
-      'benefits.b4.desc': 'Review the order and courier status and delivery confirmations in one place; no unconfirmed customer-payment claim is made.',
-      'benefits.b5.title': 'Easy communication',
-      'benefits.b5.desc': 'Order-linked chat when it is enabled, plus support tickets handled by the admin team.',
-      'benefits.imageAlt': 'A Waslny Orders courier carrying out a delivery in the city',
-      'benefits.badge': 'Track the order until it is received',
+      'benefits.eyebrow': 'Why Waslny Orders?',
+      'benefits.title': 'Everything you need in one place',
+      'benefits.desc': 'Documents, materials, supplies and purchases — with clear tracking for every order inside the app.',
 
       'couriers.eyebrow': 'For Couriers',
       'couriers.title': 'Join the Waslny Orders team',
@@ -356,38 +255,15 @@
       'couriers.p1': 'Accept requests available near you',
       'couriers.p2': 'Control your availability from the app',
       'couriers.p3': 'Follow your wallet transactions transparently',
-      'couriers.cta': 'Join as a Courier',
       'couriers.note': 'Joining requests are reviewed by the admin team before a courier account is activated.',
-      'couriers.stepsEyebrow': 'Courier joining steps',
-      'couriers.stepsTitle': 'From registration to account review',
-      'couriers.step1Title': 'Download the app',
-      'couriers.step1Desc': 'Install the app and choose to create a courier account.',
-      'couriers.step2Title': 'Choose courier at registration',
-      'couriers.step2Desc': 'Enter the account and basic vehicle details required by the form.',
-      'couriers.step3Title': 'Upload the required documents',
-      'couriers.step3Desc': 'Front and back of the national ID, a personal photo, front and back of the driving licence, front and back of the vehicle registration, and a motorbike photo when required. Enter the licence number, plate number and vehicle details.',
-      'couriers.step4Title': 'Wait for admin review',
-      'couriers.step4Desc': 'The admin team reviews your details and documents and may ask you to complete or correct them before activation.',
-      'couriers.step5Title': 'Start after approval',
-      'couriers.step5Desc': 'Once approved, use the courier screen and receive available requests according to the app policies.',
 
-      'download.eyebrow': 'Get the App',
-      'download.title': 'Download Waslny Orders and start delivering',
-      'download.desc': 'One app for the customer and the courier. We are working on making it available on Google Play soon.',
-      'download.badgeSmall': 'Coming soon to',
-      'download.badgeBig': 'Google Play',
-      'download.mainButton': 'Download the Android App',
-      'download.note': 'Your device may show a protection warning after download; continue only if you recognize the app and file.',
-      'download.install1': 'Allow installation from this source.',
-      'download.install2': 'Open the downloaded installation file on your device.',
-      'download.install3': 'Follow the Google Play Protect prompt if it appears and verify before continuing.',
-      'download.qrAlt': 'QR code that opens the Waslny Orders app download link',
-      'download.qrCaption': 'Scan the code to open the download link',
+      'download.cta': 'Download the app',
       'download.errorTitle': 'The app cannot be downloaded right now',
       'download.errorDesc': 'The download is temporarily unavailable. Please try again later.',
       'download.errorHome': 'Return to the home page',
       'screens.eyebrow': 'Inside the app',
-      'screens.title': 'App screenshots',
+      'screens.title': 'A simple interface for every order',
+      'screens.desc': 'Real screenshots from the Waslny Orders app.',
       'screens.imageAlt': 'Screenshot from the Waslny Orders app',
       'video.eyebrow': 'Promo video',
       'video.title': 'See Waslny Orders in action',
@@ -413,37 +289,10 @@
       'faq.q7': 'Which documents does a courier need?',
       'faq.a7': 'They include both sides of the national ID, a personal photo, both sides of the driving licence and vehicle registration, and a motorbike photo when requested.',
 
-      'contact.eyebrow': 'Contact Us',
-      'contact.title': 'We are happy to hear from you',
-      'contact.desc': 'Choose the way that suits you to reach the Waslny Orders team.',
-      'contact.emailTitle': 'Email',
-      'contact.emailHint': 'For enquiries, support and privacy requests',
-      'contact.waTitle': 'WhatsApp',
-      'contact.waBtn': 'Contact us on WhatsApp',
-      'contact.pendingHint': 'The number appears once it is set in the admin panel.',
-      'contact.socialTitle': 'Follow us',
-      'contact.socialHint': 'Official accounts appear once they are set in the admin panel.',
       'contact.fbAria': 'Facebook',
       'contact.igAria': 'Instagram',
       'contact.ttAria': 'TikTok',
 
-      'join.eyebrow': 'Choose your path',
-      'join.title': 'Start as a customer or join as a courier',
-      'join.desc': 'Download the app and finish registration inside it, or leave your details here and the team will reach out.',
-      'join.clientsTitle': 'For customers',
-      'join.clientsCardTitle': 'Request your courier in the app',
-      'join.clientsDesc': 'Request a courier to move documents, materials, work supplies and purchases, and follow the order inside the app.',
-      'join.clientsF1': 'Create an order with a pickup point, a drop-off point and a shipment description.',
-      'join.clientsF2': 'Follow the order status step by step until it is received.',
-      'join.clientsF3': 'Support tickets inside the app when needed.',
-      'join.clientsCta': 'Download the app',
-      'join.couriersTitle': 'For couriers',
-      'join.couriersCardTitle': 'Register as a courier and upload your documents',
-      'join.couriersDesc': 'Register as a courier in the app, upload your documents, then wait for admin review before the account is activated.',
-      'join.couriersF1': 'Receive available requests while your availability is on.',
-      'join.couriersF2': 'Upload account and vehicle documents from the app.',
-      'join.couriersF3': 'Follow your wallet transactions and history.',
-      'join.couriersCta': 'Download and register',
 
       'lead.formTitle': 'Request a callback',
       'lead.formHint': 'Leave your details and the team will contact you. Final registration happens inside the app.',
@@ -479,7 +328,6 @@
 
       'footer.desc': 'A delivery service moving documents, raw materials, work supplies and purchases, connecting customers with couriers across Egypt.',
       'footer.colSections': 'Sections',
-      'footer.benefits': 'Customer benefits',
       'footer.download': 'Get the app',
       'footer.colLegal': 'Legal',
       'footer.privacy': 'Privacy Policy',
@@ -718,35 +566,30 @@
   function initScreenshots() {
     // The server builds the manifest from the files that actually exist, so
     // the page never probes for missing screenshots or renders broken cards.
+    // The static App Showcase section supplies the heading and the gallery;
+    // this function only fills that gallery and never adds another CTA.
+    const gallery = $('#screensGallery');
+    if (!gallery) return;
     const manifest = readJsonScript('screensJson');
     if (!Array.isArray(manifest) || !manifest.length) return;
+    // The hero already shows two real screenshots; keep the showcase free of
+    // repeats so the same image never appears twice on the page.
+    const heroSources = new Set($$('[data-app-shot]').map((image) => {
+      try {
+        return new URL(image.getAttribute('src'), location.href).pathname;
+      } catch (_) {
+        return '';
+      }
+    }));
     const shots = manifest.filter((shot) => shot
       && typeof shot.src === 'string'
       && shot.src.startsWith('/assets/screens/')
       && Number(shot.width) > 0
-      && Number(shot.height) > 0);
+      && Number(shot.height) > 0
+      && !heroSources.has(shot.src));
     if (!shots.length) return;
 
-    const section = document.createElement('section');
-    section.className = 'app-screens section section-soft';
-    section.id = 'app-screens';
-    section.setAttribute('aria-labelledby', 'screensTitle');
-    const container = document.createElement('div');
-    container.className = 'container';
-    const header = document.createElement('header');
-    header.className = 'section-head';
-    const eyebrow = document.createElement('p');
-    eyebrow.className = 'eyebrow';
-    eyebrow.dataset.i18n = 'screens.eyebrow';
-    const title = document.createElement('h2');
-    title.id = 'screensTitle';
-    title.dataset.i18n = 'screens.title';
-    header.append(eyebrow, title);
-    const gallery = document.createElement('div');
-    gallery.className = 'screens-gallery';
-    container.append(header, gallery);
-    section.append(container);
-
+    const fragment = document.createDocumentFragment();
     for (const shot of shots) {
       const image = document.createElement('img');
       image.src = shot.src;
@@ -755,19 +598,22 @@
       image.loading = 'lazy';
       image.decoding = 'async';
       image.dataset.i18nAttr = 'alt screens.imageAlt';
+      const frame = document.createElement('div');
+      frame.className = 'screen-frame';
+      frame.append(image);
       const figure = document.createElement('figure');
-      figure.append(image);
-      gallery.append(figure);
+      figure.className = 'screen-card';
+      figure.append(frame);
+      fragment.append(figure);
     }
-    const faq = $('#faq');
-    if (faq) faq.before(section);
-    else $('main')?.append(section);
+    gallery.replaceChildren(fragment);
     applyLang(DICT[currentLang()]);
   }
 
   function initPromoVideo() {
     // Optional video: rendered only when the server supplied an approved,
-    // validated HTTPS URL. The poster is a local, self-hosted image.
+    // validated HTTPS URL. The poster is a local, self-hosted image. The block
+    // lives inside the App Showcase so the page keeps its six-section flow.
     const config = readJsonScript('promoVideoJson');
     const url = config && typeof config.url === 'string' ? config.url : '';
     if (!url) return;
@@ -779,12 +625,10 @@
     }
     if (parsed.protocol !== 'https:') return;
 
-    const section = document.createElement('section');
-    section.className = 'app-video section';
-    section.id = 'app-video';
-    section.setAttribute('aria-labelledby', 'videoTitle');
-    const container = document.createElement('div');
-    container.className = 'container';
+    const block = document.createElement('div');
+    block.className = 'app-video-block';
+    block.id = 'app-video';
+    block.setAttribute('aria-labelledby', 'videoTitle');
     const header = document.createElement('header');
     header.className = 'section-head';
     const eyebrow = document.createElement('p');
@@ -819,12 +663,16 @@
     fallback.dataset.i18n = 'video.fallback';
     video.append(source, fallback);
     figure.append(video);
-    container.append(header, figure);
-    section.append(container);
+    block.append(header, figure);
 
-    const faq = $('#faq');
-    if (faq) faq.before(section);
-    else $('main')?.append(section);
+    const showcaseContainer = $('#app-screens .container');
+    if (showcaseContainer) {
+      showcaseContainer.append(block);
+    } else {
+      const faq = $('#faq');
+      if (faq) faq.before(block);
+      else $('main')?.append(block);
+    }
     applyLang(DICT[currentLang()]);
   }
 
