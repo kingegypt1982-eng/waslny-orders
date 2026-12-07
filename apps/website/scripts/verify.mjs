@@ -10,6 +10,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import QRCode from 'qrcode';
+import { DOWNLOAD_QR_URL } from './qr-target.mjs';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const PLACEHOLDER = 'https://waslny-orders.up.railway.app';
@@ -19,7 +20,7 @@ const PROMO_VIDEO_URL = 'https://nqgfnwsildzmzoadwhii.supabase.co/storage/v1/obj
 const SCREEN_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp']);
 
 fs.mkdirSync(path.dirname(QR_PATH), { recursive: true });
-fs.writeFileSync(QR_PATH, await QRCode.toString(`${SITE_URL}/download`, {
+fs.writeFileSync(QR_PATH, await QRCode.toString(DOWNLOAD_QR_URL, {
   type: 'svg',
   errorCorrectionLevel: 'Q',
   margin: 2,
