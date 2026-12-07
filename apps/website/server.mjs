@@ -1,9 +1,10 @@
 /* ==========================================================================
-   Waslny Orders — static file server (zero dependencies)
+   Waslny Orders — static file server (qrcode is the only runtime dependency)
    - Serves the landing page on the PORT provided by Railway (0.0.0.0)
    - Gzip for text assets, sensible cache headers, security headers
    - /robots.txt and /sitemap.xml are rewritten to the SITE_URL variable
    - Serves 404.html with a real 404 status code
+   - /qr.svg generates a dynamic QR code pointing to the download URL
    ========================================================================== */
 import http from 'node:http';
 import fs from 'node:fs';
@@ -12,6 +13,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { default as QRCode } from 'qrcode';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
@@ -20,6 +22,8 @@ const HOST = process.env.HOST || '0.0.0.0';
 /** Placeholder origin written in the HTML/SEO files — replaced at runtime. */
 const PLACEHOLDER_ORIGIN = 'https://waslny-orders.up.railway.app';
 const SITE_URL = (process.env.SITE_URL || PLACEHOLDER_ORIGIN).replace(/\/+$/, '');
+/** QR is only meaningful for a real public HTTPS site, never for the placeholder. */
+const QR_ENABLED = SITE_URL !== PLACEHOLDER_ORIGIN && /^https:\/\//i.test(SITE_URL);
 const API_BASE_URL = (process.env.API_BASE_URL || '').replace(/\/+$/, '');
 let API_ORIGIN = '';
 try {
@@ -50,6 +54,7 @@ let downloadCache = null;
 let siteSettingsCache = null;
 let siteSettingsLastGood = null;
 let screenshotManifestCache = null;
+let qrSvgCache = null;
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -287,12 +292,18 @@ async function fetchSiteSettings() {
       headers: { accept: 'application/json' },
       signal: controller.signal,
     });
-    if (!response.ok) throw new Error('site settings unavailable');
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const data = sanitizeSettings(await response.json());
     siteSettingsLastGood = data;
     siteSettingsCache = { data, expiresAt: now + SITE_SETTINGS_CACHE_MS };
     return data;
-  } catch {
+  } catch (error) {
+    const reason = error instanceof Error
+      ? (error.name === 'AbortError' ? 'timeout' : error.message)
+      : 'unknown';
+    console.warn(
+      `[site-settings] fetch failed (${reason}); serving ${siteSettingsLastGood ? 'last successful snapshot' : 'empty settings'}`,
+    );
     return siteSettingsLastGood || {};
   } finally {
     clearTimeout(timeout);
@@ -312,7 +323,7 @@ function escapeJsonForHtml(value) {
 async function buildSiteConfigJson() {
   const settings = await fetchSiteSettings();
   const promoVideo = JSON.parse(buildPromoVideoJson());
-  return escapeJsonForHtml({ apiBaseUrl: API_BASE_URL, settings, promoVideo });
+  return escapeJsonForHtml({ apiBaseUrl: API_BASE_URL, qrEnabled: QR_ENABLED, settings, promoVideo });
 }
 
 function sendDownloadUnavailable(req, res, headOnly, nonce) {
@@ -422,6 +433,33 @@ const server = http.createServer(async (req, res) => {
         'Cache-Control': 'no-store',
         'Content-Length': body.length
       }, body, headOnly);
+      return;
+    }
+
+    // Dynamic QR code for download - only when SITE_URL is a real https origin.
+    if (pathname === '/qr.svg') {
+      if (!QR_ENABLED) {
+        securityHeaders(req, res);
+        send(res, 404, { 'Content-Type': 'text/plain; charset=utf-8' }, 'Not Found', headOnly);
+        log(req, res, pathname, started);
+        return;
+      }
+      if (!qrSvgCache) {
+        qrSvgCache = await QRCode.toString(`${SITE_URL}/download?src=qr`, {
+          type: 'svg',
+          errorCorrectionLevel: 'Q',
+          margin: 2,
+          color: { dark: '#071B2D', light: '#FFFFFF' },
+        });
+      }
+      securityHeaders(req, res);
+      const body = Buffer.from(qrSvgCache, 'utf8');
+      send(res, 200, {
+        'Content-Type': 'image/svg+xml',
+        'Cache-Control': 'public, max-age=86400',
+        'Content-Length': body.length
+      }, body, headOnly);
+      log(req, res, pathname, started);
       return;
     }
 

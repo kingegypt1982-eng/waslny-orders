@@ -2,7 +2,7 @@
   "name": "waslny-website",
   "version": "1.0.0",
   "private": true,
-  "description": "Waslny Orders landing page — static HTML/CSS/JS served by a zero-dependency Node server.",
+  "description": "Waslny Orders landing page — static HTML/CSS/JS served by a small Node server with qrcode for the download QR.",
   "type": "module",
   "engines": {
     "node": ">=22 <23"
@@ -12,7 +12,7 @@
     "check": "node scripts/generate-download-qr.mjs && node scripts/verify.mjs",
     "build:images": "powershell -ExecutionPolicy Bypass -File tools/build-images.ps1"
   },
-  "devDependencies": {
+  "dependencies": {
     "qrcode": "^1.5.4"
   }
 }

@@ -557,6 +557,44 @@ section[id], .footer-contact { scroll-margin-top: calc(var(--header-h) + 18px); 
 }
 .app-video-fallback { padding: 24px; text-align: center; color: var(--muted); }
 
+/* --------------------------- QR showcase ------------------------------- */
+.qr-showcase {
+  margin-top: clamp(32px, 4vw, 52px);
+  padding-top: clamp(24px, 3vw, 40px);
+  border-top: 1px solid var(--line);
+  text-align: center;
+}
+.qr-frame {
+  display: inline-block;
+  padding: 16px;
+  background: var(--white);
+  border: 6px solid var(--white);
+  border-radius: 20px;
+  box-shadow: var(--shadow);
+  margin-bottom: 16px;
+}
+.qr-code {
+  width: 160px;
+  height: 160px;
+}
+.qr-note {
+  margin-bottom: 12px;
+  font-size: .9rem;
+  color: var(--muted);
+}
+.qr-download-link {
+  font-size: .82rem;
+  color: var(--green-ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.qr-download-link:hover { color: var(--navy); }
+
+/* Hide QR on small screens */
+@media (max-width: 1080px) {
+  .qr-showcase { display: none; }
+}
+
 /* ------------------------------- cards ---------------------------------- */
 .cards-4 {
   display: grid;

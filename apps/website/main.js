@@ -115,6 +115,9 @@
       'faq.q7': 'ما مستندات المندوب المطلوبة؟',
       'faq.a7': 'تشمل وجه وظهر بطاقة الرقم القومي، صورة شخصية، وجه وظهر رخصة القيادة، ومستند المركبة من الوجهين، مع صورة للموتوسيكل عند طلبها.',
 
+      'qr.note': 'امسح للتحميل',
+      'qr.alt': 'رمز QR لتحميل تطبيق وصلني أوردر',
+      'qr.alternateText': 'رابط لتحميل صورة كود QR للطباعة',
       'contact.fbAria': 'فيسبوك',
       'contact.igAria': 'إنستجرام',
       'contact.ttAria': 'تيك توك',
@@ -289,6 +292,9 @@
       'faq.q7': 'Which documents does a courier need?',
       'faq.a7': 'They include both sides of the national ID, a personal photo, both sides of the driving licence and vehicle registration, and a motorbike photo when requested.',
 
+      'qr.note': 'Scan to download',
+      'qr.alt': 'QR code to download the Waslny Orders app',
+      'qr.alternateText': 'Link to download the QR code image for printing',
       'contact.fbAria': 'Facebook',
       'contact.igAria': 'Instagram',
       'contact.ttAria': 'TikTok',
@@ -686,20 +692,35 @@
     });
   }
 
+  /* ----------------------------- dynamic QR ------------------------------ */
+  function initQr() {
+    const showcase = $('#qrShowcase');
+    if (!showcase) return;
+    const { qrEnabled } = readSiteConfig();
+    showcase.hidden = qrEnabled !== true;
+    const image = showcase.querySelector('img');
+    if (image) {
+      image.addEventListener('error', () => {
+        showcase.hidden = true;
+      }, { once: true });
+    }
+  }
+
   /* ------------------------- site config & links ------------------------ */
   function readSiteConfig() {
     const el = $('#siteConfig');
-    if (!el) return { apiBaseUrl: '', settings: {} };
+    if (!el) return { apiBaseUrl: '', qrEnabled: false, settings: {} };
     try {
       const parsed = JSON.parse(el.textContent || '{}');
       return {
         apiBaseUrl: typeof parsed.apiBaseUrl === 'string'
           ? parsed.apiBaseUrl.replace(/\/+$/, '')
           : '',
+        qrEnabled: parsed.qrEnabled === true,
         settings: parsed.settings && typeof parsed.settings === 'object' ? parsed.settings : {}
       };
     } catch (_) {
-      return { apiBaseUrl: '', settings: {} };
+      return { apiBaseUrl: '', qrEnabled: false, settings: {} };
     }
   }
 
@@ -726,7 +747,7 @@
       el.hidden = false;
       el.setAttribute('href', url);
       el.setAttribute('target', '_blank');
-      el.setAttribute('rel', 'noopener noreferrer');
+      el.setAttribute('rel', 'noopener noreferrer me');
       socialUrls.push(url);
     });
 
@@ -739,7 +760,7 @@
       el.hidden = false;
       el.setAttribute('href', `https://wa.me/${whatsappNumber}`);
       el.setAttribute('target', '_blank');
-      el.setAttribute('rel', 'noopener noreferrer');
+      el.setAttribute('rel', 'noopener noreferrer me');
     });
 
     const supportEmail = typeof settings.supportEmail === 'string' ? settings.supportEmail.trim() : '';
@@ -875,6 +896,7 @@
     initScreenshots();
     initPromoVideo();
     initComingSoon();
+    initQr();
     initSiteLinks();
     initLeadForms();
 

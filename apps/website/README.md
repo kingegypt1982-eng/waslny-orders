@@ -1,7 +1,8 @@
 # Waslny Orders — Landing Page (apps/website)
 
 صفحة مستقلة لمشروع **وصلني أوردر | Waslny Orders**، مبنية بـ HTML/CSS/JS خالص
-ويقدّمها خادم Node بلا اعتماديات وقت التشغيل. أداة `qrcode` devDependency فقط لتوليد SVG أثناء الفحص والبناء.
+ويقدّمها خادم Node خفيف. الاعتمادية الوحيدة وقت التشغيل هي `qrcode` المطلوبة لتوليد `/qr.svg`،
+وتُستخدم أيضاً أثناء الفحص والبناء.
 
 الخدمة منفصلة عن قاعدة بيانات الـ Backend. يستدعي الخادم فقط endpoint العام
 `GET {API_BASE_URL}/app/version` داخل `/download`، ويتحقق من مضيف رابط الملف قبل التحويل.
@@ -21,7 +22,7 @@
 | `robots.txt` / `sitemap.xml` / `site.webmanifest` | ملفات SEO وPWA |
 | `assets/img/*` | الصور المشتقة من أصول التطبيق (شعار + صورة المندوب + OG + أيقونات) |
 | `railway.json` | إعدادات بناء وتشغيل الخدمة على Railway |
-| `package.json` | لا dependencies وقت التشغيل؛ `qrcode` للتطوير والفحص فقط |
+| `package.json` | `qrcode` هي الاعتمادية الوحيدة وقت التشغيل (لتوليد `/qr.svg`) وتُستخدم أيضاً في الفحص |
 | `scripts/verify.mjs` | فحص الملفات، i18n، JSON-LD، QR، الروابط والرؤوس والمسارات محليًا |
 | `tools/build-images.ps1` | أداة إعادة توليد الصور من `apps/mobile/assets` |
 
@@ -63,8 +64,8 @@ npm run build:images
 | المتغير | مطلوب؟ | الوصف |
 |---|---|---|
 | `PORT` | تلقائي | يوفّره Railway؛ الخادم يستخدمه تلقائياً |
-| `SITE_URL` | موصى به | أصل الموقع العام، مثل `https://example.com`. يبني canonical وOpen Graph و`robots.txt` و`sitemap.xml` |
-| `DOWNLOAD_QR_URL` | اختياري | رابط APK المباشر الذي يفتحه رمز QR. لازم ينتهي بـ `?download=waslny-orders.apk` عشان المتصفح ينزّل الملف مباشرة بدون فتح صفحة. الافتراضي هو رابط Supabase الحالي؛ غيّره عند تغيير ملف التطبيق |
+| `SITE_URL` | موصى به | أصل الموقع العام، مثل `https://example.com`، ويجب أن يكون HTTPS لتفعيل `/qr.svg`. يبني canonical وOpen Graph و`robots.txt` و`sitemap.xml` |
+| `DOWNLOAD_QR_URL` | اختياري | رابط APK المباشر المستخدم فقط في الصورة الثابتة `assets/qr-download.svg` للاستخدام الخارجي. لا يغيّر رمز QR المعروض في الصفحة، فهو يتبع `${SITE_URL}/download?src=qr`. الافتراضي هو رابط Supabase الحالي |
 | `API_BASE_URL` | مطلوب | عنوان API العام، مثل `https://waslny-orders-production.up.railway.app/api/v1` (لاحظ `waslny` بدون ألف بعد الواو). يُستخدم لمسار `/download` ولنموذج الانضمام، ويظهر في `siteConfig` داخل الصفحة |
 | `DOWNLOAD_ALLOWED_HOSTS` | مطلوب لمسار `/download` | مضيفات HTTPS مسموح بها مفصولة بفاصلة، مثل `files.example.com,*.supabase.co` |
 | `PROMO_VIDEO_URL` | اختياري | رابط فيديو تعريفي HTTPS على مضيف مسموح. عند تركه فارغاً لا يظهر قسم الفيديو |
@@ -76,8 +77,8 @@ npm run build:images
 
 1. بعد شراء الدومين: أضفه في Railway (Settings → Networking → Custom Domain) وفعّل HTTPS.
 2. اضبط `SITE_URL` على الرابط الرسمي ثم أعد النشر؛ يعاد بناء canonical/OG/sitemap/robots تلقائيًا.
-   رمز QR يفتح رابط APK المباشر المضبوط في `DOWNLOAD_QR_URL` ويُعاد بناؤه أثناء البناء؛
-   ووجود `?download=waslny-orders.apk` يخلّي المتصفح ينزّل الملف فورًا بدون فتح صفحة.
+   رمز QR المعروض في الصفحة يفتح `${SITE_URL}/download?src=qr` (ثم يُحوَّل إلى رابط APK المباشر)،
+   لذلك يبقى صالحاً عند تغيير ملف التطبيق. أما `DOWNLOAD_QR_URL` فيخص الصورة الثابتة للطباعة فقط.
 3. أنشئ حساباً في **Google Search Console**، تحقق ملكية الدومين، ثم أرسل `sitemap.xml`.
 4. لا يُدّعى أن الموقع مفهرس قبل إتمام هذه الخطوات فعلياً.
 
@@ -97,6 +98,15 @@ npm run build:images
 - `privacy.html` و`delete-account.html` مأخوذة حرفياً من `apps/landing` (النسخة المستضافة
   على Firebase) ليبقى النص القانوني واحداً — يجب تحديث النسختين معاً عند أي تعديل.
 - `terms.html` مكتوب ليعكس آلية عمل التطبيق الفعلية، ويجب مراجعته قانونياً قبل الإطلاق.
+- **روابط التواصل الاجتماعي والبريد الإلكتروني**: تُضبط عبر الـ Admin Dashboard → صفحة إعدادات الموقع
+  (أو مباشرةً عبر `PUT /api/v1/admin/site-settings` في الـ API) والحقول: `facebookUrl`, `instagramUrl`,
+  `tiktokUrl`, `whatsappNumber`, `supportEmail`. تحتوي على روابط HTTPS فقط؛ أي رابط فارغ أو
+  غير صالح يُخفى تلقائياً. الكاش 60 ثانية **داخل سيرفر الموقع نفسه** (ذاكرة العملية، وليس على حافة
+  Railway ولا في متصفح الزائر)؛ بعد انتهائه يُعاد جلب الإعدادات ويظهر التحديث في الفوتر والصفحة
+  `/links` و JSON-LD `sameAs`.
+- **رمز QR للتحميل**: يظهر في قسم الـ Showcase بجانب زر "حمّل التطبيق" على الشاشات > 1080px فقط.
+  يُولّد من `${SITE_URL}/download?src=qr` عند توفر `SITE_URL` HTTPS؛ إذا لم يكن مُضبوطاً أو غير HTTPS
+  يُخفى القسم بالكامل. يمكن تحميل صورة الـ QR للطباعة من الرابط "حمّل صورة الـ QR للطباعة".
 
 ## فحص ما قبل النشر
 

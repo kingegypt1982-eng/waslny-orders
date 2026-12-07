@@ -85,6 +85,7 @@ const runtimeKeys = [
   'download.errorTitle', 'download.errorDesc', 'download.errorHome',
   'screens.eyebrow', 'screens.title', 'screens.imageAlt',
   'video.eyebrow', 'video.title', 'video.desc', 'video.aria', 'video.fallback',
+  'qr.note', 'qr.alternateText',
   'lead.sending', 'lead.success', 'lead.errorValidation', 'lead.errorRate',
   'lead.errorNetwork', 'lead.errorGeneric',
 ];
@@ -326,7 +327,7 @@ async function startMockApi(status, downloadUrl) {
   return { server, url: `http://127.0.0.1:${server.address().port}` };
 }
 
-async function startWebsite(mockApi) {
+async function startWebsite(mockApi, extraEnv = {}) {
   const port = await freePort();
   const child = spawn(process.execPath, ['server.mjs'], {
     cwd: ROOT,
@@ -339,6 +340,7 @@ async function startWebsite(mockApi) {
       API_BASE_URL: mockApi.url,
       DOWNLOAD_ALLOWED_HOSTS: 'downloads.example.test',
       PROMO_VIDEO_URL,
+      ...extraEnv,
     },
   });
   for (let attempt = 0; attempt < 60; attempt += 1) {
@@ -390,6 +392,7 @@ function jsonScript(html, id) {
 async function runHttpTests() {
   let mock;
   let website;
+  let noQrWebsite;
   let failingMock;
   let failingWebsite;
   try {
@@ -406,6 +409,7 @@ async function runHttpTests() {
       errors.push('siteConfig JSON was not injected into index.html');
     }
     if (!homePlain.body.includes('"apiBaseUrl"')) errors.push('siteConfig is missing apiBaseUrl');
+    if (!homePlain.body.includes('"qrEnabled":true')) errors.push('siteConfig must enable the QR for a real HTTPS SITE_URL');
     if (homePlain.body.includes('{{SCREENSHOTS_JSON}}') || homePlain.body.includes('{{PROMO_VIDEO_JSON}}')) {
       errors.push('screenshots or promo-video placeholders were not replaced');
     }
@@ -457,6 +461,20 @@ async function runHttpTests() {
     if (health.status !== 200) errors.push('/healthz did not return 200');
     assertSecurityHeaders(health, '/healthz');
 
+    const qr = await request(website.port, '/qr.svg');
+    if (qr.status !== 200 || qr.headers['content-type'] !== 'image/svg+xml') errors.push('/qr.svg did not return 200 image/svg+xml');
+    if (!String(qr.body || '').includes('<svg')) errors.push('/qr.svg does not contain valid SVG');
+    if (!String(qr.headers['cache-control'] || '').includes('max-age')) errors.push('/qr.svg missing Cache-Control header');
+    assertSecurityHeaders(qr, '/qr.svg');
+
+    noQrWebsite = await startWebsite(mock, { SITE_URL: '' });
+    const disabledQr = await request(noQrWebsite.port, '/qr.svg');
+    if (disabledQr.status !== 404) errors.push('/qr.svg must be 404 when SITE_URL is not a real HTTPS origin');
+    const noQrHome = await request(noQrWebsite.port, '/');
+    if (!noQrHome.body.includes('"qrEnabled":false')) errors.push('siteConfig must disable the QR when SITE_URL is missing');
+    await stopChild(noQrWebsite.child);
+    noQrWebsite = null;
+
     const redirect = await request(website.port, '/download', { 'x-forwarded-proto': 'https' });
     if (redirect.status !== 302 || redirect.headers.location !== 'https://downloads.example.test/waslny.apk') errors.push('/download valid URL did not return the expected 302');
     if (redirect.headers['cache-control'] !== 'no-store') errors.push('/download redirect is not no-store');
@@ -488,6 +506,7 @@ async function runHttpTests() {
     errors.push(`local HTTP tests could not complete: ${error.message}`);
   } finally {
     if (website) await stopChild(website.child);
+    if (noQrWebsite) await stopChild(noQrWebsite.child);
     if (failingWebsite) await stopChild(failingWebsite.child);
     if (mock?.server.listening) await new Promise((resolve) => mock.server.close(resolve));
     if (failingMock?.server.listening) await new Promise((resolve) => failingMock.server.close(resolve));
