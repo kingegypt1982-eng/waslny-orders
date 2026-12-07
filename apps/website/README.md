@@ -48,12 +48,15 @@ npm run build:images
 1. من لوحة Railway: **+ New Service → Deploy from GitHub repo** → نفس المستودع `waslny-orders`.
 2. أضبط **Root Directory** = `apps/website` (مهم جداً حتى لا يُبنى الـ monorepo كاملاً).
    Railway يقرأ `railway.json` الموجود داخل المجلد تلقائياً:
-  - Build: `npm ci && npm run check && npm prune --omit=dev`
+  - Install: `npm ci` (يشغّله Nixpacks تلقائياً من `package-lock.json`)
+  - Build: `npm run check && npm prune --omit=dev`
    - Start: `npm start` (يستمع على `0.0.0.0:$PORT`)
   - Health check: `/healthz` (لا يعتمد على API الخارجي)
 3. **Settings → Networking → Generate Domain** للحصول على رابط مؤقت
    (مثال: `waslny-website-xxxx.up.railway.app`). لا تشترِ دومين الآن.
-4. لا تضف أي متغيرات بيئية للخدمة الحالية، ولا تغيّر متغيرات القاعدة أو الـ Backend.
+4. لا تضف أسرار الـ Backend (قاعدة البيانات أو المفاتيح) إلى خدمة الموقع.
+   لكن خدمة API تحتاج `SITE_URL` مساوياً لأصل الموقع العام (بنفس `https://`)
+   حتى تسمح بـ CORS لمسارَي `/api/v1/public/leads` و`/api/v1/public/site-settings`.
 
 ### متغيرات البيئة
 
@@ -61,7 +64,7 @@ npm run build:images
 |---|---|---|
 | `PORT` | تلقائي | يوفّره Railway؛ الخادم يستخدمه تلقائياً |
 | `SITE_URL` | موصى به | أصل الموقع العام، مثل `https://example.com`. يبني canonical وOpen Graph و`robots.txt` و`sitemap.xml` ورمز QR لمسار `/download` |
-| `API_BASE_URL` | مطلوب لمسار `/download` | عنوان API العام، مثل `https://wasalny-orders-production.up.railway.app/api/v1`. يستخدم للخادم فقط ولا يظهر في الملفات العامة |
+| `API_BASE_URL` | مطلوب | عنوان API العام، مثل `https://waslny-orders-production.up.railway.app/api/v1` (لاحظ `waslny` بدون ألف بعد الواو). يُستخدم لمسار `/download` ولنموذج الانضمام، ويظهر في `siteConfig` داخل الصفحة |
 | `DOWNLOAD_ALLOWED_HOSTS` | مطلوب لمسار `/download` | مضيفات HTTPS مسموح بها مفصولة بفاصلة، مثل `files.example.com,*.supabase.co` |
 | `PROMO_VIDEO_URL` | اختياري | رابط فيديو تعريفي HTTPS على مضيف مسموح. عند تركه فارغاً لا يظهر قسم الفيديو |
 | `PROMO_VIDEO_ALLOWED_HOSTS` | اختياري | مضيفات الفيديو المسموح بها مفصولة بفاصلة، والافتراضي `nqgfnwsildzmzoadwhii.supabase.co` |
