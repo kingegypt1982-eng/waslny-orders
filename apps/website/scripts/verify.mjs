@@ -173,20 +173,23 @@ for (const page of ['index.html', 'links.html', 'privacy.html', 'terms.html', 'd
     errors.push(`${page}: missing nonce-protected siteConfig JSON script`);
   }
 }
-if ((homeHtml.match(/data-lead-form\b/g) || []).length !== 2) {
-  errors.push('index.html must contain exactly two lead forms');
+if (!/data-lead-type="COURIER"/.test(homeHtml)) {
+  errors.push('index.html must keep the COURIER lead form');
 }
-if (!/data-lead-type="CLIENT"/.test(homeHtml) || !/data-lead-type="COURIER"/.test(homeHtml)) {
-  errors.push('index.html lead forms must cover CLIENT and COURIER');
+if (/data-lead-type="CLIENT"/.test(homeHtml)) {
+  errors.push('index.html must not contain a CLIENT lead form');
 }
-if ((homeHtml.match(/name="honeypot"/g) || []).length !== 2) {
-  errors.push('index.html lead forms must each contain a honeypot field');
+if ((homeHtml.match(/data-lead-form\b/g) || []).length !== 1) {
+  errors.push('index.html must contain exactly one lead form');
 }
-if ((homeHtml.match(/name="consent"[^>]*required/g) || []).length !== 2) {
-  errors.push('index.html lead forms must each require consent');
+if ((homeHtml.match(/name="honeypot"/g) || []).length !== 1) {
+  errors.push('index.html lead form must contain a honeypot field');
 }
-if ((homeHtml.match(/href="\/privacy"/g) || []).length < 2) {
-  errors.push('index.html lead forms must link to /privacy');
+if ((homeHtml.match(/name="consent"[^>]*required/g) || []).length !== 1) {
+  errors.push('index.html lead form must require consent');
+}
+if ((homeHtml.match(/href="\/privacy"/g) || []).length < 1) {
+  errors.push('index.html lead form must link to /privacy');
 }
 const jsonLdBlocks = [];
 for (const match of homeHtml.matchAll(/<script[^>]*type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/gi)) {
