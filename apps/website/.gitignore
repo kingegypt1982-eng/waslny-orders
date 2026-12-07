@@ -1,0 +1,4 @@
+﻿/* .gitignore for apps/website */
+assets/media/*.mp4
+assets/media/*.mov
+assets/media/*.webm

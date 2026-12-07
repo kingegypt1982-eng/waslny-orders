@@ -139,6 +139,11 @@
       'screens.eyebrow': 'من داخل التطبيق',
       'screens.title': 'لقطات من التطبيق',
       'screens.imageAlt': 'لقطة شاشة من تطبيق وصلني أوردر',
+      'video.eyebrow': 'فيديو تعريفي',
+      'video.title': 'شاهد وصلني أوردر أثناء العمل',
+      'video.desc': 'جولة سريعة توضح إنشاء الطلب ومتابعته حتى التسليم.',
+      'video.aria': 'فيديو تعريفي بتطبيق وصلني أوردر',
+      'video.fallback': 'متصفحك لا يدعم تشغيل الفيديو.',
       'faq.eyebrow': 'إجابات سريعة',
       'faq.title': 'الأسئلة الشائعة',
       'faq.desc': 'معلومات مختصرة عن التسجيل والطلبات والحساب.',
@@ -384,6 +389,11 @@
       'screens.eyebrow': 'Inside the app',
       'screens.title': 'App screenshots',
       'screens.imageAlt': 'Screenshot from the Waslny Orders app',
+      'video.eyebrow': 'Promo video',
+      'video.title': 'See Waslny Orders in action',
+      'video.desc': 'A quick look at creating an order and following it through delivery.',
+      'video.aria': 'Waslny Orders promo video',
+      'video.fallback': 'Your browser cannot play this video.',
       'faq.eyebrow': 'Quick answers',
       'faq.title': 'Frequently asked questions',
       'faq.desc': 'Short answers about registration, orders and accounts.',
@@ -695,65 +705,127 @@
     items.forEach((el) => observer.observe(el));
   }
 
+  function readJsonScript(id) {
+    const el = document.getElementById(id);
+    if (!el) return null;
+    try {
+      return JSON.parse(el.textContent || 'null');
+    } catch (_) {
+      return null;
+    }
+  }
+
   function initScreenshots() {
-    // Optional gallery: only probe for assets when a page opts in with
-    // [data-screens-gallery]. Probing unconditionally creates console 404 noise.
-    if (!document.querySelector('[data-screens-gallery]')) return;
-    const candidates = Array.from({ length: 8 }, (_, index) => {
-      const number = String(index + 1).padStart(2, '0');
-      return ['png', 'jpg', 'webp'].map((extension) => `assets/screens/screen-${number}.${extension}`);
-    });
+    // The server builds the manifest from the files that actually exist, so
+    // the page never probes for missing screenshots or renders broken cards.
+    const manifest = readJsonScript('screensJson');
+    if (!Array.isArray(manifest) || !manifest.length) return;
+    const shots = manifest.filter((shot) => shot
+      && typeof shot.src === 'string'
+      && shot.src.startsWith('/assets/screens/')
+      && Number(shot.width) > 0
+      && Number(shot.height) > 0);
+    if (!shots.length) return;
 
-    Promise.all(candidates.map((formats) => new Promise((resolve) => {
-      let formatIndex = 0;
-      const tryNext = () => {
-        if (formatIndex >= formats.length) return resolve(null);
-        const image = new Image();
-        image.onload = () => resolve(image.src);
-        image.onerror = () => { formatIndex += 1; tryNext(); };
-        image.src = formats[formatIndex];
-      };
-      tryNext();
-    }))).then((sources) => {
-      const available = sources.filter(Boolean);
-      if (!available.length) return;
+    const section = document.createElement('section');
+    section.className = 'app-screens section section-soft';
+    section.id = 'app-screens';
+    section.setAttribute('aria-labelledby', 'screensTitle');
+    const container = document.createElement('div');
+    container.className = 'container';
+    const header = document.createElement('header');
+    header.className = 'section-head';
+    const eyebrow = document.createElement('p');
+    eyebrow.className = 'eyebrow';
+    eyebrow.dataset.i18n = 'screens.eyebrow';
+    const title = document.createElement('h2');
+    title.id = 'screensTitle';
+    title.dataset.i18n = 'screens.title';
+    header.append(eyebrow, title);
+    const gallery = document.createElement('div');
+    gallery.className = 'screens-gallery';
+    container.append(header, gallery);
+    section.append(container);
 
-      const section = document.createElement('section');
-      section.className = 'app-screens section section-soft';
-      section.id = 'app-screens';
-      section.setAttribute('aria-labelledby', 'screensTitle');
-      const container = document.createElement('div');
-      container.className = 'container';
-      const header = document.createElement('header');
-      header.className = 'section-head';
-      const eyebrow = document.createElement('p');
-      eyebrow.className = 'eyebrow';
-      eyebrow.dataset.i18n = 'screens.eyebrow';
-      const title = document.createElement('h2');
-      title.id = 'screensTitle';
-      title.dataset.i18n = 'screens.title';
-      header.append(eyebrow, title);
-      const gallery = document.createElement('div');
-      gallery.className = 'screens-gallery';
-      container.append(header, gallery);
-      section.append(container);
+    for (const shot of shots) {
+      const image = document.createElement('img');
+      image.src = shot.src;
+      image.width = Number(shot.width);
+      image.height = Number(shot.height);
+      image.loading = 'lazy';
+      image.decoding = 'async';
+      image.dataset.i18nAttr = 'alt screens.imageAlt';
+      const figure = document.createElement('figure');
+      figure.append(image);
+      gallery.append(figure);
+    }
+    const faq = $('#faq');
+    if (faq) faq.before(section);
+    else $('main')?.append(section);
+    applyLang(DICT[currentLang()]);
+  }
 
-      for (const src of available) {
-        const image = document.createElement('img');
-        image.src = src;
-        image.width = 270;
-        image.height = 540;
-        image.loading = 'lazy';
-        image.decoding = 'async';
-        image.dataset.i18nAttr = 'alt screens.imageAlt';
-        const figure = document.createElement('figure');
-        figure.append(image);
-        gallery.append(figure);
-      }
-      const faq = $('#faq');
-      faq?.before(section);
-      applyLang(DICT[currentLang()]);
-    });
+  function initPromoVideo() {
+    // Optional video: rendered only when the server supplied an approved,
+    // validated HTTPS URL. The poster is a local, self-hosted image.
+    const config = readJsonScript('promoVideoJson');
+    const url = config && typeof config.url === 'string' ? config.url : '';
+    if (!url) return;
+    let parsed;
+    try {
+      parsed = new URL(url);
+    } catch (_) {
+      return;
+    }
+    if (parsed.protocol !== 'https:') return;
+
+    const section = document.createElement('section');
+    section.className = 'app-video section';
+    section.id = 'app-video';
+    section.setAttribute('aria-labelledby', 'videoTitle');
+    const container = document.createElement('div');
+    container.className = 'container';
+    const header = document.createElement('header');
+    header.className = 'section-head';
+    const eyebrow = document.createElement('p');
+    eyebrow.className = 'eyebrow';
+    eyebrow.dataset.i18n = 'video.eyebrow';
+    const title = document.createElement('h2');
+    title.id = 'videoTitle';
+    title.dataset.i18n = 'video.title';
+    const description = document.createElement('p');
+    description.className = 'section-desc';
+    description.dataset.i18n = 'video.desc';
+    header.append(eyebrow, title, description);
+
+    const figure = document.createElement('figure');
+    figure.className = 'app-video-frame';
+    const video = document.createElement('video');
+    video.controls = true;
+    video.playsInline = true;
+    video.preload = 'metadata';
+    video.setAttribute('controlslist', 'nodownload');
+    video.dataset.i18nAttr = 'aria-label video.aria';
+    if (config.poster && typeof config.poster === 'string' && config.poster.startsWith('/')) {
+      video.poster = config.poster;
+    }
+    const source = document.createElement('source');
+    source.src = url;
+    const extension = parsed.pathname.toLowerCase();
+    if (extension.endsWith('.mp4')) source.type = 'video/mp4';
+    else if (extension.endsWith('.webm')) source.type = 'video/webm';
+    const fallback = document.createElement('p');
+    fallback.className = 'app-video-fallback';
+    fallback.dataset.i18n = 'video.fallback';
+    video.append(source, fallback);
+    figure.append(video);
+    container.append(header, figure);
+    section.append(container);
+
+    const faq = $('#faq');
+    if (faq) faq.before(section);
+    else $('main')?.append(section);
+    applyLang(DICT[currentLang()]);
   }
 
   /* --------------------------- coming soon ----------------------------- */
@@ -953,6 +1025,7 @@
     initActiveLinks();
     initReveal();
     initScreenshots();
+    initPromoVideo();
     initComingSoon();
     initSiteLinks();
     initLeadForms();

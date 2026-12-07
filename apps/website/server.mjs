@@ -31,6 +31,10 @@ const DOWNLOAD_ALLOWED_HOSTS = (process.env.DOWNLOAD_ALLOWED_HOSTS || '')
   .split(',')
   .map((host) => host.trim().toLowerCase())
   .filter(Boolean);
+const PROMO_VIDEO_ALLOWED_HOSTS = (process.env.PROMO_VIDEO_ALLOWED_HOSTS || 'nqgfnwsildzmzoadwhii.supabase.co')
+  .split(',')
+  .map((host) => host.trim().toLowerCase())
+  .filter(Boolean);
 const DOWNLOAD_CACHE_MS = 60_000;
 const SITE_SETTINGS_CACHE_MS = 60_000;
 const DOWNLOAD_SOURCES = new Set(['facebook', 'instagram', 'tiktok', 'qr', 'site']);
@@ -40,9 +44,12 @@ const CLEAN_URLS = {
   '/delete-account': '/delete-account.html',
   '/links': '/links.html',
 };
+const SCREENSHOT_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp']);
+const BLOCKED_MEDIA_EXTS = new Set(['.mp4', '.mov', '.webm']);
 let downloadCache = null;
 let siteSettingsCache = null;
 let siteSettingsLastGood = null;
+let screenshotManifestCache = null;
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -79,18 +86,99 @@ function cacheFor(urlPath, ext) {
   return CACHE.asset;
 }
 
+function isAllowedPromoVideoHost(hostname) {
+  // Exact host match only. No wildcards.
+  return PROMO_VIDEO_ALLOWED_HOSTS.includes(hostname.toLowerCase());
+}
+
+function validatePromoVideoUrl(value) {
+  if (typeof value !== 'string' || !value.trim()) return null;
+  let parsed;
+  try {
+    parsed = new URL(value.trim());
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return null;
+  if (!isAllowedPromoVideoHost(parsed.hostname)) return null;
+  return parsed.toString();
+}
+
+function readImageSize(buffer, ext) {
+  if (ext === '.png' && buffer.length >= 24 && buffer.toString('latin1', 1, 4) === 'PNG') {
+    return { width: buffer.readUInt32BE(16), height: buffer.readUInt32BE(20) };
+  }
+  if ((ext === '.jpg' || ext === '.jpeg') && buffer[0] === 0xFF && buffer[1] === 0xD8) {
+    let offset = 2;
+    while (offset + 3 < buffer.length) {
+      if (buffer[offset] !== 0xFF) { offset += 1; continue; }
+      const marker = buffer[offset + 1];
+      const length = buffer.readUInt16BE(offset + 2);
+      if (marker >= 0xC0 && marker <= 0xC3 && offset + 9 < buffer.length) {
+        return { height: buffer.readUInt16BE(offset + 5), width: buffer.readUInt16BE(offset + 7) };
+      }
+      if (!length) break;
+      offset += 2 + length;
+    }
+  }
+  if (ext === '.webp' && buffer.length >= 30 && buffer.toString('ascii', 0, 4) === 'RIFF' && buffer.toString('ascii', 8, 12) === 'WEBP') {
+    const chunk = buffer.toString('ascii', 12, 16);
+    if (chunk === 'VP8X') {
+      return { width: 1 + buffer.readUIntLE(24, 3), height: 1 + buffer.readUIntLE(27, 3) };
+    }
+  }
+  return null;
+}
+
+async function buildScreenshotManifest() {
+  if (screenshotManifestCache) return screenshotManifestCache;
+  const dir = path.join(ROOT, 'assets', 'screens');
+  const entries = await fsp.readdir(dir, { withFileTypes: true }).catch(() => []);
+  const files = entries
+    .filter((entry) => entry.isFile() && SCREENSHOT_EXTS.has(path.extname(entry.name).toLowerCase()))
+    .sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true, sensitivity: 'base' }));
+  const shots = [];
+  for (const file of files) {
+    const ext = path.extname(file.name).toLowerCase();
+    const buffer = await fsp.readFile(path.join(dir, file.name)).catch(() => null);
+    if (!buffer) continue;
+    const size = readImageSize(buffer, ext);
+    if (!size?.width || !size?.height) continue;
+    shots.push({
+      src: `/assets/screens/${encodeURIComponent(file.name)}`,
+      width: size.width,
+      height: size.height,
+      name: file.name,
+    });
+  }
+  screenshotManifestCache = shots;
+  return shots;
+}
+
+function buildPromoVideoJson() {
+  const url = validatePromoVideoUrl(process.env.PROMO_VIDEO_URL);
+  const allowedHost = PROMO_VIDEO_ALLOWED_HOSTS[0] || null;
+  // The poster is bundled with the site so the player has a real preview even
+  // before the remote video starts loading.
+  const posterFile = path.join(ROOT, 'assets', 'media', 'poster.jpg');
+  const poster = fs.existsSync(posterFile) ? '/assets/media/poster.jpg' : null;
+  return escapeJsonForHtml({ url, allowedHost, poster });
+}
+
 function securityHeaders(req, res, nonce = '', includeCsp = true) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Permissions-Policy', 'camera=(), geolocation=(), microphone=(), payment=()');
   const connectSrc = ["'self'", API_ORIGIN].filter(Boolean).join(' ');
+  const promoVideoUrl = validatePromoVideoUrl(process.env.PROMO_VIDEO_URL);
+  const mediaSrc = promoVideoUrl ? `'self' ${new URL(promoVideoUrl).origin}` : `'self'`;
   // CSP only applies to documents. Non-document responses use a policy
   // without a nonce, and sitemap.xml skips CSP entirely because Chrome's XML
   // viewer injects inline styles that a strict policy would block.
   if (includeCsp) {
     const scriptSrc = nonce ? `'self' 'nonce-${nonce}'` : `'self'`;
-    res.setHeader('Content-Security-Policy', `default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; script-src ${scriptSrc}; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src ${connectSrc}; frame-src 'none'; form-action 'self'`);
+    res.setHeader('Content-Security-Policy', `default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; script-src ${scriptSrc}; style-src 'self'; img-src 'self' data:; font-src 'self'; media-src ${mediaSrc}; connect-src ${connectSrc}; frame-src 'none'; form-action 'self'`);
   }
   const forwardedProto = (req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
   if (req.socket?.encrypted || forwardedProto === 'https') {
@@ -223,7 +311,8 @@ function escapeJsonForHtml(value) {
 
 async function buildSiteConfigJson() {
   const settings = await fetchSiteSettings();
-  return escapeJsonForHtml({ apiBaseUrl: API_BASE_URL, settings });
+  const promoVideo = JSON.parse(buildPromoVideoJson());
+  return escapeJsonForHtml({ apiBaseUrl: API_BASE_URL, settings, promoVideo });
 }
 
 function sendDownloadUnavailable(req, res, headOnly, nonce) {
@@ -254,6 +343,13 @@ async function serveFile(req, res, filePath, headOnly, status = 200) {
   if (ext === '.html' && body.includes('{{SITE_CONFIG_JSON}}')) {
     const config = await buildSiteConfigJson();
     body = Buffer.from(body.toString('utf8').replaceAll('{{SITE_CONFIG_JSON}}', config), 'utf8');
+  }
+  if (ext === '.html' && body.includes('{{SCREENSHOTS_JSON}}')) {
+    const shots = await buildScreenshotManifest();
+    body = Buffer.from(body.toString('utf8').replaceAll('{{SCREENSHOTS_JSON}}', escapeJsonForHtml(shots)), 'utf8');
+  }
+  if (ext === '.html' && body.includes('{{PROMO_VIDEO_JSON}}')) {
+    body = Buffer.from(body.toString('utf8').replaceAll('{{PROMO_VIDEO_JSON}}', buildPromoVideoJson()), 'utf8');
   }
   // CSP only governs documents. Chrome's built-in XML viewer injects inline
   // styles into sitemap.xml, so sending a strict policy with it only produces
@@ -335,6 +431,16 @@ const server = http.createServer(async (req, res) => {
     // Clean, extension-less legal and bio URLs. The `.html` files stay
     // reachable for old links, but canonical URLs use the clean form.
     if (CLEAN_URLS[pathname]) pathname = CLEAN_URLS[pathname];
+
+    // Raw video files are never served from this site: the promo video is
+    // streamed from the approved external host, and anything dropped in
+    // assets/media must not become a public download.
+    if (BLOCKED_MEDIA_EXTS.has(path.extname(pathname).toLowerCase())) {
+      securityHeaders(req, res);
+      send(res, 404, { 'Content-Type': 'text/plain; charset=utf-8' }, 'Not Found', headOnly);
+      log(req, res, pathname, started);
+      return;
+    }
 
     let target = await readSafe(pathname);
     if (!target) {

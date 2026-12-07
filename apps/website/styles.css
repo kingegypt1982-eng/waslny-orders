@@ -885,8 +885,21 @@ section[id] { scroll-margin-top: calc(var(--header-h) + 14px); }
 .faq-list details a { color: #075f35; text-decoration: underline; text-underline-offset: 3px; }
 .screens-gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 18px; align-items: start; }
 .screens-gallery figure { max-width: 250px; margin-inline: auto; overflow: hidden; border: 1px solid var(--line); border-radius: 18px; background: var(--white); box-shadow: var(--shadow-sm); }
-.screens-gallery img { width: 100%; aspect-ratio: 1 / 2; object-fit: cover; }
+.screens-gallery img { display: block; width: 100%; height: auto; }
 .app-screens[hidden] { display: none !important; }
+
+/* Promo video ------------------------------------------------------------- */
+.app-video-frame {
+  max-width: 760px;
+  margin-inline: auto;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  background: var(--white);
+  box-shadow: var(--shadow-sm);
+}
+.app-video-frame video { display: block; width: 100%; max-height: 640px; height: auto; background: var(--navy); }
+.app-video-fallback { padding: 24px; text-align: center; color: var(--muted); }
 .download-error { min-height: 100vh; display: grid; align-content: center; justify-items: center; gap: 16px; padding: 24px; text-align: center; background: var(--navy); color: var(--white); }
 .download-error p { max-width: 48ch; color: rgba(255,255,255,.82); }
 .download-error a[lang="en"] { text-decoration: underline; text-underline-offset: 3px; }

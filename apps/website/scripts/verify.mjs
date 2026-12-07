@@ -15,6 +15,8 @@ const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const PLACEHOLDER = 'https://waslny-orders.up.railway.app';
 const SITE_URL = (process.env.SITE_URL || PLACEHOLDER).replace(/\/+$/, '');
 const QR_PATH = path.join(ROOT, 'assets', 'qr-download.svg');
+const PROMO_VIDEO_URL = 'https://nqgfnwsildzmzoadwhii.supabase.co/storage/v1/object/public/media/promo.mp4';
+const SCREEN_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp']);
 
 fs.mkdirSync(path.dirname(QR_PATH), { recursive: true });
 fs.writeFileSync(QR_PATH, await QRCode.toString(`${SITE_URL}/download`, {
@@ -33,7 +35,8 @@ const REQUIRED = [
   'assets/qr-download.svg',
   'assets/img/apple-touch.png', 'assets/img/icon-192.png', 'assets/img/icon-512.png',
   'assets/brand/avatar-square.svg', 'assets/brand/avatar-1080.png',
-  'assets/brand/facebook-cover-820x312.png', 'assets/brand/post-1080x1080.png'
+  'assets/brand/facebook-cover-820x312.png', 'assets/brand/post-1080x1080.png',
+  'assets/media/poster.jpg'
 ];
 
 const PAGES = ['index.html', 'privacy.html', 'terms.html', 'delete-account.html', 'links.html', '404.html'];
@@ -51,6 +54,13 @@ const warnings = [];
 for (const file of REQUIRED) {
   if (!fs.existsSync(path.join(ROOT, file))) errors.push(`missing required file: ${file}`);
 }
+
+const screensDir = path.join(ROOT, 'assets', 'screens');
+const screenFiles = fs.existsSync(screensDir)
+  ? fs.readdirSync(screensDir, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && SCREEN_EXTS.has(path.extname(entry.name).toLowerCase()))
+  : [];
+if (!screenFiles.length) errors.push('assets/screens must contain at least one screenshot');
 
 /* ---------------------------- i18n coverage ----------------------------- */
 const dictSource = fs.readFileSync(path.join(ROOT, 'main.js'), 'utf8');
@@ -73,6 +83,7 @@ for (const language of ['ar', 'en']) {
 const runtimeKeys = [
   'download.errorTitle', 'download.errorDesc', 'download.errorHome',
   'screens.eyebrow', 'screens.title', 'screens.imageAlt',
+  'video.eyebrow', 'video.title', 'video.desc', 'video.aria', 'video.fallback',
   'lead.sending', 'lead.success', 'lead.errorValidation', 'lead.errorRate',
   'lead.errorNetwork', 'lead.errorGeneric',
 ];
@@ -148,6 +159,9 @@ for (const [page, html] of htmlSources) {
 
 const homeHtml = htmlSources.get('index.html') || '';
 if (!homeHtml.includes('id="faq"')) errors.push('index.html is missing the FAQ section');
+for (const placeholder of ['{{SCREENSHOTS_JSON}}', '{{PROMO_VIDEO_JSON}}']) {
+  if (!homeHtml.includes(placeholder)) errors.push(`index.html is missing the ${placeholder} injection point`);
+}
 for (const [page, html] of htmlSources) {
   if (/<script(?![^>]*\bsrc=)(?![^>]*type="application\/ld\+json")(?![^>]*type="application\/json")/i.test(html)) {
     errors.push(`${page} contains an executable inline script`);
@@ -320,6 +334,7 @@ async function startWebsite(mockApi) {
       SITE_URL: 'https://website-check.example',
       API_BASE_URL: mockApi.url,
       DOWNLOAD_ALLOWED_HOSTS: 'downloads.example.test',
+      PROMO_VIDEO_URL,
     },
   });
   for (let attempt = 0; attempt < 60; attempt += 1) {
@@ -358,6 +373,16 @@ async function stopChild(child) {
   await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 1500))]);
 }
 
+function jsonScript(html, id) {
+  const match = html.match(new RegExp(`<script id="${id}"[^>]*>([\\s\\S]*?)<\\/script>`));
+  if (!match) return null;
+  try {
+    return JSON.parse(match[1]);
+  } catch {
+    return null;
+  }
+}
+
 async function runHttpTests() {
   let mock;
   let website;
@@ -377,6 +402,25 @@ async function runHttpTests() {
       errors.push('siteConfig JSON was not injected into index.html');
     }
     if (!homePlain.body.includes('"apiBaseUrl"')) errors.push('siteConfig is missing apiBaseUrl');
+    if (homePlain.body.includes('{{SCREENSHOTS_JSON}}') || homePlain.body.includes('{{PROMO_VIDEO_JSON}}')) {
+      errors.push('screenshots or promo-video placeholders were not replaced');
+    }
+    const screens = jsonScript(homePlain.body, 'screensJson');
+    if (!Array.isArray(screens) || screens.length !== screenFiles.length) {
+      errors.push(`screenshots manifest should contain ${screenFiles.length} entries`);
+    } else if (!screens.every((shot) => typeof shot.src === 'string' && shot.src.startsWith('/assets/screens/') && shot.width > 0 && shot.height > 0)) {
+      errors.push('screenshots manifest contains an invalid entry');
+    }
+    const promoVideo = jsonScript(homePlain.body, 'promoVideoJson');
+    if (!promoVideo || promoVideo.url !== PROMO_VIDEO_URL || promoVideo.poster !== '/assets/media/poster.jpg') {
+      errors.push('promo-video JSON was not injected or the URL/poster is wrong');
+    }
+    const promoOrigin = new URL(PROMO_VIDEO_URL).origin;
+    if (!String(home.headers['content-security-policy'] || '').includes(`media-src 'self' ${promoOrigin}`)) {
+      errors.push('promo-video origin is missing from the CSP media-src');
+    }
+    const blockedMedia = await request(website.port, '/assets/media/clip.mp4');
+    if (blockedMedia.status !== 404) errors.push('raw video files must not be served from the website');
     const robots = await request(website.port, '/robots.txt');
     const sitemapResponse = await request(website.port, '/sitemap.xml');
     if (!robots.body.includes('https://website-check.example/sitemap.xml')) errors.push('SITE_URL was not substituted in robots.txt');

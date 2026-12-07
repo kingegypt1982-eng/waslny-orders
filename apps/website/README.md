@@ -63,6 +63,8 @@ npm run build:images
 | `SITE_URL` | موصى به | أصل الموقع العام، مثل `https://example.com`. يبني canonical وOpen Graph و`robots.txt` و`sitemap.xml` ورمز QR لمسار `/download` |
 | `API_BASE_URL` | مطلوب لمسار `/download` | عنوان API العام، مثل `https://wasalny-orders-production.up.railway.app/api/v1`. يستخدم للخادم فقط ولا يظهر في الملفات العامة |
 | `DOWNLOAD_ALLOWED_HOSTS` | مطلوب لمسار `/download` | مضيفات HTTPS مسموح بها مفصولة بفاصلة، مثل `files.example.com,*.supabase.co` |
+| `PROMO_VIDEO_URL` | اختياري | رابط فيديو تعريفي HTTPS على مضيف مسموح. عند تركه فارغاً لا يظهر قسم الفيديو |
+| `PROMO_VIDEO_ALLOWED_HOSTS` | اختياري | مضيفات الفيديو المسموح بها مفصولة بفاصلة، والافتراضي `nqgfnwsildzmzoadwhii.supabase.co` |
 
 انسخ `.env.example` للقيم المحلية وعدّلها. لا تضع مفاتيح أو بيانات دخول؛ `DOWNLOAD_ALLOWED_HOSTS` قائمة مضيفات فقط.
 
@@ -78,7 +80,10 @@ npm run build:images
 - **تحميل Android وGoogle Play**: يلزم ضبط API_BASE_URL وDOWNLOAD_ALLOWED_HOSTS ليعمل `/download`؛ شارة Google Play تبقى «قريباً» بينما زر التحميل يقرأ الرابط العام من `/app/version` ويتحقق من المضيف.
   ويفترض موافقة صاحب المشروع قبل إضافة أي رابط تحميل.
 - **لا أرقام دخل أو أرباح** في قسم المناديب، ولا ادعاءات فهرسة أو تقييمات.
-- **لقطات التطبيق**: لا توجد صور شاشة حقيقية في `assets` حاليًا. عند توفرها ضع `screen-01.png` إلى `screen-08.png` (أو `.jpg`/`.webp`) في `assets/screens/`، ويفضل مقاس 1080×2160؛ سيظهر القسم تلقائيًا للصورة المتاحة فقط.
+- **لقطات التطبيق**: ضع صور الشاشات الحقيقية في `assets/screens/` بأي أسماء وبصيغ `.png`/`.jpg`/`.jpeg`/`.webp`.
+  يبني الخادم قائمة الصور وأبعادها تلقائياً ويحقنها في `index.html`، ولا يظهر إلا ما يوجد فعلاً.
+- **الفيديو التعريفي**: يُضبط عبر `PROMO_VIDEO_URL` (ويعرض `assets/media/poster.jpg` كغلاف). لا يُقدَّم أي ملف فيديو محلي
+  من الموقع (`.mp4`/`.mov`/`.webm` تعيد 404)، ويجب أن يكون الرابط HTTPS على مضيف مدرج في `PROMO_VIDEO_ALLOWED_HOSTS`.
 - **التواصل**: البريد `wasalnyordars2026@outlook.sa` هو البريد الموجود فعلياً في
   سياسة الخصوصية الحالية. زر واتساب وزر التواصل الاجتماعي معطّلة (`data-coming-soon`)
   لحين توفر الأرقام والروابط الرسمية — **لم يُخترع أي رقم أو حساب**.
@@ -95,4 +100,5 @@ npm start            # ثم تصفح: /  privacy  terms  delete-account  404
 ```
 
 ينفذ `npm run check` اختبارات HTTP محلية لـ`/`, `/download` (302 و503), `/healthz`, 404,
-المسارات traversal، الرؤوس الأمنية والضغط. لا يتطلب خادمًا خارجيًا.
+المسارات traversal، الرؤوس الأمنية والضغط، ويتحقق أيضاً من حقن قائمة لقطات الشاشة وبيانات الفيديو التعريفي.
+لا يتطلب خادمًا خارجيًا.
