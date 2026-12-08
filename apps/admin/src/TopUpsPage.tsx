@@ -5,6 +5,7 @@ import {
   TOP_UP_FILTERS,
   buildTopUpsPath,
   canReconcileTopUp,
+  isReconcileFailure,
   reconcileResultLabel,
   topUpDate,
   topUpStatusLabel,
@@ -77,8 +78,13 @@ export default function TopUpsPage() {
   const reconcile = useMutation({
     mutationFn: (id: string) => reconcileTopUp(id),
     onSuccess: (data) => {
-      setReconcileError('')
-      setReconcileMessage(reconcileResultLabel(data.result))
+      if (isReconcileFailure(data.result)) {
+        setReconcileMessage('')
+        setReconcileError(reconcileResultLabel(data.result))
+      } else {
+        setReconcileError('')
+        setReconcileMessage(reconcileResultLabel(data.result))
+      }
       cache.invalidateQueries({ queryKey: ['topups'] })
     },
     onError: (error: Error) => {

@@ -70,6 +70,29 @@ export function classifyStoredStatus(status: string | null): 'success' | 'failur
   return 'intermediate';
 }
 
+/** Prisma error code, or 'none' — never the error message (may echo internals). */
+function errorCode(error: unknown): string {
+  const code = (error as { code?: unknown })?.code;
+  return typeof code === 'string' && code ? code : 'none';
+}
+
+/** Prisma unique-target (column/index name), or 'none'. */
+function errorTarget(error: unknown): string {
+  const target = (error as { meta?: { target?: unknown } })?.meta?.target;
+  if (Array.isArray(target)) return target.map(String).join(',') || 'none';
+  if (typeof target === 'string' && target) return target;
+  return 'none';
+}
+
+/**
+ * Only a unique violation on TopUp.providerTransactionId means "this Kashier
+ * transaction was already credited". Any other P2002 (for example a wallet
+ * ledger constraint) must be surfaced, not mistaken for a replay.
+ */
+function isProviderTransactionDuplicate(error: unknown): boolean {
+  return errorCode(error) === 'P2002' && errorTarget(error).includes('providerTransactionId');
+}
+
 @Injectable()
 export class TopUpsService {
   private readonly logger = new Logger(TopUpsService.name);
@@ -80,8 +103,8 @@ export class TopUpsService {
     private readonly notifications: NotificationsService,
   ) {}
 
-  private async expireStale() {
-    const cutoff = new Date(Date.now() - TOPUP_EXPIRY_MINUTES * 60_000);
+  private async expireStale(now: Date = new Date()) {
+    const cutoff = new Date(now.getTime() - TOPUP_EXPIRY_MINUTES * 60_000);
     await this.prisma.topUp.updateMany({
       where: { status: TopUpStatus.PENDING, createdAt: { lt: cutoff } },
       data: { status: TopUpStatus.EXPIRED, failureReason: 'Session expired' },
@@ -350,14 +373,23 @@ export class TopUpsService {
       log(result);
     } catch (error) {
       // providerTransactionId is unique: a replay across references cannot
-      // credit twice — treat as already processed.
-      if ((error as { code?: string })?.code === 'P2002') {
+      // credit twice — treat as already processed. Every other unique
+      // violation (e.g. a ledger constraint) is a real failure: log its
+      // code/target and surface it so the caller retries.
+      if (isProviderTransactionDuplicate(error)) {
         log('duplicate');
         return { acknowledged: true };
       }
+      this.logCreditFailure('webhook', ref, error);
       throw error;
     }
     return { acknowledged: true };
+  }
+
+  private logCreditFailure(scope: string, ref: string, error: unknown) {
+    this.logger.error(
+      `kashier ${scope} credit-failed ref=${ref} code=${errorCode(error)} target=${errorTarget(error)}`,
+    );
   }
 
   /**
@@ -415,27 +447,38 @@ export class TopUpsService {
 
   /**
    * Periodic reconciliation (driven every 60s by TopupsScheduler, never
-   * overlapping): re-checks PENDING top-ups older than 30s but younger than
-   * the 60-minute expiry, plus UNCONFIRMED-failed rows younger than 7 days,
+   * overlapping): expires stale PENDING rows, then re-checks PENDING rows
+   * older than 30s, plus EXPIRED/UNCONFIRMED-failed rows younger than 7 days,
    * against Kashier's order lookup. At most 20 rows per cycle.
    * A row is credited only through claimAndCredit — the same conditional,
    * single-winner, unique-ledger path the webhook uses — so a webhook racing
-   * this job cannot double-credit.
+   * this job cannot double-credit. Money moves only after Kashier confirms a
+   * SUCCESS pay transaction with the exact stored amount and currency.
    */
   async reconcilePendingBatch(now: Date = new Date()): Promise<{ checked: number; charged: number }> {
+    await this.expireStale(now);
     const sixtyMinutesAgo = new Date(now.getTime() - 60 * 60_000);
     const thirtySecondsAgo = new Date(now.getTime() - 30_000);
     const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60_000);
-    const candidates = await this.prisma.topUp.findMany({
+    const rows = await this.prisma.topUp.findMany({
       where: {
         OR: [
           { status: TopUpStatus.PENDING, createdAt: { gt: sixtyMinutesAgo, lt: thirtySecondsAgo } },
+          { status: TopUpStatus.EXPIRED, createdAt: { gt: sevenDaysAgo } },
           { status: TopUpStatus.FAILED, failureReason: UNCONFIRMED_REASON, createdAt: { gt: sevenDaysAgo } },
         ],
       },
-      orderBy: { createdAt: 'asc' },
-      take: 20,
+      orderBy: { createdAt: 'desc' },
+      take: 100,
     });
+    // Live PENDING rows must never be starved by the 7-day EXPIRED sweep, so
+    // prioritise them within the bounded batch (Array#sort is stable in Node).
+    const candidates = rows
+      .sort(
+        (a, b) =>
+          Number(a.status !== TopUpStatus.PENDING) - Number(b.status !== TopUpStatus.PENDING),
+      )
+      .slice(0, 20);
     let charged = 0;
     for (const topUp of candidates) {
       const result = await this.reconcileTopUpRow(topUp, 'scheduler');
@@ -468,7 +511,7 @@ export class TopUpsService {
     },
     source: 'scheduler' | 'admin',
     actorId?: string,
-  ): Promise<'charged' | 'reprocessed' | 'duplicate' | 'not-eligible' | 'pending' | 'failed' | 'mismatch' | 'lookup-failed'> {
+  ): Promise<'charged' | 'reprocessed' | 'duplicate' | 'not-eligible' | 'pending' | 'failed' | 'mismatch' | 'lookup-failed' | 'credit-failed'> {
     const reprocessable =
       topUp.status === TopUpStatus.PENDING ||
       topUp.status === TopUpStatus.EXPIRED ||
@@ -480,9 +523,17 @@ export class TopUpsService {
       }
       return 'not-eligible';
     }
+    let lookup: Awaited<ReturnType<KashierClient['getOrderByMerchantRef']>>;
     try {
-      const lookup = await this.kashier.getOrderByMerchantRef(topUp.providerOrderRef);
-      if (!lookup.found) return 'pending';
+      lookup = await this.kashier.getOrderByMerchantRef(topUp.providerOrderRef);
+    } catch {
+      this.logger.warn(
+        `kashier ${source} reconcile lookup-failed ref=${topUp.providerOrderRef} status=${topUp.status}`,
+      );
+      return 'lookup-failed';
+    }
+    if (!lookup.found) return 'pending';
+    try {
       const success = lookup.payTransactions.find((txn) => classifyStoredStatus(txn.status) === 'success');
       if (success) {
         const expected = normalizeAmount(topUp.chargeAmount);
@@ -509,8 +560,15 @@ export class TopUpsService {
         return 'failed';
       }
       return 'pending';
-    } catch {
-      return 'lookup-failed';
+    } catch (error) {
+      if (isProviderTransactionDuplicate(error)) {
+        this.logger.warn(
+          `kashier ${source} reconcile duplicate ref=${topUp.providerOrderRef} status=${topUp.status}`,
+        );
+        return 'duplicate';
+      }
+      this.logCreditFailure(`${source} reconcile`, topUp.providerOrderRef, error);
+      return 'credit-failed';
     }
   }
 
@@ -556,11 +614,13 @@ export class TopUpsService {
       await tx.walletTransaction.create({
         data: {
           userId: topUp.userId,
-          topUpId: topUp.id,
           advanceId: advance.id,
           type: WalletTransactionType.ADVANCE_RECOVERY,
           amount: recoveryAmount.negated(),
           currency: topUp.currency,
+          // Deliberately NOT linked through topUpId: WalletTransaction.topUpId
+          // is UNIQUE for the one TOP_UP credit row. Recovery rows are linked
+          // to their top-up through AdvanceRecovery (advanceId, topUpId).
           note: `Automatic advance recovery from top-up ${topUp.id}`,
         },
       });

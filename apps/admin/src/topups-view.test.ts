@@ -3,6 +3,7 @@ import {
   TOP_UP_FILTERS,
   buildTopUpsPath,
   canReconcileTopUp,
+  isReconcileFailure,
   isTopUpStatus,
   reconcileResultLabel,
   topUpDate,
@@ -83,5 +84,18 @@ describe('reconcile helpers', () => {
     expect(reconcileResultLabel('charged')).toBeTruthy()
     expect(reconcileResultLabel('duplicate')).toBeTruthy()
     expect(reconcileResultLabel('not-eligible')).toBeTruthy()
+  })
+
+  it('shows a real DB/ledger failure as an error, not a success banner', () => {
+    expect(reconcileResultLabel('credit-failed')).toContain('لم يتغير الرصيد')
+    expect(reconcileResultLabel('lookup-failed')).toContain('Kashier')
+    expect(isReconcileFailure('credit-failed')).toBe(true)
+    expect(isReconcileFailure('lookup-failed')).toBe(true)
+    expect(isReconcileFailure('failed')).toBe(true)
+    expect(isReconcileFailure('mismatch')).toBe(true)
+    expect(isReconcileFailure('charged')).toBe(false)
+    expect(isReconcileFailure('duplicate')).toBe(false)
+    expect(isReconcileFailure('not-eligible')).toBe(false)
+    expect(isReconcileFailure('pending')).toBe(false)
   })
 })

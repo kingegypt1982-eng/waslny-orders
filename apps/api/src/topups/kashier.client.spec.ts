@@ -75,4 +75,49 @@ describe('KashierClient (network mocked)', () => {
     expect(url).toBe('https://test-api.kashier.io/v2/aggregator/transactions/TX-1');
     expect(init.headers).toMatchObject({ Authorization: 'test-secret-key' });
   });
+
+  it('reads the live transaction status from the body envelope', async () => {
+    // Sanitized fixture of the current live Kashier response shape:
+    // { body: { status, amount, currency, ... }, message }.
+    (global.fetch as jest.Mock).mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        body: { status: 'SUCCESS', amount: 53.61, currency: 'EGP', merchantOrderId: 'topup_fixture' },
+        message: 'The payment transaction has been retrieved successfully',
+      }),
+    });
+
+    const result = await new KashierClient(CONFIG).getTransactionStatus('TX-1');
+
+    expect(result).toEqual({ status: 'SUCCESS' });
+  });
+
+  it('parses the order lookup and keeps only pay operations', async () => {
+    (global.fetch as jest.Mock).mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        status: 'success',
+        data: [
+          {
+            merchantOrderId: 'topup_fixture',
+            status: 'CAPTURED',
+            transactions: [
+              { operation: 'initiate_r2p', transactionId: 'TX-0', status: 'SUCCESS', amount: 53.61, currency: 'EGP' },
+              { operation: 'pay', transactionId: 'TX-1', status: 'SUCCESS', amount: 53.61, currency: 'EGP' },
+            ],
+          },
+        ],
+      }),
+    });
+
+    const result = await new KashierClient(CONFIG).getOrderByMerchantRef('topup_fixture');
+
+    expect(result).toEqual({
+      found: true,
+      payTransactions: [{ transactionId: 'TX-1', status: 'SUCCESS', amount: 53.61, currency: 'EGP' }],
+    });
+    const [url, init] = (global.fetch as jest.Mock).mock.calls[0];
+    expect(url).toBe('https://test-api.kashier.io/v3/payment/orders?search=topup_fixture');
+    expect(init.headers).toMatchObject({ Authorization: 'test-secret-key' });
+  });
 });

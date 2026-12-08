@@ -28,6 +28,7 @@ export type ReconcileTopUpResult =
   | 'failed'
   | 'mismatch'
   | 'lookup-failed'
+  | 'credit-failed'
 
 export function reconcileResultLabel(result: string): string {
   const labels: Record<string, string> = {
@@ -38,9 +39,15 @@ export function reconcileResultLabel(result: string): string {
     pending: 'لا يزال معلقًا عند Kashier',
     failed: 'الدفع فشل عند Kashier',
     mismatch: 'مبلغ/عملة غير متطابق',
-    'lookup-failed': 'تعذر الاتصال بـ Kashier',
+    'lookup-failed': 'تعذر الاستعلام من Kashier — لم يتغير الرصيد',
+    'credit-failed': 'فشل تثبيت الشحنة/الاسترداد في قاعدة البيانات — لم يتغير الرصيد',
   }
   return labels[result] ?? result
+}
+
+/** Failures that must be shown as errors, not as a success banner. */
+export function isReconcileFailure(result: string): boolean {
+  return ['failed', 'mismatch', 'lookup-failed', 'credit-failed'].includes(result)
 }
 
 export function canReconcileTopUp(status: string): boolean {

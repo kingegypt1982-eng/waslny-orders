@@ -120,7 +120,9 @@ export class KashierClient {
       throw error;
     }
     const json = (await response.json()) as Record<string, unknown>;
-    const data = (json?.data ?? json) as Record<string, unknown>;
+    // Live Kashier wraps the transaction in `body`; older/sandbox responses
+    // use `data` (or the payload at the root). Accept all three shapes.
+    const data = (json?.data ?? json?.body ?? json) as Record<string, unknown>;
     const status = data?.status ?? (json as Record<string, unknown>)?.status ?? null;
     return { status: typeof status === 'string' ? status : null };
   }

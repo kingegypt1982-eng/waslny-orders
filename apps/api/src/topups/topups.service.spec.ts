@@ -39,6 +39,10 @@ function webhookData(overrides: Record<string, unknown> = {}) {
   };
 }
 
+function p2002(target: string[]) {
+  return Object.assign(new Error('Unique constraint failed'), { code: 'P2002', meta: { target } });
+}
+
 describe('TopUpsService (Kashier sandbox, all network mocked)', () => {
   const tx = {
     topUp: { updateMany: jest.fn() },
@@ -88,6 +92,9 @@ describe('TopUpsService (Kashier sandbox, all network mocked)', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    tx.topUp.updateMany.mockReset();
+    tx.walletTransaction.create.mockReset();
+    tx.captainAdvance.update.mockReset();
     kashier.redirectUrl = 'https://app.test/payment-redirect';
     for (const key of ENV_KEYS) delete process.env[key];
     prisma.$transaction.mockImplementation(async (callback: any) => callback(tx));
@@ -279,6 +286,16 @@ describe('TopUpsService (Kashier sandbox, all network mocked)', () => {
 
   const pendingTopUp = { id: 't1', userId: 'cap1', amount: 200, creditAmount: 200, chargeAmount: 200, feeAmount: 0, feePercent: 2.5, feeFixed: 0, currency: 'EGP', status: 'PENDING', providerOrderRef: 'topup_abc123' };
 
+  const pending50 = { ...pendingTopUp, amount: 50, creditAmount: 50, chargeAmount: 53.61, feeAmount: 3.61 };
+  const ledgerRows = () => tx.walletTransaction.create.mock.calls.map((call: any[]) => call[0].data);
+
+  function setup50() {
+    kashier.verifyWebhook.mockReturnValue(true);
+    prisma.topUp.findUnique.mockResolvedValue({ ...pending50 });
+    kashier.getTransactionStatus.mockResolvedValue({ status: 'SUCCESS' });
+    tx.topUp.updateMany.mockResolvedValue({ count: 1 });
+  }
+
   function validSetup() {
     kashier.verifyWebhook.mockReturnValue(true);
     prisma.topUp.findUnique.mockResolvedValue({ ...pendingTopUp });
@@ -327,7 +344,8 @@ describe('TopUpsService (Kashier sandbox, all network mocked)', () => {
     const recoveryLedger = tx.walletTransaction.create.mock.calls
       .map((call) => call[0].data)
       .find((row) => row.type === 'ADVANCE_RECOVERY');
-    expect(recoveryLedger).toMatchObject({ userId: 'cap1', topUpId: 't1', advanceId: 'adv1' });
+    expect(recoveryLedger).toMatchObject({ userId: 'cap1', advanceId: 'adv1' });
+    expect(recoveryLedger).not.toHaveProperty('topUpId');
     expect(recoveryLedger!.amount.toFixed(2)).toBe('-200.00');
     const update = tx.captainAdvance.update.mock.calls[0][0];
     expect(update.data.remainingAmount.toFixed(2)).toBe('100.00');
@@ -349,6 +367,104 @@ describe('TopUpsService (Kashier sandbox, all network mocked)', () => {
     expect(update.data.remainingAmount.toFixed(2)).toBe('0.00');
     expect(update.data.status).toBe('RECOVERED');
     expect(update.data.recoveredAt).toBeInstanceOf(Date);
+  });
+
+  it('A: a top-up larger than the open advance recovers only the debt', async () => {
+    setup50();
+    tx.captainAdvance.findMany.mockResolvedValue([{ id: 'adv1', remainingAmount: new Prisma.Decimal(20) }]);
+    tx.advanceRecovery.createMany.mockResolvedValue({ count: 1 });
+    tx.wallet.findUnique.mockResolvedValue({ balance: new Prisma.Decimal(59.94) });
+
+    await service.handleWebhook('sig', { data: webhookData({ amount: 53.61 }) });
+
+    const rows = ledgerRows();
+    expect(rows.find((r: any) => r.type === 'TOP_UP')).toMatchObject({ topUpId: 't1' });
+    const recovery = rows.find((r: any) => r.type === 'ADVANCE_RECOVERY');
+    expect(recovery).toMatchObject({ userId: 'cap1', advanceId: 'adv1' });
+    expect(recovery).not.toHaveProperty('topUpId');
+    expect(recovery.amount.toFixed(2)).toBe('-20.00');
+    expect(tx.wallet.update.mock.calls[0][0].data.balance.increment.toFixed(2)).toBe('50.00');
+    expect(tx.wallet.updateMany.mock.calls[0][0].data.balance.decrement.toFixed(2)).toBe('20.00');
+    expect(tx.captainAdvance.update.mock.calls[0][0].data.remainingAmount.toFixed(2)).toBe('0.00');
+    expect(tx.captainAdvance.update.mock.calls[0][0].data.status).toBe('RECOVERED');
+  });
+
+  it('B: a top-up smaller than the open advance recovers only the credit', async () => {
+    setup50();
+    tx.captainAdvance.findMany.mockResolvedValue([{ id: 'adv1', remainingAmount: new Prisma.Decimal(80) }]);
+    tx.advanceRecovery.createMany.mockResolvedValue({ count: 1 });
+    tx.wallet.findUnique.mockResolvedValue({ balance: new Prisma.Decimal(59.94) });
+
+    await service.handleWebhook('sig', { data: webhookData({ amount: 53.61 }) });
+
+    const recovery = ledgerRows().find((r: any) => r.type === 'ADVANCE_RECOVERY');
+    expect(recovery.amount.toFixed(2)).toBe('-50.00');
+    expect(tx.wallet.updateMany.mock.calls[0][0].data.balance.decrement.toFixed(2)).toBe('50.00');
+    expect(tx.captainAdvance.update.mock.calls[0][0].data.remainingAmount.toFixed(2)).toBe('30.00');
+    expect(tx.captainAdvance.update.mock.calls[0][0].data.status).toBe('OPEN');
+  });
+
+  it('C: an unapproved advance request never deducts anything', async () => {
+    setup50();
+    tx.captainAdvance.findMany.mockResolvedValue([]); // request is PENDING, no CaptainAdvance row
+
+    await service.handleWebhook('sig', { data: webhookData({ amount: 53.61 }) });
+
+    expect(tx.wallet.update).toHaveBeenCalledTimes(1);
+    expect(tx.wallet.updateMany).not.toHaveBeenCalled();
+    expect(tx.advanceRecovery.createMany).not.toHaveBeenCalled();
+    expect(ledgerRows().map((r: any) => r.type)).toEqual(['TOP_UP']);
+  });
+
+  it('D: a top-up with no advance credits the full net amount', async () => {
+    setup50();
+    tx.captainAdvance.findMany.mockResolvedValue([]);
+
+    await service.handleWebhook('sig', { data: webhookData({ amount: 53.61 }) });
+
+    expect(tx.wallet.update.mock.calls[0][0].data.balance.increment.toFixed(2)).toBe('50.00');
+    expect(tx.wallet.updateMany).not.toHaveBeenCalled();
+    expect(ledgerRows().map((r: any) => r.type)).toEqual(['TOP_UP']);
+  });
+
+  it('repays multiple open advances oldest first', async () => {
+    setup50();
+    tx.captainAdvance.findMany.mockResolvedValue([
+      { id: 'adv-old', remainingAmount: new Prisma.Decimal(20) },
+      { id: 'adv-new', remainingAmount: new Prisma.Decimal(50) },
+    ]);
+    tx.advanceRecovery.createMany.mockResolvedValue({ count: 1 });
+    tx.wallet.findUnique.mockResolvedValue({ balance: new Prisma.Decimal(59.94) });
+
+    await service.handleWebhook('sig', { data: webhookData({ amount: 53.61 }) });
+
+    expect(tx.captainAdvance.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      orderBy: { createdAt: 'asc' },
+    }));
+    expect(tx.advanceRecovery.createMany.mock.calls[0][0].data[0]).toMatchObject({ advanceId: 'adv-old' });
+    expect(tx.advanceRecovery.createMany.mock.calls[0][0].data[0].amount.toFixed(2)).toBe('20.00');
+    expect(tx.advanceRecovery.createMany.mock.calls[1][0].data[0]).toMatchObject({ advanceId: 'adv-new' });
+    expect(tx.advanceRecovery.createMany.mock.calls[1][0].data[0].amount.toFixed(2)).toBe('30.00');
+    expect(tx.captainAdvance.update.mock.calls[0][0].data).toMatchObject({ status: 'RECOVERED' });
+    expect(tx.captainAdvance.update.mock.calls[0][0].data.remainingAmount.toFixed(2)).toBe('0.00');
+    expect(tx.captainAdvance.update.mock.calls[1][0].data).toMatchObject({ status: 'OPEN' });
+    expect(tx.captainAdvance.update.mock.calls[1][0].data.remainingAmount.toFixed(2)).toBe('20.00');
+    expect(tx.wallet.updateMany.mock.calls.map((c: any[]) => c[0].data.balance.decrement.toFixed(2))).toEqual(['20.00', '30.00']);
+  });
+
+  it('repays an advance equal to the credit and leaves the wallet net unchanged', async () => {
+    setup50();
+    tx.captainAdvance.findMany.mockResolvedValue([{ id: 'adv1', remainingAmount: new Prisma.Decimal(50) }]);
+    tx.advanceRecovery.createMany.mockResolvedValue({ count: 1 });
+    tx.wallet.findUnique.mockResolvedValue({ balance: new Prisma.Decimal(59.94) }); // 9.94 + 50 credit
+
+    await service.handleWebhook('sig', { data: webhookData({ amount: 53.61 }) });
+
+    expect(tx.wallet.update.mock.calls[0][0].data.balance.increment.toFixed(2)).toBe('50.00');
+    expect(tx.wallet.updateMany.mock.calls[0][0].data.balance.decrement.toFixed(2)).toBe('50.00');
+    expect(tx.captainAdvance.update.mock.calls[0][0].data.remainingAmount.toFixed(2)).toBe('0.00');
+    expect(tx.captainAdvance.update.mock.calls[0][0].data.status).toBe('RECOVERED');
+    expect(tx.advanceRecovery.createMany.mock.calls[0][0].data[0].amount.toFixed(2)).toBe('50.00');
   });
 
   it('credits creditAmount (not chargeAmount) on a grossed-up webhook', async () => {
@@ -403,11 +519,107 @@ describe('TopUpsService (Kashier sandbox, all network mocked)', () => {
     validSetup();
     tx.topUp.updateMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 });
 
-    await service.handleWebhook('sig', { data: webhookData() });
-    await service.handleWebhook('sig', { data: webhookData() });
+    await Promise.all([
+      service.handleWebhook('sig', { data: webhookData() }),
+      service.handleWebhook('sig', { data: webhookData() }),
+    ]);
 
     expect(tx.wallet.update).toHaveBeenCalledTimes(1);
     expect(tx.walletTransaction.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('surfaces a non-provider unique violation instead of swallowing it as duplicate', async () => {
+    setup50();
+    tx.captainAdvance.findMany.mockResolvedValue([{ id: 'adv1', remainingAmount: new Prisma.Decimal(20) }]);
+    tx.advanceRecovery.createMany.mockResolvedValue({ count: 1 });
+    tx.wallet.findUnique.mockResolvedValue({ balance: new Prisma.Decimal(59.94) });
+    // TOP_UP insert succeeds; the recovery ledger insert hits the ledger unique index.
+    tx.walletTransaction.create
+      .mockResolvedValueOnce({ id: 'wt-topup' })
+      .mockRejectedValueOnce(p2002(['topUpId']));
+    const error = jest.fn();
+    (service as any).logger = { log: jest.fn(), warn: jest.fn(), error };
+
+    await expect(service.handleWebhook('sig', { data: webhookData({ amount: 53.61 }) }))
+      .rejects.toMatchObject({ code: 'P2002' });
+
+    expect(error).toHaveBeenCalledWith(
+      expect.stringMatching(/credit-failed .*code=P2002 target=topUpId/),
+    );
+  });
+
+  it('rolls the whole claim back when the recovery ledger write fails', async () => {
+    // Stateful transaction double: restores its snapshot if the callback throws,
+    // so the test proves claim + credit + recovery are one all-or-nothing unit.
+    const state = {
+      status: 'PENDING',
+      balance: 9.94,
+      ledger: [] as string[],
+      recoveries: 0,
+      advanceRemaining: 50,
+      advanceStatus: 'OPEN',
+    };
+    const failingTx = {
+      topUp: {
+        updateMany: async () => {
+          state.status = 'SUCCEEDED';
+          return { count: 1 };
+        },
+      },
+      wallet: {
+        update: async ({ data }: any) => {
+          state.balance += Number(data.balance.increment);
+        },
+        findUnique: async () => ({ balance: new Prisma.Decimal(state.balance) }),
+        updateMany: async ({ data }: any) => {
+          state.balance -= Number(data.balance.decrement);
+          return { count: 1 };
+        },
+      },
+      walletTransaction: {
+        create: async ({ data }: any) => {
+          if (data.type === 'ADVANCE_RECOVERY') throw p2002(['topUpId']);
+          state.ledger.push(data.type);
+          return { id: `wt-${state.ledger.length}` };
+        },
+      },
+      captainAdvance: {
+        findMany: async () => [{ id: 'adv1', remainingAmount: new Prisma.Decimal(state.advanceRemaining) }],
+        update: async ({ data }: any) => {
+          state.advanceRemaining = Number(data.remainingAmount);
+          state.advanceStatus = data.status;
+        },
+      },
+      advanceRecovery: {
+        createMany: async () => {
+          state.recoveries += 1;
+          return { count: 1 };
+        },
+      },
+    };
+    prisma.$transaction.mockImplementationOnce(async (callback: any) => {
+      const before = JSON.stringify(state);
+      try {
+        return await callback(failingTx);
+      } catch (err) {
+        Object.assign(state, JSON.parse(before));
+        throw err;
+      }
+    });
+    setup50();
+    tx.captainAdvance.findMany.mockResolvedValue([{ id: 'adv1', remainingAmount: new Prisma.Decimal(50) }]);
+
+    await expect(service.handleWebhook('sig', { data: webhookData({ amount: 53.61 }) }))
+      .rejects.toMatchObject({ code: 'P2002' });
+
+    expect(state).toEqual({
+      status: 'PENDING',
+      balance: 9.94,
+      ledger: [],
+      recoveries: 0,
+      advanceRemaining: 50,
+      advanceStatus: 'OPEN',
+    });
   });
 
   it('fails top-ups on amount or currency mismatch without crediting', async () => {
@@ -660,6 +872,25 @@ describe('TopUpsService (Kashier sandbox, all network mocked)', () => {
     expect(tx.wallet.update).not.toHaveBeenCalled();
   });
 
+  it('reconciler re-verifies EXPIRED rows with Kashier for up to 7 days', async () => {
+    const expired = reconRow({ status: 'EXPIRED' });
+    prisma.topUp.findMany.mockResolvedValue([expired]);
+    kashier.getOrderByMerchantRef.mockResolvedValue({ found: true, payTransactions: [payTxn()] });
+    tx.topUp.updateMany.mockResolvedValue({ count: 1 });
+
+    expect(await service.reconcilePendingBatch(new Date())).toEqual({ checked: 1, charged: 1 });
+    expect(kashier.getOrderByMerchantRef).toHaveBeenCalledWith('topup_abc123');
+    expect(tx.wallet.update).toHaveBeenCalledTimes(1);
+  });
+
+  it('reconciler never credits an EXPIRED row without a confirmed SUCCESS pay', async () => {
+    prisma.topUp.findMany.mockResolvedValue([reconRow({ status: 'EXPIRED' })]);
+    kashier.getOrderByMerchantRef.mockResolvedValue({ found: true, payTransactions: [payTxn({ status: 'PENDING' })] });
+
+    expect(await service.reconcilePendingBatch(new Date())).toEqual({ checked: 1, charged: 0 });
+    expect(tx.wallet.update).not.toHaveBeenCalled();
+  });
+
   it('reconciler selects the documented age window with a bounded batch', async () => {
     prisma.topUp.findMany.mockResolvedValue([]);
     const now = new Date('2026-10-10T12:00:00Z');
@@ -670,9 +901,33 @@ describe('TopUpsService (Kashier sandbox, all network mocked)', () => {
     const pending = where.OR.find((b: any) => b.status === 'PENDING');
     expect(new Date(pending.createdAt.gt).getTime()).toBe(now.getTime() - 60 * 60_000);
     expect(new Date(pending.createdAt.lt).getTime()).toBe(now.getTime() - 30_000);
+    const expired = where.OR.find((b: any) => b.status === 'EXPIRED');
+    expect(new Date(expired.createdAt.gt).getTime()).toBe(now.getTime() - 7 * 24 * 60 * 60_000);
     const failed = where.OR.find((b: any) => b.status === 'FAILED');
     expect(new Date(failed.createdAt.gt).getTime()).toBe(now.getTime() - 7 * 24 * 60 * 60_000);
-    expect(prisma.topUp.findMany.mock.calls[0][0].take).toBe(20);
+    expect(prisma.topUp.findMany.mock.calls[0][0].take).toBe(100);
+    // Stale PENDING rows are expired first, so they stay in the 7-day sweep.
+    expect(prisma.topUp.updateMany).toHaveBeenCalledWith({
+      where: { status: 'PENDING', createdAt: { lt: new Date(now.getTime() - 60 * 60_000) } },
+      data: { status: 'EXPIRED', failureReason: 'Session expired' },
+    });
+  });
+
+  it('never lets a backlog of EXPIRED rows starve a live PENDING row', async () => {
+    const expired = Array.from({ length: 20 }, (_, i) =>
+      reconRow({ id: `e${i}`, status: 'EXPIRED', providerOrderRef: `topup_exp_${i}` }),
+    );
+    const pending = reconRow({ id: 'p1', status: 'PENDING', providerOrderRef: 'topup_pending' });
+    prisma.topUp.findMany.mockResolvedValue([...expired, pending]);
+    kashier.getOrderByMerchantRef.mockImplementation(async (ref: string) =>
+      ref === 'topup_pending'
+        ? { found: true, payTransactions: [payTxn()] }
+        : { found: true, payTransactions: [payTxn({ status: 'PENDING' })] },
+    );
+    tx.topUp.updateMany.mockResolvedValue({ count: 1 });
+
+    expect(await service.reconcilePendingBatch(new Date())).toEqual({ checked: 20, charged: 1 });
+    expect(kashier.getOrderByMerchantRef.mock.calls[0][0]).toBe('topup_pending');
   });
 
   it('admin reconcile charges an eligible pending top-up through claimAndCredit', async () => {
@@ -702,6 +957,25 @@ describe('TopUpsService (Kashier sandbox, all network mocked)', () => {
 
     expect(result.result).toBe('duplicate');
     expect(tx.wallet.update).not.toHaveBeenCalled();
+  });
+
+  it('admin reconcile twice credits once and then reports not-eligible', async () => {
+    const pending = reconRow();
+    const succeeded = { ...pending, status: 'SUCCEEDED' };
+    prisma.topUp.findUnique
+      .mockResolvedValueOnce(pending)
+      .mockResolvedValueOnce(succeeded) // read-back after first reconcile
+      .mockResolvedValueOnce(succeeded) // second reconcile lookup
+      .mockResolvedValueOnce(succeeded); // second read-back
+    kashier.getOrderByMerchantRef.mockResolvedValue({ found: true, payTransactions: [payTxn()] });
+    tx.topUp.updateMany.mockResolvedValueOnce({ count: 1 });
+
+    expect((await service.reconcileTopUpByAdmin('t1', 'admin1')).result).toBe('charged');
+    expect((await service.reconcileTopUpByAdmin('t1', 'admin1')).result).toBe('not-eligible');
+
+    expect(tx.wallet.update).toHaveBeenCalledTimes(1);
+    expect(tx.walletTransaction.create).toHaveBeenCalledTimes(1);
+    expect(kashier.getOrderByMerchantRef).toHaveBeenCalledTimes(1);
   });
 
   it('admin reconcile returns not-eligible for already succeeded/non-reprocessable rows', async () => {
