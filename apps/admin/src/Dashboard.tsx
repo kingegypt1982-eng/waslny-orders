@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { Link, NavLink, Navigate, Outlet, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Activity, AlertTriangle, ArrowRight, ArrowUpRight, Bike, Boxes, Check, ChevronDown, CircleDollarSign, ClipboardList, Download, Eye, Globe2, HandCoins, LayoutDashboard, LifeBuoy, Menu, MoreHorizontal, Search, Settings2, ShieldCheck, Smartphone, Undo2, UserPlus, Users, WalletCards, X } from 'lucide-react'
+import { Activity, AlertTriangle, ArrowRight, ArrowUpRight, Bike, Boxes, Check, ChevronDown, CircleDollarSign, ClipboardList, Download, Eye, Globe2, HandCoins, LayoutDashboard, LifeBuoy, MapPinned, Menu, MoreHorizontal, Search, Settings2, ShieldCheck, Smartphone, Undo2, UserPlus, Users, WalletCards, X } from 'lucide-react'
 import './dashboard.css'
 import { applicationReviewLabel, captainDocFields, isDocUploaded } from './labels'
 import { vehicleBrandLabel, vehicleModelLabel } from './vehicle-catalog'
@@ -26,6 +26,10 @@ import {
   type PricingForm,
   type PricingPayload,
 } from './pricing-form'
+
+// Leaflet and OpenStreetMap are only needed on one screen, so the page (and its
+// CSS) stays in its own chunk instead of inflating the main admin bundle.
+const CaptainsMapPage = lazy(() => import('./CaptainsMapPage'))
 
 type PricingRecord = Record<string, unknown>
 type Order = { id: string; reference: string; status: string; pickupLabel: string; deliveryLabel: string; price: number; createdAt: string; client?: { name: string }; captain?: { id?: string; name: string } | null }
@@ -56,6 +60,7 @@ const navigation: { label: string; to: string; icon: typeof Users; stat?: 'openO
   { label: 'Overview', to: '/', icon: LayoutDashboard },
   { label: 'Orders', to: '/orders', icon: ClipboardList, stat: 'openOrders' },
   { label: 'Captains', to: '/captains', icon: Bike, stat: 'pendingCaptains' },
+  { label: 'خريطة الكباتن', to: '/captains-map', icon: MapPinned },
   { label: 'Clients', to: '/clients', icon: Users },
   { label: 'Wallets', to: '/wallets', icon: WalletCards },
   { label: 'Top-ups', to: '/topups', icon: CircleDollarSign },
@@ -125,7 +130,7 @@ function Frame() {
   const [menuOpen, setMenuOpen] = useState(false)
   const location = useLocation()
   const { data: stats } = useData<DashboardData>('dashboard', '/admin/dashboard')
-  const section = location.pathname.startsWith('/captains') ? 'Captains' : navigation.find((item) => item.to === location.pathname)?.label ?? (location.pathname === '/pricing' ? 'Pricing' : 'Settings')
+  const section = location.pathname.startsWith('/captains-map') ? 'خريطة الكباتن' : location.pathname.startsWith('/captains') ? 'Captains' : navigation.find((item) => item.to === location.pathname)?.label ?? (location.pathname === '/pricing' ? 'Pricing' : 'Settings')
   return <div className="shell"><aside className={`sidebar ${menuOpen ? 'sidebar-open' : ''}`}>
     <Link to="/" className="brand" onClick={() => setMenuOpen(false)}><span className="brand-mark"><Boxes size={19} /></span>wasalny<span className="brand-light">orders</span></Link>
     <div className="workspace"><span className="workspace-avatar">W</span><span><strong>Wasalny Logistics</strong><small>Operations workspace</small></span><ChevronDown size={15} /></div>
@@ -760,5 +765,5 @@ function CommissionRefundsPage() {
 }
 
 export default function Dashboard() {
-  return <Routes><Route path="/login" element={<AuthPage />} /><Route element={<AdminAccessGate />}><Route element={<Frame />}><Route index element={<Overview />} /><Route path="orders" element={<OrdersPage />} /><Route path="captains" element={<CaptainsPage />} /><Route path="captains/:userId" element={<CaptainReviewPage />} /><Route path="clients" element={<ClientsPage />} /><Route path="wallets" element={<WalletsPage />} /><Route path="topups" element={<TopUpsPage />} /><Route path="advance-requests" element={<AdvanceRequestsPage />} /><Route path="commission-refunds" element={<CommissionRefundsPage />} /><Route path="app-update" element={<AppUpdatePage />} /><Route path="sos" element={<SosPage />} /><Route path="support" element={<SupportPage />} /><Route path="site-leads" element={<SiteLeadsPage />} /><Route path="site-settings" element={<SiteSettingsPage />} /><Route path="reports" element={<ReportsPage />} /><Route path="pricing" element={<PricingPage />} /><Route path="settings" element={<SettingsPage />} /><Route path="*" element={<Navigate to="/login" replace />} /></Route></Route></Routes>
+  return <Routes><Route path="/login" element={<AuthPage />} /><Route element={<AdminAccessGate />}><Route element={<Frame />}><Route index element={<Overview />} /><Route path="orders" element={<OrdersPage />} /><Route path="captains" element={<CaptainsPage />} /><Route path="captains-map" element={<Suspense fallback={<div className="panel captains-route-loading">جارٍ تحميل الخريطة…</div>}><CaptainsMapPage /></Suspense>} /><Route path="captains/:userId" element={<CaptainReviewPage />} /><Route path="clients" element={<ClientsPage />} /><Route path="wallets" element={<WalletsPage />} /><Route path="topups" element={<TopUpsPage />} /><Route path="advance-requests" element={<AdvanceRequestsPage />} /><Route path="commission-refunds" element={<CommissionRefundsPage />} /><Route path="app-update" element={<AppUpdatePage />} /><Route path="sos" element={<SosPage />} /><Route path="support" element={<SupportPage />} /><Route path="site-leads" element={<SiteLeadsPage />} /><Route path="site-settings" element={<SiteSettingsPage />} /><Route path="reports" element={<ReportsPage />} /><Route path="pricing" element={<PricingPage />} /><Route path="settings" element={<SettingsPage />} /><Route path="*" element={<Navigate to="/login" replace />} /></Route></Route></Routes>
 }
