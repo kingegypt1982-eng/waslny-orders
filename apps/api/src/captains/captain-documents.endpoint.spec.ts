@@ -1,0 +1,98 @@
+import { INestApplication } from '@nestjs/common';
+import { JwtModule, JwtService } from '@nestjs/jwt';
+import { PassportModule } from '@nestjs/passport';
+import { Test } from '@nestjs/testing';
+import * as request from 'supertest';
+import { AdminController } from '../admin/admin.controller';
+import { AdminService } from '../admin/admin.service';
+import { AdminNotificationsService } from '../admin-notifications/admin-notifications.service';
+import { JwtStrategy } from '../auth/jwt.strategy';
+import { RolesGuard } from '../auth/roles.guard';
+import { FcmService } from '../firebase/fcm.service';
+import { PrismaService } from '../prisma/prisma.service';
+import { RedisService } from '../redis/redis.module';
+import { StorageService } from '../storage/storage.service';
+import { TopUpsService } from '../topups/topups.service';
+import { CaptainsController } from './captains.controller';
+import { NationalIdCryptoService } from './national-id-crypto.service';
+
+describe('Captain document endpoints authorization', () => {
+  let app: INestApplication;
+  let jwt: JwtService;
+
+  beforeAll(async () => {
+    process.env.JWT_SECRET = 'unit-test-secret';
+    const users: Record<string, any> = {
+      admin: { id: 'admin', role: 'ADMIN', email: 'a@x.com', name: 'Admin', suspendedAt: null },
+      captain: { id: 'captain', role: 'CAPTAIN', email: 'c@x.com', name: 'Captain', suspendedAt: null },
+      client: { id: 'client', role: 'CLIENT', email: 'u@x.com', name: 'Client', suspendedAt: null },
+    };
+
+    const module = await Test.createTestingModule({
+      imports: [PassportModule, JwtModule.register({ secret: 'unit-test-secret' })],
+      controllers: [CaptainsController, AdminController],
+      providers: [
+        JwtStrategy,
+        RolesGuard,
+        {
+          provide: PrismaService,
+          useValue: {
+            user: { findUnique: jest.fn(async ({ where }: any) => users[where.id]) },
+          },
+        },
+        { provide: RedisService, useValue: {} },
+        { provide: NationalIdCryptoService, useValue: {} },
+        { provide: FcmService, useValue: {} },
+        { provide: StorageService, useValue: {} },
+        { provide: AdminService, useValue: {} },
+        { provide: AdminNotificationsService, useValue: {} },
+        { provide: TopUpsService, useValue: {} },
+      ],
+    }).compile();
+
+    app = module.createNestApplication();
+    app.setGlobalPrefix('api/v1');
+    await app.init();
+    jwt = module.get(JwtService);
+  });
+
+  afterAll(async () => {
+    await app?.close();
+  });
+
+  async function token(id: string): Promise<string> {
+    return jwt.signAsync({ sub: id, role: 'CLIENT' });
+  }
+
+  it('rejects unauthenticated document requests with 401', async () => {
+    await request(app.getHttpServer())
+      .get('/api/v1/captains/me/documents/profile-photo')
+      .expect(401);
+    await request(app.getHttpServer())
+      .post('/api/v1/captains/documents/identity')
+      .expect(401);
+    await request(app.getHttpServer())
+      .get('/api/v1/admin/captains/u1/documents/identity')
+      .expect(401);
+  });
+
+  it('rejects a client or admin on captain routes with 403', async () => {
+    await request(app.getHttpServer())
+      .get('/api/v1/captains/me/documents/profile-photo')
+      .set('Authorization', `Bearer ${await token('client')}`)
+      .expect(403);
+    await request(app.getHttpServer())
+      .post('/api/v1/captains/documents/identity')
+      .set('Authorization', `Bearer ${await token('admin')}`)
+      .expect(403);
+  });
+
+  it('rejects captains and clients on admin document routes with 403', async () => {
+    for (const id of ['captain', 'client']) {
+      await request(app.getHttpServer())
+        .get('/api/v1/admin/captains/u1/documents/identity')
+        .set('Authorization', `Bearer ${await token(id)}`)
+        .expect(403);
+    }
+  });
+});

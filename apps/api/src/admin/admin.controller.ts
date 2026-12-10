@@ -1,6 +1,7 @@
-import { Body, Controller, Get, Param, Patch, Post, Query, StreamableFile, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post, Query, Res, StreamableFile, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { CaptainStatus } from '@prisma/client';
+import type { Response } from 'express';
 import { createReadStream } from 'fs';
 import { basename } from 'path';
 import { IsBoolean } from 'class-validator';
@@ -65,11 +66,18 @@ export class AdminController {
   @Get('captains/map') captainsMap(@Query() query: AdminCaptainsMapQueryDto) { return this.admin.captainsMap(query); }
   @Get('captains/:userId') captain(@Param('userId') userId: string) { return this.admin.captain(userId); }
   @Get('captains/:userId/documents/:type')
-  async captainDocument(@Param('userId') userId: string, @Param('type') type: string) {
+  async captainDocument(
+    @Param('userId') userId: string,
+    @Param('type') type: string,
+    @Res({ passthrough: true }) res: Response,
+  ) {
     const file = await this.admin.captainDocument(userId, type);
-    return new StreamableFile(createReadStream(file.path), {
-      type: file.mimeType,
-      disposition: `inline; filename="${basename(file.path)}"`,
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    return new StreamableFile(file.stream, {
+      type: file.contentType,
+      disposition: `inline; filename="${basename(file.key ?? 'document')}"`,
+      ...(file.size ? { length: file.size } : {}),
     });
   }
   @Post('captains/:userId/approve') approve(@Param('userId') id: string) { return this.admin.reviewCaptain(id, CaptainStatus.ACTIVE); }

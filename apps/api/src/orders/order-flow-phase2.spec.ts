@@ -55,6 +55,7 @@ describe('Order flow phase 2 guards, location and rating', () => {
     policies,
     chat as any,
     fcm as any,
+    { get: jest.fn(), put: jest.fn(), delete: jest.fn(), exists: jest.fn(), list: jest.fn() } as any,
   );
 
   beforeEach(() => {

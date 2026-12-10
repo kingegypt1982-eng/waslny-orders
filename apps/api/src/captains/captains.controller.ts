@@ -1,13 +1,12 @@
-import { Body, Controller, Get, Logger, Param, Patch, Post, StreamableFile, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Logger, Param, Patch, Post, Res, StreamableFile, UseGuards } from '@nestjs/common';
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { IsBoolean, IsNumber, IsOptional, IsString, Max, Min } from 'class-validator';
 import { randomUUID } from 'crypto';
-import { existsSync, createReadStream } from 'fs';
-import { mkdir, writeFile } from 'fs/promises';
-import { basename, dirname, join, resolve } from 'path';
+import type { Response } from 'express';
+import { basename } from 'path';
 import { memoryStorage } from 'multer';
 import { CaptainAdvanceStatus, CaptainStatus, OrderStatus } from '@prisma/client';
 import { PrismaClientKnownRequestError } from '@prisma/client/runtime/library';
@@ -22,8 +21,21 @@ import { CaptainProfileUpdateDto } from './captain-profile.dto';
 import { netEarnings, periodStarts, tierProgress } from './captain-achievements';
 import { normalizeVehicleMake, normalizeVehicleModel } from './vehicle-catalog';
 import { DEFAULT_MAX_RADIUS_KM, DEFAULT_MIN_RADIUS_KM } from '../orders/orders.constants';
-import { toPosixPath } from '../orders/proof-upload';
 import { FcmService } from '../firebase/fcm.service';
+import { StorageService } from '../storage/storage.service';
+import { detectDocumentContent } from '../storage/document-content';
+import {
+  belongsToCaptain,
+  captainDocumentPrefix,
+  documentField,
+  isSafeStorageKey,
+  storedDocumentKey,
+} from '../storage/document-types';
+import { resolveDocumentStates } from '../storage/captain-documents';
+import {
+  INVALID_DOCUMENT_MESSAGE,
+  MISSING_DOCUMENT_MESSAGE,
+} from '../storage/object-storage';
 import {
   ClearDeviceTokenDto,
   DeviceTokenDto,
@@ -52,6 +64,7 @@ export class CaptainsController {
     private readonly redis: RedisService,
     private readonly crypto: NationalIdCryptoService,
     private readonly fcm: FcmService,
+    private readonly storage: StorageService,
   ) {}
 
   @Get('me') async profile(@CurrentUser() user: { id: string }) {
@@ -84,9 +97,13 @@ export class CaptainsController {
     const safe = { ...profile } as Record<string, unknown>;
     delete safe.nationalIdEncrypted;
     delete safe.nationalIdHash;
+    // A single bucket listing backs every document type; failures fall back to
+    // the database view so the profile endpoint keeps working during an outage.
+    const documentStates = await resolveDocumentStates(this.storage, user.id, profile);
     return {
       ...safe,
       missing,
+      documentStates,
       radiusBand: {
         min: Number(settings?.minRadiusKm ?? DEFAULT_MIN_RADIUS_KM),
         max: Number(settings?.maxRadiusKm ?? DEFAULT_MAX_RADIUS_KM),
@@ -147,53 +164,85 @@ export class CaptainsController {
   @UseInterceptors(FileInterceptor('file', {
     storage: memoryStorage(),
     limits: { fileSize: 8 * 1024 * 1024 },
-    fileFilter: (_request, file, callback) => {
-      if (!['application/pdf', 'image/jpeg', 'image/png'].includes(file.mimetype)) {
-        callback(new BadRequestException('Upload a PDF, JPG, or PNG file'), false);
-        return;
-      }
-      callback(null, true);
-    },
   }))
   async uploadDocument(
     @CurrentUser() user: { id: string },
     @Param('type') type: string,
     @UploadedFile() file: Express.Multer.File,
   ) {
-    const field = documentFields[type as keyof typeof documentFields];
+    const field = documentField(type);
     if (!field || !file) throw new BadRequestException('Document type and file are required');
-    const extension = file.mimetype === 'application/pdf' ? '.pdf' : file.mimetype === 'image/png' ? '.png' : '.jpg';
-    const relativePath = toPosixPath(join('captains', user.id, `${randomUUID()}${extension}`));
-    const absolutePath = join(process.cwd(), 'uploads', relativePath);
-    await mkdir(dirname(absolutePath), { recursive: true });
-    await writeFile(absolutePath, file.buffer);
-    await this.prisma.captainProfile.update({ where: { userId: user.id }, data: { [field]: relativePath } });
+
+    // The declared MIME type and filename are client-controlled; only the bytes
+    // decide what the document is and which extension/content type it gets.
+    const detected = detectDocumentContent(file.buffer);
+    if (!detected) throw new BadRequestException(INVALID_DOCUMENT_MESSAGE);
+
+    const key = `${captainDocumentPrefix(user.id)}${type}/${randomUUID()}${detected.extension}`;
+    if (!isSafeStorageKey(key)) throw new BadRequestException('Document key is invalid');
+
+    const existing = await this.prisma.captainProfile.findUnique({
+      where: { userId: user.id },
+      select: { [field]: true },
+    });
+    const oldKey = storedDocumentKey((existing as Record<string, unknown> | null)?.[field]);
+
+    await this.storage.put(key, file.buffer, detected.contentType);
+    try {
+      await this.prisma.captainProfile.update({
+        where: { userId: user.id },
+        data: { [field]: key },
+      });
+    } catch (error) {
+      // Compensation: the database never learned about the new object.
+      try {
+        await this.storage.delete(key);
+      } catch {
+        // Best effort; the original database error is the one to report.
+      }
+      throw error;
+    }
+
+    if (oldKey && oldKey !== key && belongsToCaptain(oldKey, user.id)) {
+      try {
+        await this.storage.delete(oldKey);
+      } catch {
+        // The new document is already live; a failed cleanup must not fail the
+        // request. The warning intentionally omits the key/path.
+        this.logger.warn('Could not delete a replaced captain document');
+      }
+    }
+
     return { type, uploaded: true };
   }
 
   @Get('me/documents/:type')
-  async myDocument(@CurrentUser() user: { id: string }, @Param('type') type: string) {
-    const field = documentFields[type as keyof typeof documentFields];
+  async myDocument(
+    @CurrentUser() user: { id: string },
+    @Param('type') type: string,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const field = documentField(type);
     if (!field) throw new BadRequestException('Unknown document type');
     const profile = await this.prisma.captainProfile.findUnique({
       where: { userId: user.id },
       select: { [field]: true },
     });
-    const storedPath = (profile as Record<string, string> | null)?.[field];
-    const normalizedPath = storedPath ? toPosixPath(storedPath) : storedPath;
-    if (!normalizedPath || normalizedPath === 'PENDING_UPLOAD' || !normalizedPath.startsWith(`captains/${user.id}/`)) {
-      throw new BadRequestException('Document has not been uploaded');
-    }
-    const root = resolve(process.cwd(), 'uploads');
-    const path = resolve(root, normalizedPath);
-    if (!path.startsWith(`${root}/`) && !path.startsWith(`${root}\\`)) {
-      throw new BadRequestException('Document not found');
-    }
-    if (!existsSync(path)) throw new BadRequestException('Document file is missing');
-    const mimeType = path.endsWith('.pdf') ? 'application/pdf' : path.endsWith('.png') ? 'image/png' : 'image/jpeg';
-    return new StreamableFile(createReadStream(path), {
-      type: mimeType,
-      disposition: `inline; filename="${basename(path)}"`,
+    const key = storedDocumentKey((profile as Record<string, unknown> | null)?.[field]);
+    if (!key) throw new BadRequestException('Document has not been uploaded');
+    // Ownership is anchored to the authenticated captain, never to a path sent
+    // by the client; legacy keys stored under another captain are rejected.
+    if (!belongsToCaptain(key, user.id)) throw new BadRequestException('Document not found');
+
+    const object = await this.storage.get(key);
+    if (!object) throw new NotFoundException(MISSING_DOCUMENT_MESSAGE);
+
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    return new StreamableFile(object.stream, {
+      type: object.contentType,
+      disposition: `inline; filename="${basename(key)}"`,
+      ...(object.size ? { length: object.size } : {}),
     });
   }
 
@@ -415,14 +464,3 @@ export class CaptainsController {
     };
   }
 }
-
-const documentFields = {
-  identity: 'nationalIdDocument',
-  'identity-back': 'nationalIdBackDocument',
-  license: 'licenseDocument',
-  'license-back': 'licenseBackDocument',
-  vehicle: 'vehicleDocument',
-  'vehicle-back': 'vehicleBackDocument',
-  'vehicle-photo': 'vehiclePhotoDocument',
-  'profile-photo': 'profilePhotoDocument',
-} as const;

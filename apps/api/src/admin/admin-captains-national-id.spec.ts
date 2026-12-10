@@ -41,6 +41,7 @@ describe('AdminService captains national ID', () => {
       new OrderEventsService(prisma as unknown as PrismaService),
       chat as any,
       crypto,
+      { list: jest.fn().mockResolvedValue([]), get: jest.fn() } as any,
     );
 
     const result = await service.captains({});
@@ -70,6 +71,7 @@ describe('AdminService captains national ID', () => {
       new OrderEventsService(prisma as unknown as PrismaService),
       chat as any,
       crypto,
+      { list: jest.fn().mockResolvedValue([]), get: jest.fn() } as any,
     );
 
     const result = await service.captain('u1');

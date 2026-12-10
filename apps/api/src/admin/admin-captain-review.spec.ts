@@ -1,4 +1,4 @@
-import { BadRequestException, UnprocessableEntityException } from '@nestjs/common';
+import { BadRequestException, ServiceUnavailableException, UnprocessableEntityException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { CaptainStatus } from '@prisma/client';
 import { AdminService } from './admin.service';
@@ -16,6 +16,7 @@ describe('AdminService captain review', () => {
   };
   const notifications = { create: jest.fn().mockResolvedValue({ id: 'n1' }) };
   const chat = { getOrderChat: jest.fn() };
+  const storage = { list: jest.fn(), get: jest.fn() };
   const orderEvents = new OrderEventsService({ orderEvent: { findMany: jest.fn() } } as unknown as PrismaService);
   const service = new AdminService(
     prisma as unknown as PrismaService,
@@ -23,6 +24,7 @@ describe('AdminService captain review', () => {
     orderEvents,
     chat as any,
     {} as any,
+    storage as any,
   );
 
   const completeProfile = {
@@ -38,7 +40,13 @@ describe('AdminService captain review', () => {
     vehiclePhotoDocument: 'captains/u1/h.jpg',
   };
 
-  beforeEach(() => jest.clearAllMocks());
+  const uploadedKeys = Object.values(completeProfile)
+    .filter((value): value is string => typeof value === 'string' && value.startsWith('captains/'));
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    storage.list.mockResolvedValue([...uploadedKeys]);
+  });
 
   it('approves a captain with all documents uploaded and records the timestamps', async () => {
     prisma.captainProfile.findUnique.mockResolvedValue({ ...completeProfile });
@@ -75,6 +83,35 @@ describe('AdminService captain review', () => {
     await expect(service.reviewCaptain('u1', CaptainStatus.ACTIVE)).rejects.toBeInstanceOf(UnprocessableEntityException);
     expect(prisma.captainProfile.update).not.toHaveBeenCalled();
     expect(notifications.create).not.toHaveBeenCalled();
+  });
+
+  it('blocks approval when a stored document is missing from the bucket and names it', async () => {
+    prisma.captainProfile.findUnique.mockResolvedValue({ ...completeProfile });
+    storage.list.mockResolvedValue(
+      uploadedKeys.filter((key) => key !== completeProfile.nationalIdDocument),
+    );
+
+    let caught: any;
+    try {
+      await service.reviewCaptain('u1', CaptainStatus.ACTIVE);
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toBeInstanceOf(UnprocessableEntityException);
+    expect(caught.getResponse().message).toContain('بطاقة الرقم القومي (الوجه)');
+    expect(caught.getResponse().message).not.toContain(completeProfile.nationalIdDocument);
+    expect(prisma.captainProfile.update).not.toHaveBeenCalled();
+  });
+
+  it('propagates storage failures so approval never succeeds unverified', async () => {
+    prisma.captainProfile.findUnique.mockResolvedValue({ ...completeProfile });
+    storage.list.mockRejectedValue(new ServiceUnavailableException('storage unavailable'));
+
+    await expect(service.reviewCaptain('u1', CaptainStatus.ACTIVE)).rejects.toMatchObject({
+      status: 503,
+    });
+    expect(prisma.captainProfile.update).not.toHaveBeenCalled();
   });
 
   it.each([CaptainStatus.PENDING, CaptainStatus.REJECTED])(

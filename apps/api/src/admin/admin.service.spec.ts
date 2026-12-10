@@ -39,17 +39,25 @@ describe('AdminService', () => {
   const orderEvents = new OrderEventsService(prisma as unknown as PrismaService);
 
   const crypto = { decrypt: jest.fn(), encrypt: jest.fn(), hash: jest.fn(), last4: jest.fn() };
+  const storage = { get: jest.fn(), list: jest.fn() };
   const service = new AdminService(
     prisma as unknown as PrismaService,
     notifications as unknown as NotificationsService,
     orderEvents,
     chat as any,
     crypto as any,
+    storage as any,
   );
 
   beforeEach(() => {
     jest.clearAllMocks();
     prisma.$transaction.mockImplementation(async (callback: any) => callback(tx));
+    storage.get.mockResolvedValue({
+      stream: 'stream',
+      contentType: 'image/jpeg',
+      key: 'captains/u1/a.jpg',
+    });
+    storage.list.mockResolvedValue([]);
   });
 
   it('returns dashboard stats with totals, revenue and commission', async () => {
@@ -83,6 +91,31 @@ describe('AdminService', () => {
       orderBy: { createdAt: 'desc' },
       include: expect.anything(),
     });
+  });
+
+  it('adds documentStates to admin captain details without dropping existing fields', async () => {
+    prisma.captainProfile.findUnique.mockResolvedValue({
+      userId: 'u1',
+      status: 'PENDING',
+      nationalIdDocument: 'captains/u1/identity/a.jpg',
+      licenseDocument: 'captains/u1/license/gone.jpg',
+      nationalIdEncrypted: 'ciphertext',
+      nationalIdHash: 'hash',
+      user: { id: 'u1', name: 'Cap' },
+    });
+    storage.list.mockResolvedValue(['captains/u1/identity/a.jpg']);
+
+    const result = (await service.captain('u1')) as any;
+
+    expect(result.documentStates).toMatchObject({
+      identity: 'uploaded',
+      license: 'missing',
+      'profile-photo': 'pending',
+    });
+    expect(result.nationalIdEncrypted).toBeUndefined();
+    expect(result.nationalIdHash).toBeUndefined();
+    expect(result.user).toEqual({ id: 'u1', name: 'Cap' });
+    expect(storage.list).toHaveBeenCalledTimes(1);
   });
 
   it('lists captains filtered by status', async () => {
@@ -372,36 +405,52 @@ describe('AdminService', () => {
   });
 
   describe('document and photo serving', () => {
-    it('serves a captain document stored with Windows separators', async () => {
+    it('serves a captain document stored with Windows separators from the bucket', async () => {
       prisma.captainProfile.findUnique.mockResolvedValue({ nationalIdDocument: 'captains\\u1\\a.jpg' });
-      jest.spyOn(fs, 'existsSync').mockReturnValue(true);
 
       const file = await service.captainDocument('u1', 'identity');
 
-      expect(file.path.endsWith('a.jpg')).toBe(true);
-      expect(file.mimeType).toBe('image/jpeg');
+      expect(storage.get).toHaveBeenCalledWith('captains/u1/a.jpg');
+      expect(file.contentType).toBe('image/jpeg');
+      expect(file.key).toBe('captains/u1/a.jpg');
     });
 
     it('serves the motorbike photo through the vehicle-photo document type', async () => {
       prisma.captainProfile.findUnique.mockResolvedValue({ vehiclePhotoDocument: 'captains/u1/bike.jpg' });
-      jest.spyOn(fs, 'existsSync').mockReturnValue(true);
+      storage.get.mockResolvedValue({ stream: 'stream', contentType: 'image/jpeg', key: 'captains/u1/bike.jpg' });
 
       const file = await service.captainDocument('u1', 'vehicle-photo');
 
-      expect(file.path.endsWith('bike.jpg')).toBe(true);
-      expect(file.mimeType).toBe('image/jpeg');
+      expect(storage.get).toHaveBeenCalledWith('captains/u1/bike.jpg');
+      expect(file.key).toBe('captains/u1/bike.jpg');
     });
 
     it('rejects another captain document path', async () => {
       prisma.captainProfile.findUnique.mockResolvedValue({ nationalIdDocument: 'captains\\someone-else\\a.jpg' });
 
       await expect(service.captainDocument('u1', 'identity')).rejects.toBeInstanceOf(NotFoundException);
+      expect(storage.get).not.toHaveBeenCalled();
     });
 
     it('rejects un-uploaded captain documents', async () => {
       prisma.captainProfile.findUnique.mockResolvedValue({ nationalIdDocument: 'PENDING_UPLOAD' });
 
       await expect(service.captainDocument('u1', 'identity')).rejects.toBeInstanceOf(NotFoundException);
+      expect(storage.get).not.toHaveBeenCalled();
+    });
+
+    it('returns 404 when the stored key no longer exists in the bucket', async () => {
+      prisma.captainProfile.findUnique.mockResolvedValue({ nationalIdDocument: 'captains/u1/gone.jpg' });
+      storage.get.mockResolvedValue(null);
+
+      let caught: any;
+      try {
+        await service.captainDocument('u1', 'identity');
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(NotFoundException);
+      expect(caught.getResponse().message).toContain('يلزم إعادة الرفع');
     });
 
     describe('commission refund admin actions', () => {

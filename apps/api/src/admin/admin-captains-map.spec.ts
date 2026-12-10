@@ -160,6 +160,7 @@ describe('AdminService.captainsMap', () => {
     {} as any,
     {} as any,
     {} as any,
+    { list: jest.fn().mockResolvedValue([]), get: jest.fn() } as any,
   );
   const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000);
 

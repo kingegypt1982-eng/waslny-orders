@@ -25,6 +25,14 @@ import { AdminTopUpsQueryDto } from '../topups/dto/admin-topups-query.dto';
 import { AdminAcknowledgementsQueryDto } from './dto/admin-acknowledgements-query.dto';
 import { resolveUploadPath, toPosixPath } from '../orders/proof-upload';
 import { NationalIdCryptoService } from '../captains/national-id-crypto.service';
+import { StorageService } from '../storage/storage.service';
+import { belongsToCaptain, documentField, storedDocumentKey } from '../storage/document-types';
+import {
+  describeDocuments,
+  missingRequiredDocuments,
+  resolveDocumentStates,
+} from '../storage/captain-documents';
+import { MISSING_DOCUMENT_MESSAGE } from '../storage/object-storage';
 import { AdminAdvancesQueryDto } from './dto/admin-advances-query.dto';
 import { AdminAdvanceRequestsQueryDto } from './dto/admin-advance-requests-query.dto';
 import { ApproveAdvanceRequestDto } from './dto/approve-advance-request.dto';
@@ -45,6 +53,7 @@ export class AdminService {
     private readonly orderEvents: OrderEventsService,
     private readonly chat: ChatService,
     private readonly crypto: NationalIdCryptoService,
+    private readonly storage: StorageService,
   ) {}
 
   async dashboard() {
@@ -237,6 +246,9 @@ export class AdminService {
     const rest = profile as any;
     delete rest.nationalIdEncrypted;
     delete rest.nationalIdHash;
+    // `uploaded | pending | missing` per document type, resolved with a single
+    // bucket listing. Existing profile fields are left untouched for app 1.0.5.
+    rest.documentStates = await resolveDocumentStates(this.storage, userId, profile);
     return rest;
   }
 
@@ -342,31 +354,18 @@ export class AdminService {
   }
 
   async captainDocument(userId: string, type: string) {
-    const fields = {
-      identity: 'nationalIdDocument',
-      'identity-back': 'nationalIdBackDocument',
-      license: 'licenseDocument',
-      'license-back': 'licenseBackDocument',
-      vehicle: 'vehicleDocument',
-      'vehicle-back': 'vehicleBackDocument',
-      'vehicle-photo': 'vehiclePhotoDocument',
-      'profile-photo': 'profilePhotoDocument',
-    } as const;
-    const field = fields[type as keyof typeof fields];
+    const field = documentField(type);
     if (!field) throw new NotFoundException('Document not found');
     const profile = await this.prisma.captainProfile.findUnique({ where: { userId } });
-    const storedPath = profile?.[field] ? toPosixPath(profile[field]) : undefined;
-    if (!storedPath || storedPath === 'PENDING_UPLOAD' || !storedPath.startsWith(`captains/${userId}/`)) {
-      throw new NotFoundException('Document has not been uploaded');
-    }
-    const root = resolve(process.cwd(), 'uploads');
-    const path = resolve(root, storedPath);
-    if (!path.startsWith(`${root}/`) && !path.startsWith(`${root}\\`)) {
-      throw new NotFoundException('Document not found');
-    }
-    if (!existsSync(path)) throw new NotFoundException('Document file is missing');
-    const mimeType = path.endsWith('.pdf') ? 'application/pdf' : path.endsWith('.png') ? 'image/png' : 'image/jpeg';
-    return { path, mimeType };
+    const key = storedDocumentKey(profile?.[field]);
+    if (!key) throw new NotFoundException('Document has not been uploaded');
+    // The same ownership rule the captain endpoint uses; a stored value that
+    // points at another captain is treated as not found, never served.
+    if (!belongsToCaptain(key, userId)) throw new NotFoundException('Document not found');
+
+    const object = await this.storage.get(key);
+    if (!object) throw new NotFoundException(MISSING_DOCUMENT_MESSAGE);
+    return object;
   }
 
   clients() {
@@ -401,20 +400,13 @@ export class AdminService {
 
     const approval = status === CaptainStatus.ACTIVE && current.status !== CaptainStatus.SUSPENDED;
     if (approval) {
-      const docFields = [
-        'nationalIdDocument', 'nationalIdBackDocument', 'licenseDocument',
-        'licenseBackDocument', 'vehicleDocument', 'vehicleBackDocument', 'profilePhotoDocument',
-      ] as const;
-      // Existing ACTIVE/SUSPENDED captains are never blocked by the newly added
-      // document; only pending or rejected applications must provide it.
-      const requiresVehiclePhoto = current.status === CaptainStatus.PENDING || current.status === CaptainStatus.REJECTED;
-      const required: readonly (keyof typeof current)[] = requiresVehiclePhoto
-        ? [...docFields, 'vehiclePhotoDocument']
-        : docFields;
-      const missing = required.filter((field) => !current[field] || current[field] === 'PENDING_UPLOAD');
+      // Approval requires the objects to be present in storage, not just a path
+      // in the database. Existing ACTIVE/SUSPENDED captains are never blocked by
+      // the newly added document; only pending or rejected applications need it.
+      const missing = await missingRequiredDocuments(this.storage, userId, current);
       if (missing.length) {
         throw new UnprocessableEntityException(
-          `Cannot approve: ${missing.length} required document(s) have not been uploaded`,
+          `لا يمكن اعتماد الحساب: المستندات التالية ناقصة أو مفقودة: ${describeDocuments(missing)}`,
         );
       }
     }

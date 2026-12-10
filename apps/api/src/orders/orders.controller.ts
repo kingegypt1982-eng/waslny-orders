@@ -126,9 +126,10 @@ export class OrdersController {
     // Authenticated content: shared caches must never store it.
     res.setHeader('Cache-Control', 'private, max-age=300');
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    return new StreamableFile(createReadStream(file.path), {
-      type: file.mimeType,
-      disposition: `inline; filename="${basename(file.path)}"`,
+    return new StreamableFile(file.stream, {
+      type: file.contentType,
+      disposition: `inline; filename="${basename(file.key ?? 'photo')}"`,
+      ...(file.size ? { length: file.size } : {}),
     });
   }
   @Get(':id') get(@Param('id') id: string, @CurrentUser() user: { id: string; role: 'CLIENT' | 'CAPTAIN' | 'ADMIN' }) {

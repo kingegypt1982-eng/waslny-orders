@@ -21,8 +21,9 @@ describe('OrdersController captain photo', () => {
 
   it('streams the photo with a private cache policy and correct type', async () => {
     orders.captainPhotoForUser.mockResolvedValue({
-      path: 'C:\\uploads\\captains\\cap1\\photo.png',
-      mimeType: 'image/png',
+      stream: Readable.from(['x']),
+      contentType: 'image/png',
+      key: 'captains/cap1/photo.png',
     });
     const res = { setHeader: jest.fn() };
 

@@ -1,18 +1,19 @@
-import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  NotFoundException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { CaptainsController } from './captains.controller';
 import { NationalIdCryptoService } from './national-id-crypto.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.module';
+import { StorageService } from '../storage/storage.service';
 
-jest.mock('fs', () => ({
-  ...jest.requireActual('fs'),
-  existsSync: jest.fn().mockReturnValue(true),
-  createReadStream: jest.fn().mockReturnValue('stream'),
-}));
-jest.mock('fs/promises', () => ({
-  mkdir: jest.fn().mockResolvedValue(undefined),
-  writeFile: jest.fn().mockResolvedValue(undefined),
-}));
+const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0x00]);
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]);
+const PDF = Buffer.from('%PDF-1.7\n');
 
 describe('CaptainsController profile', () => {
   const prisma = {
@@ -23,6 +24,13 @@ describe('CaptainsController profile', () => {
     captainAdvance: { aggregate: jest.fn() },
   };
   const redis = { updateCaptainLocation: jest.fn() };
+  const storage = {
+    put: jest.fn(),
+    get: jest.fn(),
+    exists: jest.fn(),
+    delete: jest.fn(),
+    list: jest.fn(),
+  };
   const fcm = {
     sendTripAlert: jest.fn().mockResolvedValue(true),
     notifyEligibleCaptains: jest.fn().mockResolvedValue(0),
@@ -42,6 +50,7 @@ describe('CaptainsController profile', () => {
       redis as unknown as RedisService,
       crypto,
       fcm as any,
+      storage as unknown as StorageService,
     );
   });
 
@@ -52,6 +61,12 @@ describe('CaptainsController profile', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    storage.put.mockResolvedValue(undefined);
+    storage.get.mockResolvedValue({ stream: 'stream', contentType: 'image/jpeg' });
+    storage.exists.mockResolvedValue(true);
+    storage.delete.mockResolvedValue(undefined);
+    storage.list.mockResolvedValue([]);
+    prisma.captainProfile.findUnique.mockResolvedValue(null);
     prisma.pricingSettings.findUnique.mockResolvedValue({
       minRadiusKm: 2,
       maxRadiusKm: 15,
@@ -320,47 +335,190 @@ describe('CaptainsController profile', () => {
     ['profile-photo', 'profilePhotoDocument'],
   ])('stores %s documents in the %s field', async (type, field) => {
     prisma.captainProfile.update.mockResolvedValue({});
-    const file = { mimetype: 'image/jpeg', buffer: Buffer.from('x') } as any;
+    const file = { mimetype: 'image/jpeg', buffer: JPEG } as any;
 
     await controller.uploadDocument({ id: 'u1' }, type, file);
 
     expect(prisma.captainProfile.update).toHaveBeenCalledWith({
       where: { userId: 'u1' },
-      data: { [field]: expect.stringContaining('captains') },
+      data: { [field]: expect.stringMatching(new RegExp(`^captains/u1/${type}/.+\\.jpg$`)) },
     });
   });
 
   it('rejects unknown document types', async () => {
-    const file = { mimetype: 'image/jpeg', buffer: Buffer.from('x') } as any;
+    const file = { mimetype: 'image/jpeg', buffer: JPEG } as any;
     await expect(
       controller.uploadDocument({ id: 'u1' }, 'passport', file),
     ).rejects.toBeInstanceOf(BadRequestException);
+    expect(storage.put).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['PDF bytes declared as JPEG', PDF, 'image/jpeg', '.pdf', 'application/pdf'],
+    ['PNG bytes declared as PDF', PNG, 'application/pdf', '.png', 'image/png'],
+    ['JPEG bytes declared as text', JPEG, 'text/plain', '.jpg', 'image/jpeg'],
+  ])('derives type from magic bytes (%s)', async (_label, buffer, declaredMime, extension, contentType) => {
+    prisma.captainProfile.update.mockResolvedValue({});
+    const file = { mimetype: declaredMime, originalname: `upload${extension}`, buffer } as any;
+
+    await controller.uploadDocument({ id: 'u1' }, 'identity', file);
+
+    const [key, body, type] = storage.put.mock.calls[0];
+    expect(key).toMatch(new RegExp(`^captains/u1/identity/.+\\${extension}$`));
+    expect(body).toBe(buffer);
+    expect(type).toBe(contentType);
+    expect(prisma.captainProfile.update).toHaveBeenCalledWith({
+      where: { userId: 'u1' },
+      data: { nationalIdDocument: key },
+    });
+  });
+
+  it('rejects bytes that do not match a supported signature with an Arabic error', async () => {
+    const file = { mimetype: 'image/png', buffer: Buffer.from('not-an-image') } as any;
+
+    let caught: any;
+    try {
+      await controller.uploadDocument({ id: 'u1' }, 'identity', file);
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toBeInstanceOf(BadRequestException);
+    expect(caught.getResponse().message).toContain('صيغة الملف غير مدعومة');
+    expect(storage.put).not.toHaveBeenCalled();
+    expect(prisma.captainProfile.update).not.toHaveBeenCalled();
+  });
+
+  it('deletes the new object when the database update fails', async () => {
+    prisma.captainProfile.findUnique.mockResolvedValue({ nationalIdDocument: 'PENDING_UPLOAD' });
+    prisma.captainProfile.update.mockRejectedValue(new Error('database unavailable'));
+
+    await expect(
+      controller.uploadDocument({ id: 'u1' }, 'identity', { mimetype: 'image/jpeg', buffer: JPEG } as any),
+    ).rejects.toThrow('database unavailable');
+
+    const newKey = storage.put.mock.calls[0][0];
+    expect(storage.delete).toHaveBeenCalledWith(newKey);
+  });
+
+  it('replaces a document only after the database update succeeds', async () => {
+    const oldKey = 'captains/u1/identity/old.jpg';
+    prisma.captainProfile.findUnique.mockResolvedValue({ nationalIdDocument: oldKey });
+    const order: string[] = [];
+    storage.put.mockImplementation(async () => { order.push('put'); });
+    prisma.captainProfile.update.mockImplementation(async () => { order.push('update'); });
+    storage.delete.mockImplementation(async () => { order.push('delete'); });
+
+    await controller.uploadDocument(
+      { id: 'u1' },
+      'identity',
+      { mimetype: 'image/jpeg', buffer: JPEG } as any,
+    );
+
+    const newKey = storage.put.mock.calls[0][0];
+    expect(order).toEqual(['put', 'update', 'delete']);
+    expect(storage.delete).toHaveBeenCalledWith(oldKey);
+    expect(storage.delete).not.toHaveBeenCalledWith(newKey);
+  });
+
+  it('never deletes a legacy document stored under another captain', async () => {
+    prisma.captainProfile.findUnique.mockResolvedValue({
+      nationalIdDocument: 'captains/someone-else/identity/old.jpg',
+    });
+    prisma.captainProfile.update.mockResolvedValue({});
+
+    await controller.uploadDocument(
+      { id: 'u1' },
+      'identity',
+      { mimetype: 'image/jpeg', buffer: JPEG } as any,
+    );
+
+    expect(storage.put).toHaveBeenCalledTimes(1);
+    expect(storage.delete).not.toHaveBeenCalled();
+  });
+
+  it('keeps the new document when old-object cleanup fails', async () => {
+    const warn = jest.spyOn((controller as any).logger, 'warn').mockImplementation(() => undefined);
+    prisma.captainProfile.findUnique.mockResolvedValue({
+      nationalIdDocument: 'captains/u1/identity/old.jpg',
+    });
+    prisma.captainProfile.update.mockResolvedValue({});
+    storage.delete.mockRejectedValue(new Error('provider detail captains/u1/identity/old.jpg'));
+
+    await expect(
+      controller.uploadDocument(
+        { id: 'u1' },
+        'identity',
+        { mimetype: 'image/jpeg', buffer: JPEG } as any,
+      ),
+    ).resolves.toEqual({ type: 'identity', uploaded: true });
+
+    expect(warn).toHaveBeenCalledWith('Could not delete a replaced captain document');
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('captains/u1');
+    warn.mockRestore();
+  });
+
+  it('does not update the database when storage is unavailable', async () => {
+    storage.put.mockRejectedValue(new ServiceUnavailableException('storage unavailable'));
+
+    await expect(
+      controller.uploadDocument(
+        { id: 'u1' },
+        'identity',
+        { mimetype: 'image/jpeg', buffer: JPEG } as any,
+      ),
+    ).rejects.toMatchObject({ status: 503 });
+    expect(prisma.captainProfile.update).not.toHaveBeenCalled();
+  });
+
+  it('returns 404 when the saved key is missing from storage', async () => {
+    prisma.captainProfile.findUnique.mockResolvedValue({
+      profilePhotoDocument: 'captains/u1/profile-photo/gone.jpg',
+    });
+    storage.get.mockResolvedValue(null);
+    const res = { setHeader: jest.fn() };
+
+    let caught: any;
+    try {
+      await controller.myDocument({ id: 'u1' }, 'profile-photo', res as any);
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toBeInstanceOf(NotFoundException);
+    expect(caught.getResponse().message).toContain('يلزم إعادة الرفع');
+    expect(res.setHeader).not.toHaveBeenCalled();
   });
 
   it('GET /me/documents/:type serves the captain own uploaded document', async () => {
     prisma.captainProfile.findUnique.mockResolvedValue({
       profilePhotoDocument: 'captains/u1/photo.jpg',
     });
-    const stream = await controller.myDocument({ id: 'u1' }, 'profile-photo');
+    const res = { setHeader: jest.fn() };
+    const stream = await controller.myDocument({ id: 'u1' }, 'profile-photo', res as any);
     expect(stream).toBeDefined();
+    expect(res.setHeader).toHaveBeenCalledWith('Cache-Control', 'private, no-store');
+    expect(res.setHeader).toHaveBeenCalledWith('X-Content-Type-Options', 'nosniff');
   });
 
-  it('stores uploaded paths with forward slashes even where path.join uses backslashes', async () => {
+  it('stores uploaded paths with forward slashes and the type folder', async () => {
     prisma.captainProfile.update.mockResolvedValue({});
-    const file = { mimetype: 'image/jpeg', buffer: Buffer.from('x') } as any;
+    const file = { mimetype: 'image/jpeg', buffer: JPEG } as any;
 
     await controller.uploadDocument({ id: 'u1' }, 'identity', file);
 
     const stored = prisma.captainProfile.update.mock.calls[0][0].data.nationalIdDocument;
-    expect(stored).toMatch(/^captains\/u1\/.+\.jpg$/);
+    expect(stored).toMatch(/^captains\/u1\/identity\/.+\.jpg$/);
   });
 
   it('serves documents stored under Windows backslash separators', async () => {
     prisma.captainProfile.findUnique.mockResolvedValue({
       profilePhotoDocument: 'captains\\u1\\photo.jpg',
     });
-    const stream = await controller.myDocument({ id: 'u1' }, 'profile-photo');
+    const res = { setHeader: jest.fn() };
+    const stream = await controller.myDocument({ id: 'u1' }, 'profile-photo', res as any);
     expect(stream).toBeDefined();
+    expect(storage.get).toHaveBeenCalledWith('captains/u1/photo.jpg');
   });
 
   it('rejects documents stored under another captain', async () => {
@@ -368,8 +526,9 @@ describe('CaptainsController profile', () => {
       profilePhotoDocument: 'captains\\someone-else\\photo.jpg',
     });
     await expect(
-      controller.myDocument({ id: 'u1' }, 'profile-photo'),
+      controller.myDocument({ id: 'u1' }, 'profile-photo', { setHeader: jest.fn() } as any),
     ).rejects.toBeInstanceOf(BadRequestException);
+    expect(storage.get).not.toHaveBeenCalled();
   });
 
   it('GET /me/documents/:type rejects un-uploaded documents', async () => {
@@ -377,8 +536,40 @@ describe('CaptainsController profile', () => {
       profilePhotoDocument: 'PENDING_UPLOAD',
     });
     await expect(
-      controller.myDocument({ id: 'u1' }, 'profile-photo'),
+      controller.myDocument({ id: 'u1' }, 'profile-photo', { setHeader: jest.fn() } as any),
     ).rejects.toBeInstanceOf(BadRequestException);
+    expect(storage.get).not.toHaveBeenCalled();
+  });
+
+  it('GET /me returns documentStates alongside the existing fields', async () => {
+    prisma.captainProfile.findUnique.mockResolvedValue({
+      id: 'p1',
+      userId: 'u1',
+      status: 'ACTIVE',
+      nationalIdDocument: 'captains/u1/identity/a.jpg',
+      licenseDocument: 'captains/u1/license/missing.jpg',
+      profilePhotoDocument: 'PENDING_UPLOAD',
+      user: { id: 'u1', phone: '01000000000', wallet: null },
+    });
+    storage.list.mockResolvedValue(['captains/u1/identity/a.jpg']);
+
+    const result = (await controller.profile({ id: 'u1' })) as any;
+
+    expect(result.documentStates).toEqual({
+      identity: 'uploaded',
+      'identity-back': 'pending',
+      license: 'missing',
+      'license-back': 'pending',
+      vehicle: 'pending',
+      'vehicle-back': 'pending',
+      'vehicle-photo': 'pending',
+      'profile-photo': 'pending',
+    });
+    // The existing contract is untouched.
+    expect(result.nationalIdDocument).toBe('captains/u1/identity/a.jpg');
+    expect(result.missing).toEqual(expect.any(Array));
+    expect(result.radiusBand).toEqual({ min: 2, max: 15 });
+    expect(storage.list).toHaveBeenCalledTimes(1);
   });
 
   it('only an approved captain can go online', async () => {

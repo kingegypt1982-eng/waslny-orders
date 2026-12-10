@@ -1,7 +1,6 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
 import { CaptainStatus, EventActor, NotificationType, OrderStatus, PolicyAcknowledgementType, Prisma, ProofType, PurchaseInvoiceStatus, ShipmentCategory, UserRole, WalletTransactionType, CommissionRefundStatus, CommissionRefundSource, CommissionRefundCase } from '@prisma/client';
 import { existsSync } from 'fs';
-import { resolve, sep } from 'path';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.module';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -24,6 +23,8 @@ import {
   resolvePublicApiUrl,
 } from './orders.constants';
 import { ProofPhotoInput, resolveUploadPath, saveProofPhoto, toPosixPath } from './proof-upload';
+import { StorageService } from '../storage/storage.service';
+import { belongsToCaptain, storedDocumentKey } from '../storage/document-types';
 
 const radians = (degrees: number) => degrees * Math.PI / 180;
 
@@ -102,6 +103,7 @@ export class OrdersService {
     private readonly policies: PoliciesService,
     private readonly chat: ChatService,
     private readonly fcm: FcmService,
+    private readonly storage: StorageService,
   ) {}
 
   /** Best-effort notification: never breaks the order flow. */
@@ -1463,35 +1465,24 @@ export class OrdersService {
       where: { userId: order.captainId },
       select: { profilePhotoDocument: true },
     });
-    const stored = profile?.profilePhotoDocument
-      ? toPosixPath(profile.profilePhotoDocument)
-      : '';
-    if (
-      !stored ||
-      stored === 'PENDING_UPLOAD' ||
-      !stored.startsWith(`captains/${order.captainId}/`)
-    ) {
+    const key = storedDocumentKey(profile?.profilePhotoDocument);
+    // Anchor the key to this captain's folder, so a stored value like
+    // `captains/cap1/../cap2/photo.jpg` cannot leak another captain.
+    if (!key || !belongsToCaptain(key, order.captainId)) {
       throw new NotFoundException('Captain photo not found');
     }
     // Only still images are exposed here; a PDF or any other document stored
     // in the same captain folder must never be served through this endpoint.
-    const extension = stored.slice(stored.lastIndexOf('.')).toLowerCase();
-    const mimeType = extension === '.png'
-      ? 'image/png'
-      : extension === '.jpg' || extension === '.jpeg'
-        ? 'image/jpeg'
-        : null;
-    if (!mimeType) throw new NotFoundException('Captain photo not found');
-    const resolved = resolveUploadPath(stored);
-    if (!resolved) throw new NotFoundException('Captain photo not found');
-    // Anchor the resolved file to this captain's folder, so a stored value
-    // like `captains/cap1/../cap2/photo.jpg` cannot leak another captain.
-    const captainDir = resolve(process.cwd(), 'uploads', 'captains', order.captainId);
-    if (!resolved.path.startsWith(`${captainDir}${sep}`)) {
+    const extension = key.slice(key.lastIndexOf('.')).toLowerCase();
+    if (extension !== '.png' && extension !== '.jpg' && extension !== '.jpeg') {
       throw new NotFoundException('Captain photo not found');
     }
-    if (!existsSync(resolved.path)) throw new NotFoundException('Captain photo is missing');
-    return { path: resolved.path, mimeType };
+    const object = await this.storage.get(key);
+    if (!object) throw new NotFoundException('Captain photo is missing');
+    if (object.contentType !== 'image/png' && object.contentType !== 'image/jpeg') {
+      throw new NotFoundException('Captain photo not found');
+    }
+    return object;
   }
 
   wallet(userId: string) {

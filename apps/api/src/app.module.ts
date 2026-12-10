@@ -22,6 +22,7 @@ import { AppUpdateModule } from './app-update/app-update.module';
 import { SosModule } from './sos/sos.module';
 import { SupportModule } from './support/support.module';
 import { SiteModule } from './site/site.module';
+import { StorageModule } from './storage/storage.module';
 
 @Module({
   imports: [
@@ -31,7 +32,7 @@ import { SiteModule } from './site/site.module';
       errorMessage: 'تم تجاوز عدد المحاولات المسموح. حاول مرة أخرى لاحقًا.',
       throttlers: [{ name: 'default', ttl: 60_000, limit: 100 }],
     }),
-    PrismaModule, RedisModule, AuthModule, OrdersModule, CaptainsModule, AdminModule, NotificationsModule, TopupsModule, PoliciesModule, FirebaseModule, AdminNotificationsModule, RoutingModule, WalletModule, AppUpdateModule, SosModule, SupportModule, SiteModule,
+    PrismaModule, RedisModule, StorageModule, AuthModule, OrdersModule, CaptainsModule, AdminModule, NotificationsModule, TopupsModule, PoliciesModule, FirebaseModule, AdminNotificationsModule, RoutingModule, WalletModule, AppUpdateModule, SosModule, SupportModule, SiteModule,
   ],
   controllers: [AppController],
   providers: [AppService, { provide: APP_GUARD, useClass: ThrottlerGuard }],

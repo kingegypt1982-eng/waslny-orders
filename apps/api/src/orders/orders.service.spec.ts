@@ -50,6 +50,7 @@ describe('OrdersService wallet rules', () => {
     notifyUser: jest.fn().mockResolvedValue(undefined),
   };
   const orderEvents = new OrderEventsService(prisma as unknown as PrismaService);
+  const storage = { get: jest.fn(), put: jest.fn(), delete: jest.fn(), exists: jest.fn(), list: jest.fn() };
 
   const service = new OrdersService(
     prisma as unknown as PrismaService,
@@ -59,6 +60,7 @@ describe('OrdersService wallet rules', () => {
     policies as any,
     chat as any,
     fcm as any,
+    storage as any,
   );
 
   beforeEach(() => {
@@ -830,11 +832,16 @@ describe('OrdersService wallet rules', () => {
     prisma.captainProfile.findUnique.mockResolvedValue({
       profilePhotoDocument: 'captains/cap1/photo.jpg',
     });
-    jest.spyOn(fs, 'existsSync').mockReturnValue(true);
+    storage.get.mockResolvedValue({
+      stream: 'stream',
+      contentType: 'image/jpeg',
+      key: 'captains/cap1/photo.jpg',
+    });
 
     const file = await service.captainPhotoForUser('o1', { id: 'client1', role: UserRole.CLIENT });
-    expect(file.path.endsWith('photo.jpg')).toBe(true);
-    expect(file.mimeType).toBe('image/jpeg');
+    expect(storage.get).toHaveBeenCalledWith('captains/cap1/photo.jpg');
+    expect(file.key).toBe('captains/cap1/photo.jpg');
+    expect(file.contentType).toBe('image/jpeg');
 
     prisma.captainProfile.findUnique.mockResolvedValue({
       profilePhotoDocument: 'captains/other/photo.jpg',
@@ -844,11 +851,25 @@ describe('OrdersService wallet rules', () => {
     ).rejects.toBeInstanceOf(NotFoundException);
   });
 
+  it('returns 404 when the captain photo object is missing from storage', async () => {
+    prisma.order.findUnique.mockResolvedValue({
+      id: 'o1', clientId: 'client1', captainId: 'cap1', status: 'ACCEPTED', client: null, captain: null,
+    });
+    prisma.captainProfile.findUnique.mockResolvedValue({
+      profilePhotoDocument: 'captains/cap1/gone.jpg',
+    });
+    storage.get.mockResolvedValue(null);
+
+    await expect(
+      service.captainPhotoForUser('o1', { id: 'client1', role: UserRole.CLIENT }),
+    ).rejects.toBeInstanceOf(NotFoundException);
+  });
+
   it('rejects photo path traversal and non-image documents', async () => {
     prisma.order.findUnique.mockResolvedValue({
       id: 'o1', clientId: 'client1', captainId: 'cap1', status: 'ACCEPTED', client: null, captain: null,
     });
-    jest.spyOn(fs, 'existsSync').mockReturnValue(true);
+    storage.get.mockResolvedValue({ stream: 'stream', contentType: 'image/jpeg' });
 
     // Prefix passes `captains/cap1/` but resolves into another captain folder.
     prisma.captainProfile.findUnique.mockResolvedValue({
@@ -865,6 +886,7 @@ describe('OrdersService wallet rules', () => {
     await expect(
       service.captainPhotoForUser('o1', { id: 'client1', role: UserRole.CLIENT }),
     ).rejects.toBeInstanceOf(NotFoundException);
+    expect(storage.get).not.toHaveBeenCalled();
   });
 
   it('enforces order ownership before resolving the captain photo', async () => {
