@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
 import { CaptainAdvanceKind, CaptainAdvanceStatus, AdvanceRequestStatus, CaptainStatus, EventActor, NotificationType, OrderStatus, PolicyAcknowledgementType, Prisma, TopUpStatus, UserRole, WalletTransactionType, CommissionRefundStatus, CommissionRefundSource } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -8,6 +8,16 @@ import { existsSync } from 'fs';
 import { resolve } from 'path';
 import { AdminOrderDto } from './dto/admin-order.dto';
 import { AdminCaptainsQueryDto } from './dto/admin-captains-query.dto';
+import { AdminCaptainsMapQueryDto } from './dto/admin-captains-map-query.dto';
+import {
+  buildCaptainMap,
+  CAPTAIN_MAP_ACTIVE_ORDER_STATUSES,
+  CAPTAIN_MAP_CACHE_MAX_ENTRIES,
+  CAPTAIN_MAP_CACHE_TTL_MS,
+  CAPTAIN_MAP_MAX_RESULTS,
+  CaptainMapResult,
+  CaptainMapStatus,
+} from './captain-map';
 import { AdminOrdersQueryDto } from './dto/admin-orders-query.dto';
 import { AdminTransactionsQueryDto } from './dto/admin-transactions-query.dto';
 import { UpdatePricingDto } from './dto/update-pricing.dto';
@@ -26,6 +36,9 @@ import { maxOpenTotal, perAdvanceMax } from '../common/advance-limits';
 
 @Injectable()
 export class AdminService {
+  private readonly logger = new Logger(AdminService.name);
+  private readonly captainMapCache = new Map<string, { expiresAt: number; value: CaptainMapResult }>();
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly notifications: NotificationsService,
@@ -122,6 +135,95 @@ export class AdminService {
       delete rest.nationalIdHash;
       return rest;
     });
+  }
+
+  /**
+   * Live map snapshot for the admin dashboard.
+   *
+   * Only approved (CaptainProfile.status = ACTIVE) and unsuspended users are
+   * eligible; suspended, rejected and pending captains are excluded from both
+   * the list and the summary. One Prisma call fetches the eligible profiles and
+   * their newest active order (nested select, no per-row queries). The response
+   * never selects phone, email, documents, wallet or payment data.
+   */
+  async captainsMap(query: AdminCaptainsMapQueryDto): Promise<CaptainMapResult> {
+    const statuses = query.status ?? [];
+    const search = query.q?.trim() ?? '';
+    const take = Math.min(query.take ?? CAPTAIN_MAP_MAX_RESULTS, CAPTAIN_MAP_MAX_RESULTS);
+    // Filters are part of the key so different map views never share a payload.
+    const cacheKey = `${statuses.join(',')}|${search.toLowerCase()}|${take}`;
+    const cached = this.readCaptainMapCache(cacheKey);
+    if (cached) {
+      this.logCaptainMap(statuses, search, take, cached);
+      return cached;
+    }
+
+    const profiles = await this.prisma.captainProfile.findMany({
+      where: {
+        status: CaptainStatus.ACTIVE,
+        user: { role: UserRole.CAPTAIN, suspendedAt: null },
+      },
+      select: {
+        userId: true,
+        vehicleType: true,
+        rating: true,
+        isOnline: true,
+        lastLat: true,
+        lastLng: true,
+        lastSeenAt: true,
+        user: {
+          select: {
+            id: true,
+            name: true,
+            captainOrders: {
+              where: { status: { in: [...CAPTAIN_MAP_ACTIVE_ORDER_STATUSES] } },
+              select: { id: true },
+              orderBy: { acceptedAt: 'desc' },
+              take: 1,
+            },
+          },
+        },
+      },
+      orderBy: { userId: 'asc' },
+    });
+
+    const result = buildCaptainMap(profiles, new Date(), { statuses, q: search, take });
+    this.writeCaptainMapCache(cacheKey, result);
+    this.logCaptainMap(statuses, search, take, result);
+    return result;
+  }
+
+  /** Logs counts only: no names, phone numbers or coordinates. */
+  private logCaptainMap(
+    statuses: CaptainMapStatus[],
+    search: string,
+    take: number,
+    result: CaptainMapResult,
+  ) {
+    this.logger.log(
+      `admin captain map requested status=${statuses.length ? statuses.join(',') : 'all'}`
+        + ` search=${search ? 'yes' : 'no'} take=${take} returned=${result.captains.length}`
+        + ` active=${result.summary.active} busy=${result.summary.busy}`
+        + ` inactive=${result.summary.inactive} noLocation=${result.summary.noLocation}`,
+    );
+  }
+
+  private readCaptainMapCache(key: string): CaptainMapResult | null {
+    const entry = this.captainMapCache.get(key);
+    if (!entry) return null;
+    if (entry.expiresAt <= Date.now()) {
+      this.captainMapCache.delete(key);
+      return null;
+    }
+    return entry.value;
+  }
+
+  private writeCaptainMapCache(key: string, value: CaptainMapResult) {
+    if (this.captainMapCache.size >= CAPTAIN_MAP_CACHE_MAX_ENTRIES) {
+      const oldest = this.captainMapCache.keys().next().value;
+      if (oldest) this.captainMapCache.delete(oldest);
+    }
+    this.captainMapCache.set(key, { expiresAt: Date.now() + CAPTAIN_MAP_CACHE_TTL_MS, value });
   }
 
   async captain(userId: string) {

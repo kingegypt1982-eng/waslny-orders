@@ -9,6 +9,7 @@ import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
 import { AdminOrderDto } from './dto/admin-order.dto';
 import { AdminCaptainsQueryDto } from './dto/admin-captains-query.dto';
+import { AdminCaptainsMapQueryDto } from './dto/admin-captains-map-query.dto';
 import { AdminCaptainRejectDto } from './dto/admin-captain-reject.dto';
 import { AdminOrdersQueryDto } from './dto/admin-orders-query.dto';
 import { AdminTransactionsQueryDto } from './dto/admin-transactions-query.dto';
@@ -60,6 +61,8 @@ export class AdminController {
     return this.admin.updateOrder(id, body, user.id);
   }
   @Get('captains') captains(@Query() query: AdminCaptainsQueryDto) { return this.admin.captains(query); }
+  // Must stay before `captains/:userId`, otherwise Express treats "map" as an id.
+  @Get('captains/map') captainsMap(@Query() query: AdminCaptainsMapQueryDto) { return this.admin.captainsMap(query); }
   @Get('captains/:userId') captain(@Param('userId') userId: string) { return this.admin.captain(userId); }
   @Get('captains/:userId/documents/:type')
   async captainDocument(@Param('userId') userId: string, @Param('type') type: string) {
