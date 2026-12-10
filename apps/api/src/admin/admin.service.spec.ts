@@ -1,4 +1,10 @@
-import { BadRequestException, ConflictException, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+  ServiceUnavailableException,
+  UnprocessableEntityException,
+} from '@nestjs/common';
 import * as fs from 'fs';
 import { NotificationsService } from '../notifications/notifications.service';
 import { OrderEventsService } from '../order-events/order-events.service';
@@ -116,6 +122,26 @@ describe('AdminService', () => {
     expect(result.nationalIdHash).toBeUndefined();
     expect(result.user).toEqual({ id: 'u1', name: 'Cap' });
     expect(storage.list).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns admin captain details with unknown states when storage fails', async () => {
+    prisma.captainProfile.findUnique.mockResolvedValue({
+      userId: 'u1',
+      status: 'PENDING',
+      nationalIdDocument: 'captains/u1/identity/a.jpg',
+      licenseDocument: 'captains/u1/license/b.jpg',
+      user: { id: 'u1', name: 'Cap' },
+    });
+    storage.list.mockRejectedValue(new ServiceUnavailableException('storage unavailable'));
+
+    const result = (await service.captain('u1')) as any;
+
+    expect(result.documentStates).toMatchObject({
+      identity: 'unknown',
+      license: 'unknown',
+      'profile-photo': 'pending',
+    });
+    expect(result.user).toEqual({ id: 'u1', name: 'Cap' });
   });
 
   it('lists captains filtered by status', async () => {

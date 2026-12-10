@@ -17,7 +17,7 @@ export const DOCUMENT_FIELDS = {
 
 export type DocumentType = keyof typeof DOCUMENT_FIELDS;
 export type DocumentField = (typeof DOCUMENT_FIELDS)[DocumentType];
-export type DocumentState = 'uploaded' | 'pending' | 'missing';
+export type DocumentState = 'uploaded' | 'pending' | 'missing' | 'unknown';
 
 export const DOCUMENT_TYPES = Object.keys(DOCUMENT_FIELDS) as DocumentType[];
 

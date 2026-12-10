@@ -10,6 +10,8 @@ interface StorageListEntry {
 const PAGE_SIZE = 1000;
 const MAX_LIST_DEPTH = 8;
 const REQUEST_TIMEOUT_MS = 20_000;
+/** Listing/existence checks sit on profile and approval paths, so fail fast. */
+export const LIST_TIMEOUT_MS = 4_000;
 
 /**
  * Thin Supabase Storage REST client. We use `fetch` rather than
@@ -128,6 +130,7 @@ export class SupabaseObjectStorage implements ObjectStorage {
           sortBy: { column: 'name', order: 'asc' },
         }),
       },
+      LIST_TIMEOUT_MS,
     );
     if (!response.ok) throw new StorageRequestError(response.status);
     const data: unknown = await response.json().catch(() => null);
@@ -146,8 +149,12 @@ export class SupabaseObjectStorage implements ObjectStorage {
     };
   }
 
-  private request(url: string, init: RequestInit): Promise<Response> {
-    return fetch(url, { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+  private request(
+    url: string,
+    init: RequestInit,
+    timeoutMs = REQUEST_TIMEOUT_MS,
+  ): Promise<Response> {
+    return fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
   }
 
   private async looksMissing(response: Response): Promise<boolean> {

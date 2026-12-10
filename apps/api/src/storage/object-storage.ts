@@ -39,6 +39,10 @@ export const STORAGE_UNAVAILABLE_MESSAGE =
 /** Sent when the database points at a key that is no longer in the bucket. */
 export const MISSING_DOCUMENT_MESSAGE = 'الملف مفقود، يلزم إعادة الرفع.';
 
+/** Sent when approval cannot verify the documents because storage is unavailable. */
+export const DOCUMENT_VERIFICATION_UNAVAILABLE_MESSAGE =
+  'تعذّر التحقق من المستندات، حاول لاحقاً.';
+
 /** Sent when a captain upload does not match a supported magic-byte signature. */
 export const INVALID_DOCUMENT_MESSAGE =
   'صيغة الملف غير مدعومة. المسموح فقط: PDF أو JPG أو PNG.';

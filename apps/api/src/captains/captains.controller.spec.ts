@@ -572,6 +572,28 @@ describe('CaptainsController profile', () => {
     expect(storage.list).toHaveBeenCalledTimes(1);
   });
 
+  it('returns the profile with unknown uploaded states when storage fails', async () => {
+    prisma.captainProfile.findUnique.mockResolvedValue({
+      id: 'p1',
+      userId: 'u1',
+      status: 'ACTIVE',
+      nationalIdDocument: 'captains/u1/identity/a.jpg',
+      licenseDocument: 'captains/u1/license/b.jpg',
+      user: { id: 'u1', phone: '01000000000', wallet: null },
+    });
+    storage.list.mockRejectedValue(new ServiceUnavailableException('storage unavailable'));
+
+    const result = (await controller.profile({ id: 'u1' })) as any;
+
+    expect(result.documentStates).toMatchObject({
+      identity: 'unknown',
+      license: 'unknown',
+      'profile-photo': 'pending',
+    });
+    expect(result.nationalIdDocument).toBe('captains/u1/identity/a.jpg');
+    expect(result.radiusBand).toEqual({ min: 2, max: 15 });
+  });
+
   it('only an approved captain can go online', async () => {
     prisma.captainProfile.findUnique.mockResolvedValue({ status: 'PENDING' });
 

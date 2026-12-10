@@ -104,14 +104,21 @@ describe('AdminService captain review', () => {
     expect(prisma.captainProfile.update).not.toHaveBeenCalled();
   });
 
-  it('propagates storage failures so approval never succeeds unverified', async () => {
+  it('refuses approval with the Arabic retry message when verification fails', async () => {
     prisma.captainProfile.findUnique.mockResolvedValue({ ...completeProfile });
     storage.list.mockRejectedValue(new ServiceUnavailableException('storage unavailable'));
 
-    await expect(service.reviewCaptain('u1', CaptainStatus.ACTIVE)).rejects.toMatchObject({
-      status: 503,
-    });
+    let caught: any;
+    try {
+      await service.reviewCaptain('u1', CaptainStatus.ACTIVE);
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toMatchObject({ status: 503 });
+    expect(caught.getResponse().message).toBe('تعذّر التحقق من المستندات، حاول لاحقاً.');
     expect(prisma.captainProfile.update).not.toHaveBeenCalled();
+    expect(notifications.create).not.toHaveBeenCalled();
   });
 
   it.each([CaptainStatus.PENDING, CaptainStatus.REJECTED])(

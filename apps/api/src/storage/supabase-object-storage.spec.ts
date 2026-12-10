@@ -1,4 +1,4 @@
-import { SupabaseObjectStorage } from './supabase-object-storage';
+import { LIST_TIMEOUT_MS, SupabaseObjectStorage } from './supabase-object-storage';
 import { StorageRequestError } from './object-storage';
 
 const BASE = 'https://example.supabase.co/storage/v1';
@@ -124,6 +124,30 @@ describe('SupabaseObjectStorage', () => {
     expect(keys).toEqual(
       expect.arrayContaining(['captains/u1/a.jpg', 'captains/u1/identity/b.jpg']),
     );
+  });
+
+  it('uses a short timeout for listing and existence checks', async () => {
+    expect(LIST_TIMEOUT_MS).toBeGreaterThanOrEqual(3_000);
+    expect(LIST_TIMEOUT_MS).toBeLessThanOrEqual(5_000);
+
+    const timeout = jest
+      .spyOn(AbortSignal, 'timeout')
+      .mockImplementation(() => new AbortController().signal);
+
+    fetchMock.mockResolvedValue(jsonResponse([{ name: 'a.jpg', id: '1' }]));
+    await storage.list('captains/u1/');
+    expect(timeout).toHaveBeenLastCalledWith(4_000);
+
+    await storage.exists('captains/u1/identity/a.jpg');
+    expect(timeout).toHaveBeenLastCalledWith(4_000);
+
+    fetchMock.mockResolvedValue(
+      new Response('bytes', { status: 200, headers: { 'content-type': 'image/jpeg' } }),
+    );
+    await storage.get('captains/u1/identity/a.jpg');
+    expect(timeout).toHaveBeenLastCalledWith(20_000);
+
+    timeout.mockRestore();
   });
 
   it('checks existence without downloading the object', async () => {

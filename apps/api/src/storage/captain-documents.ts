@@ -1,4 +1,8 @@
-import { ObjectStorage } from './object-storage';
+import { ServiceUnavailableException } from '@nestjs/common';
+import {
+  DOCUMENT_VERIFICATION_UNAVAILABLE_MESSAGE,
+  ObjectStorage,
+} from './object-storage';
 import {
   DOCUMENT_FIELDS,
   DOCUMENT_LABELS,
@@ -14,11 +18,15 @@ export type DocumentStates = Record<DocumentType, DocumentState>;
 
 type ProfileLike = Record<string, unknown> | null | undefined;
 
-/** States derived from the database alone, used when storage is unavailable. */
-export function databaseDocumentStates(profile: ProfileLike): DocumentStates {
+/**
+ * States used when storage cannot be reached. A database key proves only that
+ * an upload was recorded, not that the object is still present, so it becomes
+ * `unknown` rather than pretending the document is safely stored.
+ */
+export function unknownDocumentStates(profile: ProfileLike): DocumentStates {
   const states = {} as DocumentStates;
   for (const type of DOCUMENT_TYPES) {
-    states[type] = storedDocumentKey(profile?.[DOCUMENT_FIELDS[type]]) ? 'uploaded' : 'pending';
+    states[type] = storedDocumentKey(profile?.[DOCUMENT_FIELDS[type]]) ? 'unknown' : 'pending';
   }
   return states;
 }
@@ -29,8 +37,9 @@ export function databaseDocumentStates(profile: ProfileLike): DocumentStates {
  * `pending` means the profile still stores `PENDING_UPLOAD` (or nothing);
  * `missing` means the database points to a key that is not present in the
  * bucket. The captain folder is listed once instead of one HEAD request per
- * document. When the listing itself fails the database view is returned so a
- * storage outage never breaks the profile endpoint.
+ * document. When the listing itself fails every saved key becomes `unknown`,
+ * so a storage outage never breaks the profile endpoint and never claims a
+ * document that could not be verified.
  */
 export async function resolveDocumentStates(
   storage: ObjectStorage,
@@ -57,7 +66,7 @@ export async function resolveDocumentStates(
     keys = new Set(await storage.list(captainDocumentPrefix(userId)));
   } catch {
     // No key or provider detail is logged; the caller only needs a usable view.
-    return databaseDocumentStates(profile);
+    return unknownDocumentStates(profile);
   }
 
   for (const [type, key] of Object.entries(saved) as [DocumentType, string][]) {
@@ -105,7 +114,14 @@ export async function missingRequiredDocuments(
 
   if (saved.size === 0) return missing;
 
-  const keys = new Set(await storage.list(captainDocumentPrefix(userId)));
+  let keys: Set<string>;
+  try {
+    keys = new Set(await storage.list(captainDocumentPrefix(userId)));
+  } catch {
+    // Approval must never proceed when existence could not be verified, even
+    // when the database still contains a key for every required document.
+    throw new ServiceUnavailableException(DOCUMENT_VERIFICATION_UNAVAILABLE_MESSAGE);
+  }
   for (const [type, key] of saved) {
     if (!belongsToCaptain(key, userId) || !keys.has(key)) missing.push(type);
   }

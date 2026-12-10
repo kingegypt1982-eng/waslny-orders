@@ -1,11 +1,12 @@
 import { ServiceUnavailableException } from '@nestjs/common';
 import {
-  databaseDocumentStates,
   describeDocuments,
   missingRequiredDocuments,
   requiredDocumentTypes,
   resolveDocumentStates,
+  unknownDocumentStates,
 } from './captain-documents';
+import { DOCUMENT_VERIFICATION_UNAVAILABLE_MESSAGE } from './object-storage';
 import { ObjectStorage } from './object-storage';
 
 function storageWith(keys: string[] = []): ObjectStorage {
@@ -61,20 +62,38 @@ describe('resolveDocumentStates', () => {
       profilePhotoDocument: 'PENDING_UPLOAD',
     });
 
-    expect(states).toEqual(databaseDocumentStates({}));
+    expect(states).toEqual(unknownDocumentStates({}));
     expect(storage.list).not.toHaveBeenCalled();
   });
 
-  it('falls back to the database view when the listing fails', async () => {
+  it('marks saved documents unknown when the listing fails', async () => {
     const storage = storageWith();
     (storage.list as jest.Mock).mockRejectedValue(new Error('provider details'));
 
     const states = await resolveDocumentStates(storage, 'u1', {
       nationalIdDocument: 'captains/u1/identity/a.jpg',
+      licenseDocument: 'captains/u1/license/b.jpg',
     });
 
-    expect(states.identity).toBe('uploaded');
-    expect(states.license).toBe('pending');
+    expect(states.identity).toBe('unknown');
+    expect(states.license).toBe('unknown');
+    expect(states['profile-photo']).toBe('pending');
+  });
+
+  it('marks saved documents unknown when storage is not configured', async () => {
+    const storage = storageWith();
+    (storage.list as jest.Mock).mockRejectedValue(
+      new ServiceUnavailableException('storage unavailable'),
+    );
+
+    await expect(
+      resolveDocumentStates(storage, 'u1', {
+        nationalIdDocument: 'captains/u1/identity/a.jpg',
+      }),
+    ).resolves.toMatchObject({
+      identity: 'unknown',
+      license: 'pending',
+    });
   });
 });
 
@@ -122,15 +141,21 @@ describe('approval document requirements', () => {
     expect(storage.list).not.toHaveBeenCalled();
   });
 
-  it('propagates storage failures so approval stays blocked', async () => {
+  it('refuses verification with the Arabic retry message when storage fails', async () => {
     const storage = storageWith();
     (storage.list as jest.Mock).mockRejectedValue(
       new ServiceUnavailableException('storage unavailable'),
     );
 
-    await expect(
-      missingRequiredDocuments(storage, 'u1', completeProfile),
-    ).rejects.toMatchObject({ status: 503 });
+    let caught: any;
+    try {
+      await missingRequiredDocuments(storage, 'u1', completeProfile);
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toMatchObject({ status: 503 });
+    expect(caught.getResponse().message).toBe(DOCUMENT_VERIFICATION_UNAVAILABLE_MESSAGE);
   });
 
   it('names documents in Arabic for the admin error', () => {
