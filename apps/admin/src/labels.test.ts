@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { applicationReviewLabel, captainDocFields, isDocUploaded } from './labels'
+import { applicationReviewLabel, captainDocFields, documentBadge, documentBadgeLabel, isDocUploaded, missingApprovalDocuments } from './labels'
 
 describe('applicationReviewLabel', () => {
   it('uses the singular form for exactly one application', () => {
@@ -20,6 +20,31 @@ describe('captainDocFields', () => {
       'Motorbike photo',
       'vehiclePhotoDocument',
     ])
+  })
+})
+
+describe('documentBadge', () => {
+  it('prefers request status over the storage state', () => {
+    expect(documentBadge('uploaded', 'REQUESTED')).toBe('requested')
+    expect(documentBadge('uploaded', 'SUBMITTED')).toBe('submitted')
+    expect(documentBadge('missing', 'APPROVED')).toBe('approved')
+  })
+
+  it('labels missing, unknown and pending documents', () => {
+    expect(documentBadgeLabel(documentBadge('missing', undefined))).toBe('Missing')
+    expect(documentBadgeLabel(documentBadge('unknown', undefined))).toBe('Unknown')
+    expect(documentBadgeLabel(documentBadge('pending', undefined))).toBe('Not uploaded')
+    expect(documentBadgeLabel(documentBadge('uploaded', undefined))).toBe('Uploaded')
+  })
+})
+
+describe('missingApprovalDocuments', () => {
+  it('requires every required document to be uploaded', () => {
+    expect(missingApprovalDocuments(undefined)).toHaveLength(8)
+    const allUploaded = Object.fromEntries(captainDocFields.map(([type]) => [type, 'uploaded']))
+    expect(missingApprovalDocuments(allUploaded)).toEqual([])
+    expect(missingApprovalDocuments({ ...allUploaded, license: 'missing' })).toEqual(['Driving license (front)'])
+    expect(missingApprovalDocuments({ ...allUploaded, identity: 'unknown' })).toEqual(['National ID (front)'])
   })
 })
 

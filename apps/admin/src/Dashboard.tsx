@@ -3,7 +3,7 @@ import { Link, NavLink, Navigate, Outlet, Route, Routes, useLocation, useNavigat
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Activity, AlertTriangle, ArrowRight, ArrowUpRight, Bike, Boxes, Check, ChevronDown, CircleDollarSign, ClipboardList, Download, Eye, Globe2, HandCoins, LayoutDashboard, LifeBuoy, MapPinned, Menu, MoreHorizontal, Search, Settings2, ShieldCheck, Smartphone, Undo2, UserPlus, Users, WalletCards, X } from 'lucide-react'
 import './dashboard.css'
-import { applicationReviewLabel, captainDocFields, isDocUploaded } from './labels'
+import { applicationReviewLabel, captainDocFields, documentBadge, documentBadgeLabel, isDocUploaded, missingApprovalDocuments } from './labels'
 import { vehicleBrandLabel, vehicleModelLabel } from './vehicle-catalog'
 import TopUpsPage from './TopUpsPage'
 import AdvanceRequestsPage from './AdvanceRequestsPage'
@@ -33,6 +33,13 @@ const CaptainsMapPage = lazy(() => import('./CaptainsMapPage'))
 
 type PricingRecord = Record<string, unknown>
 type Order = { id: string; reference: string; status: string; pickupLabel: string; deliveryLabel: string; price: number; createdAt: string; client?: { name: string }; captain?: { id?: string; name: string } | null }
+type DocumentReview = {
+  status: 'REQUESTED' | 'SUBMITTED' | 'APPROVED'
+  reason?: string | null
+  requestedAt?: string
+  requestedBy?: string
+  submittedAt?: string | null
+}
 type Captain = {
   id: string; status: string; vehicleType: string; vehiclePlate: string; createdAt: string
   nationalIdDocument: string; nationalIdBackDocument?: string; licenseDocument: string; licenseBackDocument?: string
@@ -41,6 +48,9 @@ type Captain = {
   licenseNumber?: string | null; vehicleRegistrationNumber?: string | null
   vehicleMake?: string | null; vehicleModel?: string | null; vehicleColor?: string | null
   rejectionReason?: string | null; approvedAt?: string | null; reviewedAt?: string | null
+  documentStates?: Record<string, string>
+  documentReviews?: Record<string, DocumentReview>
+  hasSubmittedDocuments?: boolean
   user: { id: string; name: string; email: string; phone?: string | null; wallet?: { balance: number } | null }
 }
 type Client = { id: string; name: string; email: string; phone?: string; suspendedAt?: string | null; createdAt?: string; _count?: { clientOrders: number } }
@@ -257,19 +267,43 @@ function useAuthBlobUrl(userId: string, docType: string, uploaded: boolean) {
   return { url, state }
 }
 
-function DocumentTile({ userId, docType, label, uploaded }: { userId: string; docType: string; label: string; uploaded: boolean }) {
+function DocumentTile({
+  userId, docType, label, uploaded, storageState, review, onRequest, onAccept, busy,
+}: {
+  userId: string
+  docType: string
+  label: string
+  uploaded: boolean
+  storageState?: string
+  review?: DocumentReview
+  onRequest: (docType: string, label: string) => void
+  onAccept: (docType: string) => void
+  busy: boolean
+}) {
   const { url, state } = useAuthBlobUrl(userId, docType, uploaded)
-  if (state === 'missing') return <div className="doc-tile doc-missing"><span>{label}</span><small>Not uploaded</small></div>
-  if (state === 'error') return <div className="doc-tile doc-missing"><span>{label}</span><small>Failed to load</small></div>
-  if (!url) return <div className="doc-tile doc-missing"><span>{label}</span><small>Loading…</small></div>
-  return <figure className="doc-tile"><a href={url} target="_blank" rel="noreferrer"><img src={url} alt={label} /></a><figcaption>{label}</figcaption></figure>
+  const badge = documentBadge(storageState, review?.status)
+  const badgeLabel = documentBadgeLabel(badge)
+  return <figure className="doc-tile">
+    {state === 'ready' && url
+      ? <a href={url} target="_blank" rel="noreferrer"><img src={url} alt={label} /></a>
+      : <div className="doc-missing">
+          <span>{label}</span>
+          <small>{state === 'error' ? 'Failed to load' : badgeLabel}</small>
+        </div>}
+    <figcaption>{label}{badge && <span className={`doc-badge doc-badge-${badge}`}>{badgeLabel}</span>}</figcaption>
+    {review?.status === 'REQUESTED' && review.reason && <p className="doc-reason">{review.reason}</p>}
+    <div className="doc-actions">
+      <button type="button" className="text-action" aria-label={`Request re-upload ${label}`} disabled={busy} onClick={() => onRequest(docType, label)}>Request re-upload</button>
+      {review?.status === 'SUBMITTED' && <button type="button" className="text-action" aria-label={`Accept document ${label}`} disabled={busy} onClick={() => onAccept(docType)}>Accept document</button>}
+    </div>
+  </figure>
 }
 
 function DetailItem({ label, value }: { label: string; value?: string | null }) {
   return <div className="detail-item"><span>{label}</span><strong>{value?.trim() ? value : '—'}</strong></div>
 }
 
-function CaptainReviewPage() {
+export function CaptainReviewPage() {
   const { userId = '' } = useParams()
   const cache = useQueryClient()
   const editable = Boolean(localStorage.getItem('wasalny-admin-token'))
@@ -292,10 +326,38 @@ function CaptainReviewPage() {
     onSuccess: () => { setRejectOpen(false); setReason(''); setMessage('Application rejected. The captain can see the reason and resubmit documents.'); cache.invalidateQueries({ queryKey: ['captain', userId] }); cache.invalidateQueries({ queryKey: ['captains'] }) },
     onError: (error) => setMessage(error.message),
   })
+  const [requestDoc, setRequestDoc] = useState<{ docType: string; label: string } | null>(null)
+  const [requestReason, setRequestReason] = useState('')
+  const requestReupload = useMutation({
+    mutationFn: ({ docType, reason }: { docType: string; reason: string }) => api(`/admin/captains/${userId}/documents/${docType}/request-reupload`, { method: 'POST', body: JSON.stringify({ reason }) }),
+    onSuccess: (_data, variables) => {
+      const label = captainDocFields.find(([docType]) => docType === variables.docType)?.[1] ?? 'document'
+      setRequestDoc(null)
+      setRequestReason('')
+      setMessage(`Re-upload requested for ${label}. The captain can see the reason and upload it again.`)
+      cache.invalidateQueries({ queryKey: ['captain', userId] })
+      cache.invalidateQueries({ queryKey: ['captains'] })
+    },
+    onError: (error) => setMessage(error.message),
+  })
+  const acceptDocument = useMutation({
+    mutationFn: (docType: string) => api(`/admin/captains/${userId}/documents/${docType}/accept`, { method: 'POST' }),
+    onSuccess: () => {
+      setMessage('Document accepted.')
+      cache.invalidateQueries({ queryKey: ['captain', userId] })
+      cache.invalidateQueries({ queryKey: ['captains'] })
+    },
+    onError: (error) => setMessage(error.message),
+  })
+  const openRequest = (docType: string, label: string) => {
+    setRequestDoc({ docType, label })
+    setRequestReason('')
+    setMessage('')
+  }
   if (!editable) return <><Heading eyebrow="CAPTAIN REVIEW" title="Sign in required" description="Sign in from the login page to review applications." /></>
   if (error) return <><Heading eyebrow="CAPTAIN REVIEW" title="Could not load this application" description="The captain application could not be fetched from the API." /><QueryError error={error} retry={refetch} /></>
   if (isLoading || !captain) return <><Heading eyebrow="CAPTAIN REVIEW" title={isLoading ? 'Loading…' : 'Application not found'} description={isLoading ? 'Fetching the captain application.' : 'This captain application does not exist.'} /></>
-  const missingDocs = captainDocFields.filter(([, , field]) => !isDocUploaded(captain[field as keyof Captain] as string | null | undefined))
+  const missingDocs = missingApprovalDocuments(captain.documentStates)
   const canApprove = missingDocs.length === 0 && captain.status !== 'ACTIVE'
   return <>
     <Heading
@@ -305,13 +367,16 @@ function CaptainReviewPage() {
       action={<div className="heading-actions"><Status value={captain.status} />
         {captain.status === 'PENDING' || captain.status === 'REJECTED'
           ? <div className="inline-actions">
-              <button className="button button-primary" disabled={!canApprove || approve.isPending} title={canApprove ? 'Approve captain' : 'Required documents are missing'} onClick={() => approve.mutate()}><Check size={15} /> Approve</button>
+              <button className="button button-primary" disabled={!canApprove || approve.isPending} title={canApprove ? 'Approve captain' : `Documents not verified: ${missingDocs.join(', ')}`} onClick={() => approve.mutate()}><Check size={15} /> Approve</button>
               <button className="button button-outline" disabled={reject.isPending} onClick={() => { setRejectOpen(true); setMessage('') }}><X size={15} /> Reject</button>
             </div>
           : null}
       </div>}
     />
     {message && <p className="form-message review-message">{message}</p>}
+    {!canApprove && (captain.status === 'PENDING' || captain.status === 'REJECTED') && missingDocs.length > 0 && (
+      <p className="approval-hint" role="status">Approval needs every document verified as uploaded. Missing or unverified: {missingDocs.join(', ')}.</p>
+    )}
     {captain.status === 'REJECTED' && captain.rejectionReason && <div className="review-warning"><strong>Rejection reason:</strong> {captain.rejectionReason}</div>}
     <div className="review-layout">
       <section className="panel settings-panel">
@@ -338,9 +403,23 @@ function CaptainReviewPage() {
       <section className="panel settings-panel">
         <div className="panel-heading"><div><div className="panel-kicker">DOCUMENTS</div><h2>{missingDocs.length === 0 ? `All ${captainDocFields.length} documents uploaded` : `${missingDocs.length} of ${captainDocFields.length} documents missing`}</h2></div></div>
         <div className="doc-grid">
-          {captainDocFields.map(([docType, label, field]) => (
-            <DocumentTile key={docType} userId={userId} docType={docType} label={label} uploaded={isDocUploaded(captain[field as keyof Captain] as string | null | undefined)} />
-          ))}
+          {captainDocFields.map(([docType, label, field]) => {
+            const storageState = captain.documentStates?.[docType]
+            const review = captain.documentReviews?.[docType]
+            const uploaded = storageState ? storageState === 'uploaded' : isDocUploaded(captain[field as keyof Captain] as string | null | undefined)
+            return <DocumentTile
+              key={docType}
+              userId={userId}
+              docType={docType}
+              label={label}
+              uploaded={uploaded}
+              storageState={storageState}
+              review={review}
+              onRequest={openRequest}
+              onAccept={(type) => acceptDocument.mutate(type)}
+              busy={requestReupload.isPending || acceptDocument.isPending}
+            />
+          })}
         </div>
       </section>
     </div>
@@ -355,10 +434,25 @@ function CaptainReviewPage() {
         </div>
       </div>
     </div>}
+    {requestDoc && <div className="modal-scrim" role="dialog" aria-modal="true">
+      <div className="modal-card">
+        <div className="panel-heading"><div><div className="panel-kicker">REQUEST RE-UPLOAD</div><h2>Why should this document be uploaded again?</h2></div><button className="icon-button" aria-label="Close" onClick={() => setRequestDoc(null)}><X size={16} /></button></div>
+        <p className="settings-copy">The captain sees this reason and uploads {requestDoc.label} again. The account status does not change.</p>
+        <textarea aria-label="Re-upload reason" className="reason-input" required minLength={3} maxLength={300} rows={4} placeholder="e.g. The license image is unreadable" value={requestReason} onChange={(event) => setRequestReason(event.target.value)} />
+        <div className="modal-actions">
+          <button className="button button-outline" onClick={() => setRequestDoc(null)}>Cancel</button>
+          <button
+            className="button button-primary"
+            disabled={requestReason.trim().length < 3 || requestReason.trim().length > 300 || requestReupload.isPending}
+            onClick={() => requestReupload.mutate({ docType: requestDoc.docType, reason: requestReason.trim() })}
+          >{requestReupload.isPending ? 'Requesting...' : 'Request re-upload'}</button>
+        </div>
+      </div>
+    </div>}
   </>
 }
 
-function CaptainsPage() {
+export function CaptainsPage() {
   const [filter, setFilter] = useState('PENDING')
   const captains = useData<Captain[]>('captains', '/admin/captains')
   const [search, setSearch] = useState('')
@@ -369,7 +463,7 @@ function CaptainsPage() {
   return <><Heading eyebrow="FLEET MANAGEMENT" title="Captains" description="Review applications and manage your delivery fleet." action={<span className="pending-chip">{applicationReviewLabel(pendingCount)}</span>} /><QueryError error={captains.error} retry={captains.refetch} /><section className="panel table-panel">
     <div className="table-toolbar"><label className="search-field"><Search size={16} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search captains" /></label><div className="filter-chips">{filters.map((value) => <button key={value} className={`chip ${filter === value ? 'chip-active' : ''}`} onClick={() => setFilter(value)}>{value === 'ALL' ? 'All' : value === 'ACTIVE' ? 'Approved' : value.charAt(0) + value.slice(1).toLowerCase()}</button>)}</div></div>
     <div className="table-scroll"><table><thead><tr><th>CAPTAIN</th><th>VEHICLE</th><th>NATIONAL ID</th><th>WALLET</th><th>STATUS</th><th>ACTIONS</th></tr></thead><tbody>{filtered.map((row) => <tr key={row.id}>
-      <td><div className="person-cell"><span className="person-avatar">{row.user.name.split(' ').map((part) => part[0]).join('').slice(0, 2)}</span><span><strong>{row.user.name}</strong><small>{row.user.email}</small></span></div></td>
+      <td><div className="person-cell"><span className="person-avatar">{row.user.name.split(' ').map((part) => part[0]).join('').slice(0, 2)}</span><span><strong>{row.user.name}</strong><small>{row.user.email}</small>{row.hasSubmittedDocuments && <span className="doc-badge doc-badge-submitted">Document re-uploaded</span>}</span></div></td>
       <td>{row.vehicleType ?? '—'}<small>{row.vehiclePlate ?? '—'}</small></td>
       <td className="mono">{row.nationalIdLast4 ? `•••• ${row.nationalIdLast4}` : '—'}</td>
       <td className="amount">{money(row.user.wallet?.balance ?? 0)}</td>

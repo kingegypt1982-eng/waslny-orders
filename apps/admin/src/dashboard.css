@@ -97,3 +97,13 @@
 .status-rejected i { background: #d17d73; }
 
 .captains-route-loading { padding: 30px 20px; color: #6f7c73; text-align: center; font-size: 11px; }
+.doc-badge { display: inline-block; margin-inline-start: 5px; padding: 2px 5px; border-radius: 4px; font-size: 8px; font-weight: 700; vertical-align: middle; color: #66746a; background: #eef2ee; }
+.doc-badge-missing, .doc-badge-unknown { color: #8a5a2c; background: #fbf0e1; }
+.doc-badge-requested { color: #8a4a3a; background: #fbe7e2; }
+.doc-badge-submitted { color: #2f6b55; background: #e4f3ea; }
+.doc-badge-approved { color: #2f6b55; background: #e4f3ea; }
+.doc-badge-pending { color: #7d8980; background: #f1f4f1; }
+.doc-reason { margin: 4px 0 0; color: #8a5a2c; font-size: 9px; line-height: 1.4; }
+.doc-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 5px; }
+.doc-actions .text-action { padding: 0; font-size: 9px; }
+.approval-hint { margin: -8px 0 14px; padding: 9px 12px; color: #8a5a2c; background: #fbf4e8; border: 1px solid #f2e7d2; border-radius: 6px; font-size: 10px; line-height: 1.45; }
