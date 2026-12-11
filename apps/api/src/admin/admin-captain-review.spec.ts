@@ -17,6 +17,7 @@ describe('AdminService captain review', () => {
   const notifications = { create: jest.fn().mockResolvedValue({ id: 'n1' }) };
   const chat = { getOrderChat: jest.fn() };
   const storage = { list: jest.fn(), get: jest.fn() };
+  const fcm = { notifyUser: jest.fn().mockResolvedValue(undefined) };
   const orderEvents = new OrderEventsService({ orderEvent: { findMany: jest.fn() } } as unknown as PrismaService);
   const service = new AdminService(
     prisma as unknown as PrismaService,
@@ -25,6 +26,7 @@ describe('AdminService captain review', () => {
     chat as any,
     {} as any,
     storage as any,
+    fcm as any,
   );
 
   const completeProfile = {
@@ -68,7 +70,7 @@ describe('AdminService captain review', () => {
         }),
       }),
     );
-    expect(notifications.create).toHaveBeenCalledWith('u1', 'Account approved', expect.any(String), 'CAPTAIN', {
+    expect(notifications.create).toHaveBeenCalledWith('u1', 'تم اعتماد حسابك', expect.any(String), 'CAPTAIN', {
       screen: 'CAPTAIN_REVIEW',
       status: 'ACTIVE',
     });
@@ -176,7 +178,7 @@ describe('AdminService captain review', () => {
     expect(result.reviewedAt).toBeInstanceOf(Date);
     expect(notifications.create).toHaveBeenCalledWith(
       'u1',
-      'Application update',
+      'تم رفض طلبك',
       expect.stringContaining('License image is unreadable'),
       'CAPTAIN',
       { screen: 'CAPTAIN_REVIEW', status: 'REJECTED' },
@@ -398,10 +400,117 @@ describe('AdminService captain review', () => {
     const result = await service.reviewCaptain('u1', CaptainStatus.ACTIVE);
 
     expect(result.status).toBe(CaptainStatus.ACTIVE);
-    expect(notifications.create).toHaveBeenCalledWith('u1', 'Account restored', expect.any(String), 'CAPTAIN', {
+    expect(notifications.create).toHaveBeenCalledWith('u1', 'تم استعادة حسابك', expect.any(String), 'CAPTAIN', {
       screen: 'CAPTAIN_REVIEW',
       status: 'ACTIVE',
     });
+  });
+
+  it('pushes the document re-upload request with string-only data', async () => {
+    prisma.captainProfile.findUnique.mockResolvedValue({
+      userId: 'u1',
+      status: CaptainStatus.REJECTED,
+      documentReview: null,
+    });
+    prisma.captainProfile.update.mockImplementation(async ({ data }: any) => ({ userId: 'u1', ...data }));
+
+    await service.requestDocumentReupload('u1', 'license', '  license   image is blurry  ', 'admin-1');
+
+    expect(fcm.notifyUser).toHaveBeenCalledTimes(1);
+    const [userId, title, body, data] = fcm.notifyUser.mock.calls[0];
+    expect(userId).toBe('u1');
+    expect(title).toBe('مطلوب إعادة رفع مستند');
+    expect(body).toBe('license image is blurry');
+    expect(data).toEqual({
+      type: 'captain_status',
+      screen: 'CAPTAIN_REVIEW',
+      docType: 'license',
+      reason: 'license image is blurry',
+      route: '/captain-documents',
+    });
+    expect(Object.values(data).every((value) => typeof value === 'string')).toBe(true);
+  });
+
+  it('pushes approval with the same title and body stored in the inbox', async () => {
+    prisma.captainProfile.findUnique.mockResolvedValue({ ...completeProfile });
+    prisma.captainProfile.update.mockImplementation(async ({ data }: any) => ({ userId: 'u1', ...data }));
+
+    await service.reviewCaptain('u1', CaptainStatus.ACTIVE);
+
+    expect(fcm.notifyUser).toHaveBeenCalledWith(
+      'u1',
+      'تم اعتماد حسابك',
+      'تم اعتماد حساب المندوب. يمكنك الآن قبول الطلبات.',
+      { type: 'captain_status', screen: 'CAPTAIN_REVIEW', status: 'ACTIVE' },
+    );
+    const data = fcm.notifyUser.mock.calls[fcm.notifyUser.mock.calls.length - 1][3];
+    expect(Object.values(data).every((value) => typeof value === 'string')).toBe(true);
+  });
+
+  it('pushes rejection with the reason and suspension with its own title', async () => {
+    prisma.captainProfile.findUnique.mockResolvedValue({ ...completeProfile, status: CaptainStatus.PENDING });
+    prisma.captainProfile.update.mockImplementation(async ({ data }: any) => ({ userId: 'u1', ...data }));
+
+    await service.reviewCaptain('u1', CaptainStatus.REJECTED, 'License image is unreadable');
+
+    expect(fcm.notifyUser).toHaveBeenCalledWith(
+      'u1',
+      'تم رفض طلبك',
+      expect.stringContaining('License image is unreadable'),
+      { type: 'captain_status', screen: 'CAPTAIN_REVIEW', status: 'REJECTED' },
+    );
+
+    prisma.captainProfile.findUnique.mockResolvedValue({ ...completeProfile, status: CaptainStatus.ACTIVE });
+
+    await service.reviewCaptain('u1', CaptainStatus.SUSPENDED);
+
+    expect(fcm.notifyUser).toHaveBeenLastCalledWith(
+      'u1',
+      'تم إيقاف حسابك',
+      'تم إيقاف حساب المندوب. يرجى التواصل مع الدعم.',
+      { type: 'captain_status', screen: 'CAPTAIN_REVIEW', status: 'SUSPENDED' },
+    );
+    for (const call of fcm.notifyUser.mock.calls) {
+      expect(Object.values(call[3]).every((value) => typeof value === 'string')).toBe(true);
+    }
+  });
+
+  it('does not fail or delay the review when the push is rejected', async () => {
+    prisma.captainProfile.findUnique.mockResolvedValue({ ...completeProfile });
+    prisma.captainProfile.update.mockImplementation(async ({ data }: any) => ({ userId: 'u1', ...data }));
+    fcm.notifyUser.mockRejectedValueOnce(new Error('FCM is down'));
+
+    const result = await service.reviewCaptain('u1', CaptainStatus.ACTIVE);
+
+    expect(result.status).toBe(CaptainStatus.ACTIVE);
+    // Let the detached catch run; an unhandled rejection would fail the test.
+    await Promise.resolve();
+  });
+
+  it('skips the push when the in-app notification could not be stored', async () => {
+    prisma.captainProfile.findUnique.mockResolvedValue({ ...completeProfile });
+    prisma.captainProfile.update.mockImplementation(async ({ data }: any) => ({ userId: 'u1', ...data }));
+    notifications.create.mockRejectedValueOnce(new Error('insert failed'));
+
+    await expect(service.reviewCaptain('u1', CaptainStatus.ACTIVE)).resolves.toMatchObject({
+      status: CaptainStatus.ACTIVE,
+    });
+    expect(fcm.notifyUser).not.toHaveBeenCalled();
+  });
+
+  it('never pushes when the admin action itself fails', async () => {
+    prisma.captainProfile.findUnique.mockResolvedValue({
+      ...completeProfile,
+      profilePhotoDocument: 'PENDING_UPLOAD',
+    });
+
+    await expect(service.reviewCaptain('u1', CaptainStatus.ACTIVE)).rejects.toBeInstanceOf(
+      UnprocessableEntityException,
+    );
+    await expect(
+      service.requestDocumentReupload('u1', 'passport', 'Valid reason', 'admin-1'),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(fcm.notifyUser).not.toHaveBeenCalled();
   });
 });
 

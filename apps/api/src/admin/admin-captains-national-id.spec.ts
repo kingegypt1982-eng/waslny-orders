@@ -42,6 +42,7 @@ describe('AdminService captains national ID', () => {
       chat as any,
       crypto,
       { list: jest.fn().mockResolvedValue([]), get: jest.fn() } as any,
+      { notifyUser: jest.fn() } as any,
     );
 
     const result = await service.captains({});
@@ -72,6 +73,7 @@ describe('AdminService captains national ID', () => {
       chat as any,
       crypto,
       { list: jest.fn().mockResolvedValue([]), get: jest.fn() } as any,
+      { notifyUser: jest.fn() } as any,
     );
 
     const result = await service.captain('u1');

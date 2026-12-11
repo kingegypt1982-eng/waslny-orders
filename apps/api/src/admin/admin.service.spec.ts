@@ -46,6 +46,7 @@ describe('AdminService', () => {
 
   const crypto = { decrypt: jest.fn(), encrypt: jest.fn(), hash: jest.fn(), last4: jest.fn() };
   const storage = { get: jest.fn(), list: jest.fn() };
+  const fcm = { notifyUser: jest.fn().mockResolvedValue(undefined) };
   const service = new AdminService(
     prisma as unknown as PrismaService,
     notifications as unknown as NotificationsService,
@@ -53,6 +54,7 @@ describe('AdminService', () => {
     chat as any,
     crypto as any,
     storage as any,
+    fcm as any,
   );
 
   beforeEach(() => {
@@ -306,7 +308,7 @@ describe('AdminService', () => {
     prisma.captainProfile.update.mockResolvedValue({ userId: 'cap1', status: 'SUSPENDED' });
 
     await service.reviewCaptain('cap1', 'SUSPENDED' as any);
-    expect(notifications.create).toHaveBeenCalledWith('cap1', 'Account suspended', expect.any(String), 'CAPTAIN', {
+    expect(notifications.create).toHaveBeenCalledWith('cap1', 'تم إيقاف حسابك', expect.any(String), 'CAPTAIN', {
       screen: 'CAPTAIN_REVIEW',
       status: 'SUSPENDED',
     });
@@ -315,7 +317,7 @@ describe('AdminService', () => {
     prisma.captainProfile.update.mockResolvedValue({ userId: 'cap1', status: 'ACTIVE' });
 
     await service.reviewCaptain('cap1', 'ACTIVE' as any);
-    expect(notifications.create).toHaveBeenCalledWith('cap1', 'Account restored', expect.any(String), 'CAPTAIN', {
+    expect(notifications.create).toHaveBeenCalledWith('cap1', 'تم استعادة حسابك', expect.any(String), 'CAPTAIN', {
       screen: 'CAPTAIN_REVIEW',
       status: 'ACTIVE',
     });

@@ -4,6 +4,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { OrderEventsService } from '../order-events/order-events.service';
 import { ChatService } from '../firebase/chat.service';
+import { FcmService } from '../firebase/fcm.service';
 import { existsSync } from 'fs';
 import { resolve } from 'path';
 import { AdminOrderDto } from './dto/admin-order.dto';
@@ -60,6 +61,7 @@ export class AdminService {
     private readonly chat: ChatService,
     private readonly crypto: NationalIdCryptoService,
     private readonly storage: StorageService,
+    private readonly fcm: FcmService,
   ) {}
 
   async dashboard() {
@@ -436,25 +438,36 @@ export class AdminService {
         ...(rejection ? { rejectionReason: trimmedReason } : {}),
       },
     });
-    try {
-      const messages: Partial<Record<CaptainStatus, [string, string]>> = {
-        [CaptainStatus.ACTIVE]: current.status === CaptainStatus.SUSPENDED
-          ? ['Account restored', 'Your captain account was restored. You can accept deliveries again.']
-          : ['Account approved', 'Your captain account was approved. You can now accept deliveries.'],
-        [CaptainStatus.REJECTED]: ['Application update', trimmedReason
-          ? `Your captain application was rejected: ${trimmedReason}. You can update your documents and resubmit.`
-          : 'Your captain application needs attention. Please contact support.'],
-        [CaptainStatus.SUSPENDED]: ['Account suspended', 'Your captain account was suspended. Please contact support.'],
-      };
-      const message = messages[status];
-      if (message) {
+    const messages: Partial<Record<CaptainStatus, [string, string]>> = {
+      [CaptainStatus.ACTIVE]: current.status === CaptainStatus.SUSPENDED
+        ? ['تم استعادة حسابك', 'تم استعادة حساب المندوب. يمكنك قبول الطلبات مرة أخرى.']
+        : ['تم اعتماد حسابك', 'تم اعتماد حساب المندوب. يمكنك الآن قبول الطلبات.'],
+      [CaptainStatus.REJECTED]: ['تم رفض طلبك', trimmedReason
+        ? `تم رفض طلب الانضمام: ${trimmedReason}. يمكنك تحديث مستنداتك وإعادة الإرسال.`
+        : 'طلبك يحتاج إلى مراجعة. يرجى التواصل مع الدعم.'],
+      [CaptainStatus.SUSPENDED]: ['تم إيقاف حسابك', 'تم إيقاف حساب المندوب. يرجى التواصل مع الدعم.'],
+    };
+    const message = messages[status];
+    if (message) {
+      // The push mirrors the in-app row, so it is only sent once that row was
+      // stored. Both use the same text to avoid contradicting each other.
+      let stored = false;
+      try {
         await this.notifications.create(userId, message[0], message[1], NotificationType.CAPTAIN, {
           screen: 'CAPTAIN_REVIEW',
           status,
         });
+        stored = true;
+      } catch {
+        // Notifications are non-critical.
       }
-    } catch {
-      // Notifications are non-critical.
+      if (stored) {
+        this.pushCaptainReview(userId, message[0], message[1], {
+          type: 'captain_status',
+          screen: 'CAPTAIN_REVIEW',
+          status: status as string,
+        });
+      }
     }
     return captain;
   }
@@ -483,6 +496,7 @@ export class AdminService {
       data: { documentReview: documentReview as Prisma.InputJsonValue },
     });
 
+    let stored = false;
     try {
       await this.notifications.create(
         userId,
@@ -496,13 +510,45 @@ export class AdminService {
           route: '/captain-documents',
         },
       );
+      stored = true;
     } catch {
       // The request is already stored; a notification failure must not undo it.
       this.logger.warn('Could not notify captain about a document re-upload request');
     }
+    if (stored) {
+      this.pushCaptainReview(userId, 'مطلوب إعادة رفع مستند', cleaned, {
+        type: 'captain_status',
+        screen: 'CAPTAIN_REVIEW',
+        docType: type,
+        reason: cleaned,
+        route: '/captain-documents',
+      });
+    }
 
     this.logger.log(`admin document re-upload requested type=${type}`);
     return { documentReviews: readDocumentReviews(documentReview) };
+  }
+
+  /**
+   * Fire-and-forget FCM mirror of a CAPTAIN_REVIEW notification. The admin
+   * action has already committed, so a push failure is logged without the
+   * token, the rejection reason or any personal data, and it never delays or
+   * fails the response. The recipient is usually PENDING/REJECTED, so this
+   * must not be gated on being online or ACTIVE.
+   */
+  private pushCaptainReview(
+    userId: string,
+    title: string,
+    body: string,
+    data: Record<string, string>,
+  ) {
+    try {
+      void this.fcm.notifyUser(userId, title, body, data).catch(() => {
+        this.logger.warn('Could not push a captain review notification');
+      });
+    } catch {
+      this.logger.warn('Could not push a captain review notification');
+    }
   }
 
   /** Accepts a document that the captain re-uploaded after a request. */
