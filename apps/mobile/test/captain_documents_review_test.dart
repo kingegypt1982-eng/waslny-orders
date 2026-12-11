@@ -16,6 +16,33 @@ void main() {
   setUp(() => appLanguage.value = 'en');
   tearDown(() => appLanguage.value = 'ar');
 
+  group('isCaptainDocumentsNotification', () {
+    test('a re-upload push targets the live documents screen', () {
+      expect(
+        isCaptainDocumentsNotification({
+          'screen': 'CAPTAIN_REVIEW',
+          'docType': 'identity',
+        }),
+        isTrue,
+      );
+    });
+
+    test('approval pushes and missing docType are not re-upload taps', () {
+      expect(
+        isCaptainDocumentsNotification({'screen': 'CAPTAIN_REVIEW'}),
+        isFalse,
+      );
+      expect(
+        isCaptainDocumentsNotification({
+          'screen': 'DELETE_ACCOUNT',
+          'docType': 'identity',
+        }),
+        isFalse,
+      );
+      expect(isCaptainDocumentsNotification({}), isFalse);
+    });
+  });
+
   group('captainReviewRoute', () {
     test('an ACTIVE captain re-upload opens the live documents screen', () {
       expect(

@@ -91,6 +91,17 @@ String captainDocumentErrorMessage(Object error) {
   return ApiClient.errorMessage(error);
 }
 
+/// Whether a push payload asks a captain to re-upload one specific document.
+///
+/// FCM taps carry the same `screen`/`docType` metadata as the in-app inbox.
+/// Those notifications belong to the live "my documents" screen, never to the
+/// registration wizard the legacy approval notifications still use.
+bool isCaptainDocumentsNotification(Map<String, dynamic> data) {
+  final screen = data['screen']?.toString().toUpperCase();
+  final docType = data['docType']?.toString().trim() ?? '';
+  return screen == 'CAPTAIN_REVIEW' && docType.isNotEmpty;
+}
+
 /// Destination for a captain-review notification.
 ///
 /// A re-upload request (`docType`) for an ACTIVE captain opens the new

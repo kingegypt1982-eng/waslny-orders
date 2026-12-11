@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'core/api_client.dart';
 import 'core/app_update.dart';
 import 'core/app_settings_service.dart';
+import 'core/captain_documents.dart';
 import 'core/captain_profile.dart';
 import 'core/chat_config.dart';
 import 'core/fcm_service.dart';
@@ -506,6 +507,19 @@ void _consumeSupportNavigation(WidgetRef ref, GoRouter router) {
   router.go('/support/$ticketId');
 }
 
+/// Opens the live "my documents" screen when a captain taps an admin re-upload
+/// push. The request is kept until a captain is signed in, exactly like a
+/// queued trip tap, and is cleared for any non-captain session.
+void _consumeCaptainDocumentsNavigation(WidgetRef ref, GoRouter router) {
+  if (!initialCaptainDocumentsTap.value) return;
+  final session = ref.read(sessionProvider);
+  if (session == null) return;
+  final isCaptain = session['role']?.toString().toUpperCase() == 'CAPTAIN';
+  initialCaptainDocumentsTap.value = false;
+  if (!isCaptain) return;
+  router.go(captainDocumentsRoute);
+}
+
 class WasalnyApp extends ConsumerStatefulWidget {
   const WasalnyApp({super.key});
 
@@ -526,6 +540,7 @@ class _WasalnyAppState extends ConsumerState<WasalnyApp>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     initialSupportTicketId.addListener(_onSupportTicketQueued);
+    initialCaptainDocumentsTap.addListener(_onCaptainDocumentsQueued);
   }
 
   /// A support reply can be tapped while the app is already running; the
@@ -540,10 +555,21 @@ class _WasalnyAppState extends ConsumerState<WasalnyApp>
     });
   }
 
+  /// A re-upload push tapped while the app is running must navigate at once;
+  /// waiting for the next rebuild would drop the tap.
+  void _onCaptainDocumentsQueued() {
+    if (!mounted || !initialCaptainDocumentsTap.value) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _consumeCaptainDocumentsNavigation(ref, ref.read(routerProvider));
+    });
+  }
+
   @override
   void dispose() {
     unawaited(tripAlertLoop.stopAll(reason: TripAlertStopReason.leftScreen));
     initialSupportTicketId.removeListener(_onSupportTicketQueued);
+    initialCaptainDocumentsTap.removeListener(_onCaptainDocumentsQueued);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -731,6 +757,7 @@ class _WasalnyAppState extends ConsumerState<WasalnyApp>
       _consumeTripNavigation(ref, router);
       _consumeTripOfferNavigation(ref, router);
       _consumeSupportNavigation(ref, router);
+      _consumeCaptainDocumentsNavigation(ref, router);
       _consumeAppUpdatePrompt();
     });
 
@@ -745,6 +772,7 @@ class _WasalnyAppState extends ConsumerState<WasalnyApp>
           _consumeTripNavigation(ref, router);
           _consumeTripOfferNavigation(ref, router);
           _consumeSupportNavigation(ref, router);
+          _consumeCaptainDocumentsNavigation(ref, router);
         });
         return child!;
       },

@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'api_client.dart';
+import 'captain_documents.dart';
 import 'firebase_options.dart';
 import 'trip_alert_event_log.dart';
 import 'trip_alert_feedback.dart';
@@ -92,6 +93,13 @@ final ValueNotifier<String?> initialSupportTicketId = ValueNotifier<String?>(
   null,
 );
 
+/// Set when a captain taps an admin re-upload push. The captain is sent to the
+/// live "my documents" screen instead of the registration wizard. Like other
+/// queued deep links, it waits for a signed-in captain before being consumed.
+final ValueNotifier<bool> initialCaptainDocumentsTap = ValueNotifier<bool>(
+  false,
+);
+
 /// Set when an app-update notification launched a terminated app. The UI
 /// consumes it after the first frame and shows the update dialog.
 final ValueNotifier<bool> initialAppUpdateTap = ValueNotifier<bool>(false);
@@ -151,12 +159,16 @@ Future<void> readInitialTripMessageOnStartup() async {
       }
       return;
     }
+    if (isCaptainDocumentsNotification(message!.data)) {
+      initialCaptainDocumentsTap.value = true;
+      return;
+    }
     if (type != 'trip_alert' &&
         type != 'trip_cancel' &&
         type != 'trip_update') {
       return;
     }
-    final route = resolveTripNotification(message!.data);
+    final route = resolveTripNotification(message.data);
     if (route.target == TripNotificationTarget.offer) {
       initialTripOfferId.value = route.orderId;
     } else if (route.target == TripNotificationTarget.trip) {
@@ -375,6 +387,13 @@ class FcmService {
           initialSupportTicketId.value = ticketId;
         }
       }
+    }
+
+    // A re-upload request is tapped from the system notification; send the
+    // captain to the live documents screen, not the registration wizard.
+    if (!foreground && isCaptainDocumentsNotification(data)) {
+      debugPrint('[FCM] Captain document re-upload tap');
+      initialCaptainDocumentsTap.value = true;
     }
   }
 
