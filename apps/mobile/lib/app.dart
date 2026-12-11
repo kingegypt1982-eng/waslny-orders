@@ -201,7 +201,11 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/splash',
         builder: (context, state) => const SplashScreen(),
       ),
-      GoRoute(path: '/', builder: (context, state) => const HomeGate()),
+      GoRoute(
+        path: '/',
+        builder: (context, state) =>
+            HomeGate(initialTab: state.uri.queryParameters['tab']),
+      ),
       GoRoute(
         path: '/auth',
         builder: (context, state) {

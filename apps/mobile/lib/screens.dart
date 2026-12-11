@@ -16,6 +16,7 @@ import 'core/route_payload.dart';
 import 'core/json_utils.dart';
 import 'core/location_service.dart';
 import 'core/map_geo.dart';
+import 'core/phone_validation.dart';
 import 'core/routing_service.dart';
 import 'core/texts.dart';
 import 'core/trip_alert_feedback.dart';
@@ -34,11 +35,14 @@ const _ink = Color(0xFF23362C);
 const _muted = Color(0xFF829087);
 
 class HomeGate extends ConsumerWidget {
-  const HomeGate({super.key});
+  const HomeGate({super.key, this.initialTab});
+  final String? initialTab;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final user = ref.watch(sessionProvider);
-    return user == null ? const WelcomeScreen() : HomeShell(user: user);
+    return user == null
+        ? const WelcomeScreen()
+        : HomeShell(user: user, initialTab: initialTab);
   }
 }
 
@@ -602,14 +606,36 @@ Widget _field(
 );
 
 class HomeShell extends ConsumerStatefulWidget {
-  const HomeShell({super.key, required this.user});
+  const HomeShell({super.key, required this.user, this.initialTab});
   final Map<String, dynamic> user;
+
+  /// Optional tab opened on entry, e.g. `profile` from a deep link.
+  final String? initialTab;
   @override
   ConsumerState<HomeShell> createState() => _HomeShellState();
 }
 
 class _HomeShellState extends ConsumerState<HomeShell> {
   int _index = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.initialTab == 'profile') {
+      _index = widget.user['role'] == 'CAPTAIN' ? 3 : 2;
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant HomeShell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // `/?tab=profile` can arrive while the shell is already on screen.
+    if (widget.initialTab != oldWidget.initialTab &&
+        widget.initialTab == 'profile') {
+      _index = widget.user['role'] == 'CAPTAIN' ? 3 : 2;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final captain = widget.user['role'] == 'CAPTAIN';
@@ -1393,10 +1419,7 @@ class _CaptainDocumentsScreenState
     return ApiClient.errorMessage(error);
   }
 
-  bool _validPhone(String value) {
-    final cleaned = value.replaceAll(RegExp(r'[\s-]'), '');
-    return RegExp(r'^0\d{9,10}$').hasMatch(cleaned);
-  }
+  bool _validPhone(String value) => isValidEgyptianPhone(value);
 
   String _nationalIdErrorMessage(NationalIdError error) {
     switch (error) {
@@ -2644,9 +2667,13 @@ class _CreateOrderScreenState extends ConsumerState<CreateOrderScreen> {
                   labelText: 'هاتف المستلم',
                   prefixIcon: Icon(Icons.phone_outlined),
                 ),
-                validator: (value) => value != null && value.length >= 8
-                    ? null
-                    : 'أدخل رقم تواصل صحيح',
+                validator: (value) {
+                  final phone = value?.trim() ?? '';
+                  if (phone.isEmpty) return 'أدخل رقم تواصل صحيح';
+                  return isValidEgyptianPhone(phone)
+                      ? null
+                      : 'أدخل رقم هاتف مصري صحيح (مثال: 01012345678)';
+                },
               ),
               const SizedBox(height: 14),
               const SizedBox(height: 8),

@@ -360,6 +360,17 @@ class ApiClient {
       if (status == 403 && body is Map && body['code'] == 'ACK_REQUIRED') {
         return 'يلزم الموافقة على الإقرار قبل إتمام الطلب.';
       }
+      if (status == 403 &&
+          body is Map &&
+          body['code'] == 'PROFILE_INCOMPLETE') {
+        final missing = body['missing'];
+        final phoneMissing =
+            missing is! List ||
+            missing.any((item) => item.toString() == 'phone');
+        return phoneMissing
+            ? 'أكمل رقم هاتف حسابك من تبويب «حسابي» ثم أعد المحاولة.'
+            : 'أكمل بيانات حسابك المطلوبة من تبويب «حسابي» ثم أعد المحاولة.';
+      }
       if (status == 403 && lower.contains('not approved')) {
         return 'لم تتم الموافقة على حسابك كمندوب بعد.';
       }

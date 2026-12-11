@@ -15,6 +15,7 @@ import '../core/captain_documents.dart';
 import '../core/captain_profile.dart';
 import '../core/fcm_service.dart';
 import '../core/map_diagnostics.dart';
+import '../core/phone_validation.dart';
 import '../core/texts.dart';
 import '../core/trip_alert_event_log.dart';
 import '../core/trip_alert_feedback.dart';
@@ -1185,6 +1186,16 @@ class _EditProfileDialogState extends State<_EditProfileDialog> {
             decoration: InputDecoration(
               labelText: tr(ar: 'رقم الهاتف', en: 'Phone number'),
             ),
+            validator: (value) {
+              final phone = value?.trim() ?? '';
+              if (phone.isEmpty) return null;
+              return isValidEgyptianPhone(phone)
+                  ? null
+                  : tr(
+                      ar: 'أدخل رقم هاتف مصري صحيح (مثال: 01012345678)',
+                      en: 'Enter a valid Egyptian phone (e.g. 01012345678)',
+                    );
+            },
           ),
         ],
       ),

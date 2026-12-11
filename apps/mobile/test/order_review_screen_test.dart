@@ -163,7 +163,75 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(
-      find.text('recipientPhone must be a valid phone number'),
+      find.text('رقم هاتف المستلم غير صالح. أدخله بهيئة 01xxxxxxxxx.'),
+      findsOneWidget,
+    );
+    expect(find.text('مراجعة السعر'), findsOneWidget);
+  });
+
+  testWidgets('missing account phone offers to open the profile tab', (
+    tester,
+  ) async {
+    final requestOptions = RequestOptions(path: '/orders');
+    final api = _ReviewApiClient(await _preferences())
+      ..error = DioException(
+        requestOptions: requestOptions,
+        response: Response(
+          requestOptions: requestOptions,
+          statusCode: 403,
+          data: {
+            'message': 'Complete your profile',
+            'code': 'PROFILE_INCOMPLETE',
+            'missing': ['phone'],
+          },
+        ),
+      );
+    final harness = await _pumpReview(tester, api);
+    addTearDown(harness.router.dispose);
+
+    await tester.tap(find.text('أقر بما ورد أعلاه وأوافق عليه'));
+    await tester.pump();
+    await tester.tap(find.text('تأكيد وطلب مندوب'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(find.text('أكمل بيانات حسابك'), findsOneWidget);
+
+    await tester.tap(find.text('فتح حسابي'));
+    await tester.pumpAndSettle();
+
+    expect(harness.router.routeInformationProvider.value.uri.path, '/');
+    expect(
+      harness.router.routeInformationProvider.value.uri.queryParameters['tab'],
+      'profile',
+    );
+  });
+
+  testWidgets('a 403 unrelated to the phone keeps a clear message', (
+    tester,
+  ) async {
+    final requestOptions = RequestOptions(path: '/orders');
+    final api = _ReviewApiClient(await _preferences())
+      ..error = DioException(
+        requestOptions: requestOptions,
+        response: Response(
+          requestOptions: requestOptions,
+          statusCode: 403,
+          data: {'message': 'Account suspended'},
+        ),
+      );
+    final harness = await _pumpReview(tester, api);
+    addTearDown(harness.router.dispose);
+
+    await tester.tap(find.text('أقر بما ورد أعلاه وأوافق عليه'));
+    await tester.pump();
+    await tester.tap(find.text('تأكيد وطلب مندوب'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text(
+        'لا يمكن إنشاء الطلب بهذا الحساب. تحقق من بيانات حسابك وحاول مرة أخرى.',
+      ),
       findsOneWidget,
     );
     expect(find.text('مراجعة السعر'), findsOneWidget);
@@ -225,6 +293,12 @@ Future<_Harness> _pumpReview(
           quote: Map<String, dynamic>.from(
             (state.extra as Map)['quote'] as Map,
           ),
+        ),
+      ),
+      GoRoute(
+        path: '/',
+        builder: (context, state) => Scaffold(
+          body: Text('الرئيسية ${state.uri.queryParameters['tab'] ?? ''}'),
         ),
       ),
       GoRoute(

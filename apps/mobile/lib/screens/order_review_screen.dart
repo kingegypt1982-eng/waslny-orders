@@ -98,7 +98,13 @@ class _OrderReviewScreenState extends ConsumerState<OrderReviewScreen> {
       }
       if (mounted) context.go('/track/$orderId');
     } catch (error) {
-      if (mounted) {
+      if (!mounted) return;
+      if (_isMissingPhone(error)) {
+        // Stop the confirmation spinner before waiting on the dialog, otherwise
+        // the progress animation never lets the UI settle.
+        setState(() => _busy = false);
+        await _promptForPhone();
+      } else {
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(SnackBar(content: Text(_errorMessage(error))));
@@ -108,18 +114,57 @@ class _OrderReviewScreenState extends ConsumerState<OrderReviewScreen> {
     }
   }
 
+  /// A client created through Google has no phone; the API refuses orders with
+  /// `403 PROFILE_INCOMPLETE`. Offer the one action that unblocks the order.
+  Future<void> _promptForPhone() async {
+    final openProfile = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('أكمل بيانات حسابك'),
+        content: const Text(
+          'أضف رقم هاتف لحسابك أولاً لتتمكن من إنشاء الطلب، ثم ارجع وأعد المحاولة.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('لاحقًا'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('فتح حسابي'),
+          ),
+        ],
+      ),
+    );
+    if (openProfile == true && mounted) {
+      context.go('/?tab=profile');
+    }
+  }
+
   String _errorMessage(Object error) {
     if (error is DioException) {
       final statusCode = error.response?.statusCode;
       if (statusCode == 401) return 'انتهت الجلسة، سجّل الدخول مرة أخرى';
       if (statusCode == 400) {
-        final response = error.response?.data;
-        final message = response is Map ? response['message'] : null;
-        if (message is List && message.isNotEmpty) {
-          return message.first.toString();
-        }
-        if (message is String && message.trim().isNotEmpty) return message;
+        final message = _serverMessage(error.response?.data);
+        if (message != null) return _translateValidationMessage(message);
         return 'بيانات الطلب غير صالحة. راجعها وحاول مرة أخرى.';
+      }
+      if (statusCode == 403) {
+        if (_isMissingPhone(error)) {
+          return 'أكمل رقم هاتف حسابك من تبويب «حسابي» ثم أعد المحاولة.';
+        }
+        final message = _serverMessage(error.response?.data);
+        if (message != null && _hasArabic(message)) return message;
+        return 'لا يمكن إنشاء الطلب بهذا الحساب. تحقق من بيانات حسابك وحاول مرة أخرى.';
+      }
+      if (statusCode == 422) {
+        final message = _serverMessage(error.response?.data);
+        if (message != null && _hasArabic(message)) return message;
+        return 'تعذر إنشاء الطلب. تحقق من البيانات وحاول مرة أخرى.';
+      }
+      if (statusCode != null && statusCode >= 500) {
+        return 'حدث خطأ في الخادم. حاول مرة أخرى بعد قليل.';
       }
       if (error.response == null &&
           (error.type == DioExceptionType.connectionError ||
@@ -130,6 +175,48 @@ class _OrderReviewScreenState extends ConsumerState<OrderReviewScreen> {
       }
     }
     return 'تعذر إنشاء الطلب. حاول مرة أخرى.';
+  }
+
+  String? _serverMessage(Object? body) {
+    if (body is! Map) return null;
+    final message = body['message'];
+    if (message is List && message.isNotEmpty) {
+      final text = message.first.toString().trim();
+      return text.isEmpty ? null : text;
+    }
+    if (message is String && message.trim().isNotEmpty) return message.trim();
+    return null;
+  }
+
+  bool _hasArabic(String text) => RegExp(r'[\u0600-\u06FF]').hasMatch(text);
+
+  /// The API validates with class-validator, whose default messages are
+  /// English. Translate the two fields the client can actually fix here.
+  String _translateValidationMessage(String message) {
+    final lower = message.toLowerCase();
+    if (lower.contains('recipientphone') || lower.contains('phone number')) {
+      return 'رقم هاتف المستلم غير صالح. أدخله بهيئة 01xxxxxxxxx.';
+    }
+    if (lower.contains('recipientname')) {
+      return 'اسم المستلم قصير جداً. أدخل الاسم كاملاً.';
+    }
+    if (lower.contains('pickuplabel') || lower.contains('deliverylabel')) {
+      return 'عنوان الاستلام أو التسليم غير صالح. اختر الموقع من الخريطة.';
+    }
+    if (_hasArabic(message)) return message;
+    return 'بيانات الطلب غير صالحة. راجعها وحاول مرة أخرى.';
+  }
+
+  /// The server flags a client without a phone as `PROFILE_INCOMPLETE`.
+  bool _isMissingPhone(Object error) {
+    if (error is! DioException) return false;
+    final body = error.response?.data;
+    if (body is! Map || body['code']?.toString() != 'PROFILE_INCOMPLETE') {
+      return false;
+    }
+    final missing = body['missing'];
+    return missing is! List ||
+        missing.any((item) => item.toString() == 'phone');
   }
 
   String _categoryLabel(Object? category) => switch (category) {
@@ -156,8 +243,7 @@ class _OrderReviewScreenState extends ConsumerState<OrderReviewScreen> {
     return '$code ${amount.toStringAsFixed(2)}';
   }
 
-  void _back() =>
-      context.canPop() ? context.pop() : context.go('/new-order');
+  void _back() => context.canPop() ? context.pop() : context.go('/new-order');
 
   @override
   Widget build(BuildContext context) {
