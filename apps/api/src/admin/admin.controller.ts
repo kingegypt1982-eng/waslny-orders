@@ -12,6 +12,7 @@ import { AdminOrderDto } from './dto/admin-order.dto';
 import { AdminCaptainsQueryDto } from './dto/admin-captains-query.dto';
 import { AdminCaptainsMapQueryDto } from './dto/admin-captains-map-query.dto';
 import { AdminCaptainRejectDto } from './dto/admin-captain-reject.dto';
+import { AdminDocumentReuploadDto } from './dto/admin-document-reupload.dto';
 import { AdminOrdersQueryDto } from './dto/admin-orders-query.dto';
 import { AdminTransactionsQueryDto } from './dto/admin-transactions-query.dto';
 import { UpdatePricingDto } from './dto/update-pricing.dto';
@@ -82,6 +83,23 @@ export class AdminController {
   }
   @Post('captains/:userId/approve') approve(@Param('userId') id: string) { return this.admin.reviewCaptain(id, CaptainStatus.ACTIVE); }
   @Post('captains/:userId/reject') reject(@Param('userId') id: string, @Body() body: AdminCaptainRejectDto) { return this.admin.reviewCaptain(id, CaptainStatus.REJECTED, body.reason); }
+  @Post('captains/:userId/documents/:type/request-reupload')
+  requestDocumentReupload(
+    @Param('userId') id: string,
+    @Param('type') type: string,
+    @Body() body: AdminDocumentReuploadDto,
+    @CurrentUser() user: { id: string },
+  ) {
+    return this.admin.requestDocumentReupload(id, type, body.reason, user.id);
+  }
+  @Post('captains/:userId/documents/:type/accept')
+  acceptCaptainDocument(
+    @Param('userId') id: string,
+    @Param('type') type: string,
+    @CurrentUser() user: { id: string },
+  ) {
+    return this.admin.acceptCaptainDocument(id, type, user.id);
+  }
   @Post('captains/:userId/suspend') suspendCaptain(@Param('userId') id: string) { return this.admin.reviewCaptain(id, CaptainStatus.SUSPENDED); }
   @Post('captains/:userId/unsuspend') unsuspendCaptain(@Param('userId') id: string) { return this.admin.reviewCaptain(id, CaptainStatus.ACTIVE); }
   @Get('notifications')

@@ -16,6 +16,10 @@ import { TopUpsService } from '../topups/topups.service';
 import { CaptainsController } from './captains.controller';
 import { NationalIdCryptoService } from './national-id-crypto.service';
 
+// Every request spins up a fresh supertest listener; the added document-review
+// routes make these authorization checks exceed Jest's 5s default on CI.
+jest.setTimeout(30000);
+
 describe('Captain document endpoints authorization', () => {
   let app: INestApplication;
   let jwt: JwtService;
@@ -74,6 +78,12 @@ describe('Captain document endpoints authorization', () => {
     await request(app.getHttpServer())
       .get('/api/v1/admin/captains/u1/documents/identity')
       .expect(401);
+    await request(app.getHttpServer())
+      .post('/api/v1/admin/captains/u1/documents/identity/request-reupload')
+      .expect(401);
+    await request(app.getHttpServer())
+      .post('/api/v1/admin/captains/u1/documents/identity/accept')
+      .expect(401);
   });
 
   it('rejects a client or admin on captain routes with 403', async () => {
@@ -91,6 +101,15 @@ describe('Captain document endpoints authorization', () => {
     for (const id of ['captain', 'client']) {
       await request(app.getHttpServer())
         .get('/api/v1/admin/captains/u1/documents/identity')
+        .set('Authorization', `Bearer ${await token(id)}`)
+        .expect(403);
+      await request(app.getHttpServer())
+        .post('/api/v1/admin/captains/u1/documents/identity/request-reupload')
+        .set('Authorization', `Bearer ${await token(id)}`)
+        .send({ reason: 'Blurry image' })
+        .expect(403);
+      await request(app.getHttpServer())
+        .post('/api/v1/admin/captains/u1/documents/identity/accept')
         .set('Authorization', `Bearer ${await token(id)}`)
         .expect(403);
     }

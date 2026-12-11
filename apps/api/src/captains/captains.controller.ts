@@ -8,7 +8,7 @@ import { randomUUID } from 'crypto';
 import type { Response } from 'express';
 import { basename } from 'path';
 import { memoryStorage } from 'multer';
-import { CaptainAdvanceStatus, CaptainStatus, OrderStatus } from '@prisma/client';
+import { CaptainAdvanceStatus, CaptainStatus, OrderStatus, Prisma } from '@prisma/client';
 import { PrismaClientKnownRequestError } from '@prisma/client/runtime/library';
 import { CurrentUser, Roles } from '../auth/auth.decorators';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -28,10 +28,15 @@ import {
   belongsToCaptain,
   captainDocumentPrefix,
   documentField,
+  isDocumentType,
   isSafeStorageKey,
   storedDocumentKey,
 } from '../storage/document-types';
-import { resolveDocumentStates } from '../storage/captain-documents';
+import { requiredDocumentTypes, resolveDocumentStates } from '../storage/captain-documents';
+import {
+  documentReviewsForCaptain,
+  markDocumentSubmitted,
+} from '../storage/document-review';
 import {
   INVALID_DOCUMENT_MESSAGE,
   MISSING_DOCUMENT_MESSAGE,
@@ -97,6 +102,9 @@ export class CaptainsController {
     const safe = { ...profile } as Record<string, unknown>;
     delete safe.nationalIdEncrypted;
     delete safe.nationalIdHash;
+    // The raw JSON includes the requesting admin id; captains only receive the
+    // projected `documentReviews` below.
+    delete safe.documentReview;
     // A single bucket listing backs every document type; failures fall back to
     // the database view so the profile endpoint keeps working during an outage.
     const documentStates = await resolveDocumentStates(this.storage, user.id, profile);
@@ -104,6 +112,7 @@ export class CaptainsController {
       ...safe,
       missing,
       documentStates,
+      documentReviews: documentReviewsForCaptain((profile as any).documentReview),
       radiusBand: {
         min: Number(settings?.minRadiusKm ?? DEFAULT_MIN_RADIUS_KM),
         max: Number(settings?.maxRadiusKm ?? DEFAULT_MAX_RADIUS_KM),
@@ -183,15 +192,26 @@ export class CaptainsController {
 
     const existing = await this.prisma.captainProfile.findUnique({
       where: { userId: user.id },
-      select: { [field]: true },
+      select: { [field]: true, status: true, documentReview: true },
     });
     const oldKey = storedDocumentKey((existing as Record<string, unknown> | null)?.[field]);
+    const submittedReview = isDocumentType(type)
+      ? markDocumentSubmitted(
+          (existing as Record<string, unknown> | null)?.documentReview,
+          type,
+        )
+      : null;
 
     await this.storage.put(key, file.buffer, detected.contentType);
     try {
       await this.prisma.captainProfile.update({
         where: { userId: user.id },
-        data: { [field]: key },
+        data: {
+          [field]: key,
+          ...(submittedReview
+            ? { documentReview: submittedReview as Prisma.InputJsonValue }
+            : {}),
+        },
       });
     } catch (error) {
       // Compensation: the database never learned about the new object.
@@ -201,6 +221,10 @@ export class CaptainsController {
         // Best effort; the original database error is the one to report.
       }
       throw error;
+    }
+
+    if ((existing as Record<string, unknown> | null)?.status === CaptainStatus.REJECTED) {
+      await this.promoteRejectedApplicationWhenComplete(user.id);
     }
 
     if (oldKey && oldKey !== key && belongsToCaptain(oldKey, user.id)) {
@@ -214,6 +238,25 @@ export class CaptainsController {
     }
 
     return { type, uploaded: true };
+  }
+
+  /**
+   * A rejected application returns to the review queue only after every
+   * required document is present in storage. ACTIVE captains are never
+   * touched by a re-upload.
+   */
+  private async promoteRejectedApplicationWhenComplete(userId: string) {
+    const profile = await this.prisma.captainProfile.findUnique({ where: { userId } });
+    if (!profile || (profile as Record<string, unknown>).status !== CaptainStatus.REJECTED) {
+      return;
+    }
+    const states = await resolveDocumentStates(this.storage, userId, profile);
+    const required = requiredDocumentTypes(CaptainStatus.REJECTED);
+    if (!required.every((type) => states[type] === 'uploaded')) return;
+    await this.prisma.captainProfile.update({
+      where: { userId },
+      data: { status: CaptainStatus.PENDING },
+    });
   }
 
   @Get('me/documents/:type')

@@ -471,6 +471,153 @@ describe('CaptainsController profile', () => {
     expect(prisma.captainProfile.update).not.toHaveBeenCalled();
   });
 
+  it('marks a requested document as submitted without changing an ACTIVE captain', async () => {
+    prisma.captainProfile.findUnique.mockResolvedValue({
+      licenseDocument: 'captains/u1/license/old.jpg',
+      status: 'ACTIVE',
+      documentReview: {
+        license: {
+          status: 'REQUESTED',
+          reason: 'Blurry',
+          requestedAt: '2026-12-01T00:00:00.000Z',
+          requestedBy: 'admin-1',
+          submittedAt: null,
+        },
+      },
+    });
+    prisma.captainProfile.update.mockResolvedValue({});
+
+    await controller.uploadDocument(
+      { id: 'u1' },
+      'license',
+      { mimetype: 'image/jpeg', buffer: JPEG } as any,
+    );
+
+    const data = prisma.captainProfile.update.mock.calls[0][0].data;
+    expect(data.status).toBeUndefined();
+    expect(data.licenseDocument).toMatch(/^captains\/u1\/license\/.+\.jpg$/);
+    expect(data.documentReview.license).toMatchObject({
+      status: 'SUBMITTED',
+      reason: 'Blurry',
+      requestedBy: 'admin-1',
+      requestedAt: '2026-12-01T00:00:00.000Z',
+      submittedAt: expect.any(String),
+    });
+  });
+
+  it('does not write a review entry when there was no admin request', async () => {
+    prisma.captainProfile.findUnique.mockResolvedValue({
+      nationalIdDocument: 'PENDING_UPLOAD',
+      status: 'ACTIVE',
+      documentReview: null,
+    });
+    prisma.captainProfile.update.mockResolvedValue({});
+
+    await controller.uploadDocument(
+      { id: 'u1' },
+      'identity',
+      { mimetype: 'image/jpeg', buffer: JPEG } as any,
+    );
+
+    expect(prisma.captainProfile.update.mock.calls[0][0].data).not.toHaveProperty('documentReview');
+  });
+
+  it('returns a REJECTED captain to PENDING only when every required document is uploaded', async () => {
+    const completeProfile = {
+      status: 'REJECTED',
+      nationalIdDocument: 'captains/u1/identity/a.jpg',
+      nationalIdBackDocument: 'captains/u1/identity-back/a.jpg',
+      licenseDocument: 'captains/u1/license/a.jpg',
+      licenseBackDocument: 'captains/u1/license-back/a.jpg',
+      vehicleDocument: 'captains/u1/vehicle/a.jpg',
+      vehicleBackDocument: 'captains/u1/vehicle-back/a.jpg',
+      vehiclePhotoDocument: 'captains/u1/vehicle-photo/a.jpg',
+      profilePhotoDocument: 'captains/u1/profile-photo/a.jpg',
+    };
+    prisma.captainProfile.findUnique
+      .mockResolvedValueOnce({
+        identity: 'PENDING_UPLOAD',
+        status: 'REJECTED',
+        documentReview: null,
+      })
+      .mockResolvedValueOnce(completeProfile);
+    prisma.captainProfile.update.mockResolvedValue({});
+    storage.list.mockImplementation(async () => [
+      ...Object.values(completeProfile).filter(
+        (value): value is string => typeof value === 'string' && value.startsWith('captains/'),
+      ),
+      storage.put.mock.calls[0][0],
+    ]);
+
+    await controller.uploadDocument(
+      { id: 'u1' },
+      'identity',
+      { mimetype: 'image/jpeg', buffer: JPEG } as any,
+    );
+
+    expect(prisma.captainProfile.update).toHaveBeenLastCalledWith({
+      where: { userId: 'u1' },
+      data: { status: 'PENDING' },
+    });
+  });
+
+  it('keeps a REJECTED captain rejected while a required document is still missing', async () => {
+    prisma.captainProfile.findUnique
+      .mockResolvedValueOnce({
+        identity: 'PENDING_UPLOAD',
+        status: 'REJECTED',
+        documentReview: null,
+      })
+      .mockResolvedValueOnce({
+        status: 'REJECTED',
+        nationalIdDocument: 'captains/u1/identity/a.jpg',
+        nationalIdBackDocument: 'captains/u1/identity-back/a.jpg',
+        licenseDocument: 'PENDING_UPLOAD',
+        licenseBackDocument: 'captains/u1/license-back/a.jpg',
+        vehicleDocument: 'captains/u1/vehicle/a.jpg',
+        vehicleBackDocument: 'captains/u1/vehicle-back/a.jpg',
+        vehiclePhotoDocument: 'captains/u1/vehicle-photo/a.jpg',
+        profilePhotoDocument: 'captains/u1/profile-photo/a.jpg',
+      });
+    prisma.captainProfile.update.mockResolvedValue({});
+    storage.list.mockResolvedValue([
+      'captains/u1/identity/a.jpg',
+      'captains/u1/identity-back/a.jpg',
+      'captains/u1/vehicle/a.jpg',
+      'captains/u1/vehicle-back/a.jpg',
+      'captains/u1/vehicle-photo/a.jpg',
+      'captains/u1/profile-photo/a.jpg',
+    ]);
+
+    await controller.uploadDocument(
+      { id: 'u1' },
+      'identity',
+      { mimetype: 'image/jpeg', buffer: JPEG } as any,
+    );
+
+    expect(prisma.captainProfile.update).toHaveBeenCalledTimes(1);
+    expect(prisma.captainProfile.update.mock.calls[0][0].data.status).toBeUndefined();
+  });
+
+  it('never promotes an ACTIVE captain after a re-upload', async () => {
+    prisma.captainProfile.findUnique.mockResolvedValue({
+      identity: 'PENDING_UPLOAD',
+      status: 'ACTIVE',
+      documentReview: null,
+    });
+    prisma.captainProfile.update.mockResolvedValue({});
+
+    await controller.uploadDocument(
+      { id: 'u1' },
+      'identity',
+      { mimetype: 'image/jpeg', buffer: JPEG } as any,
+    );
+
+    expect(prisma.captainProfile.findUnique).toHaveBeenCalledTimes(1);
+    expect(prisma.captainProfile.update).toHaveBeenCalledTimes(1);
+    expect(prisma.captainProfile.update.mock.calls[0][0].data.status).toBeUndefined();
+  });
+
   it('returns 404 when the saved key is missing from storage', async () => {
     prisma.captainProfile.findUnique.mockResolvedValue({
       profilePhotoDocument: 'captains/u1/profile-photo/gone.jpg',
@@ -570,6 +717,38 @@ describe('CaptainsController profile', () => {
     expect(result.missing).toEqual(expect.any(Array));
     expect(result.radiusBand).toEqual({ min: 2, max: 15 });
     expect(storage.list).toHaveBeenCalledTimes(1);
+  });
+
+  it('adds captain-safe documentReviews without leaking the admin id', async () => {
+    prisma.captainProfile.findUnique.mockResolvedValue({
+      id: 'p1',
+      userId: 'u1',
+      status: 'PENDING',
+      documentReview: {
+        license: {
+          status: 'REQUESTED',
+          reason: 'Blurry',
+          requestedAt: '2026-12-01T00:00:00.000Z',
+          requestedBy: 'admin-secret',
+          submittedAt: null,
+        },
+      },
+      user: { id: 'u1', phone: '01000000000', wallet: null },
+    });
+    storage.list.mockResolvedValue([]);
+
+    const result = (await controller.profile({ id: 'u1' })) as any;
+
+    expect(result.documentReview).toBeUndefined();
+    expect(result.documentReviews).toEqual({
+      license: {
+        status: 'REQUESTED',
+        reason: 'Blurry',
+        requestedAt: '2026-12-01T00:00:00.000Z',
+        submittedAt: null,
+      },
+    });
+    expect(JSON.stringify(result)).not.toContain('admin-secret');
   });
 
   it('returns the profile with unknown uploaded states when storage fails', async () => {

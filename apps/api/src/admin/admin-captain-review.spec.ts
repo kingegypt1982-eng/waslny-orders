@@ -1,4 +1,4 @@
-import { BadRequestException, ServiceUnavailableException, UnprocessableEntityException } from '@nestjs/common';
+import { BadRequestException, NotFoundException, ServiceUnavailableException, UnprocessableEntityException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { CaptainStatus } from '@prisma/client';
 import { AdminService } from './admin.service';
@@ -12,7 +12,7 @@ import { ChatService } from '../firebase/chat.service';
 
 describe('AdminService captain review', () => {
   const prisma = {
-    captainProfile: { findUnique: jest.fn(), update: jest.fn() },
+    captainProfile: { findUnique: jest.fn(), findMany: jest.fn(), update: jest.fn() },
   };
   const notifications = { create: jest.fn().mockResolvedValue({ id: 'n1' }) };
   const chat = { getOrderChat: jest.fn() };
@@ -191,6 +191,196 @@ describe('AdminService captain review', () => {
     expect(prisma.captainProfile.update).not.toHaveBeenCalled();
   });
 
+  it('requests a document re-upload without changing the captain status', async () => {
+    prisma.captainProfile.findUnique.mockResolvedValue({
+      userId: 'u1',
+      status: CaptainStatus.REJECTED,
+      documentReview: null,
+    });
+    prisma.captainProfile.update.mockImplementation(async ({ data }: any) => ({ userId: 'u1', ...data }));
+
+    const result = await service.requestDocumentReupload(
+      'u1',
+      'license',
+      '  license   image is blurry  ',
+      'admin-1',
+    );
+
+    expect(prisma.captainProfile.update).toHaveBeenCalledWith({
+      where: { userId: 'u1' },
+      data: {
+        documentReview: {
+          license: expect.objectContaining({
+            status: 'REQUESTED',
+            reason: 'license image is blurry',
+            requestedBy: 'admin-1',
+            requestedAt: expect.any(String),
+            submittedAt: null,
+          }),
+        },
+      },
+    });
+    expect((prisma.captainProfile.update.mock.calls[0][0] as any).data.status).toBeUndefined();
+    expect(notifications.create).toHaveBeenCalledWith(
+      'u1',
+      'مطلوب إعادة رفع مستند',
+      'license image is blurry',
+      'CAPTAIN',
+      {
+        screen: 'CAPTAIN_REVIEW',
+        docType: 'license',
+        reason: 'license image is blurry',
+        route: '/captain-documents',
+      },
+    );
+    expect(result.documentReviews.license).toMatchObject({
+      status: 'REQUESTED',
+      reason: 'license image is blurry',
+    });
+  });
+
+  it('rejects unknown document types and invalid re-upload reasons', async () => {
+    await expect(
+      service.requestDocumentReupload('u1', 'passport', 'Valid reason', 'admin-1'),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    await expect(
+      service.requestDocumentReupload('u1', 'license', '  a  ', 'admin-1'),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    await expect(
+      service.requestDocumentReupload('u1', 'license', 'x'.repeat(301), 'admin-1'),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(prisma.captainProfile.update).not.toHaveBeenCalled();
+  });
+
+  it('returns 404 when the captain does not exist', async () => {
+    prisma.captainProfile.findUnique.mockResolvedValue(null);
+
+    await expect(
+      service.requestDocumentReupload('missing', 'license', 'Valid reason', 'admin-1'),
+    ).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('accepts a submitted document and clears the reason', async () => {
+    prisma.captainProfile.findUnique.mockResolvedValue({
+      userId: 'u1',
+      documentReview: {
+        vehicle: {
+          status: 'SUBMITTED',
+          reason: 'Old reason',
+          requestedAt: '2026-12-01T00:00:00.000Z',
+          requestedBy: 'admin-1',
+          submittedAt: '2026-12-02T00:00:00.000Z',
+        },
+      },
+    });
+    prisma.captainProfile.update.mockImplementation(async ({ data }: any) => ({ userId: 'u1', ...data }));
+
+    const result = await service.acceptCaptainDocument('u1', 'vehicle', 'admin-2');
+
+    expect(prisma.captainProfile.update).toHaveBeenCalledWith({
+      where: { userId: 'u1' },
+      data: {
+        documentReview: {
+          vehicle: expect.objectContaining({
+            status: 'APPROVED',
+            reason: null,
+            requestedBy: 'admin-1',
+            submittedAt: '2026-12-02T00:00:00.000Z',
+          }),
+        },
+      },
+    });
+    expect(result.documentReviews.vehicle?.status).toBe('APPROVED');
+  });
+
+  it('accepts a document with no prior request using the current admin id', async () => {
+    prisma.captainProfile.findUnique.mockResolvedValue({ userId: 'u1', documentReview: null });
+    prisma.captainProfile.update.mockImplementation(async ({ data }: any) => ({ userId: 'u1', ...data }));
+
+    await service.acceptCaptainDocument('u1', 'profile-photo', 'admin-2');
+
+    expect(prisma.captainProfile.update).toHaveBeenCalledWith({
+      where: { userId: 'u1' },
+      data: {
+        documentReview: {
+          'profile-photo': expect.objectContaining({
+            status: 'APPROVED',
+            reason: null,
+            requestedBy: 'admin-2',
+          }),
+        },
+      },
+    });
+  });
+
+  it('refuses to accept a document that was only requested, not re-uploaded', async () => {
+    prisma.captainProfile.findUnique.mockResolvedValue({
+      userId: 'u1',
+      documentReview: {
+        license: {
+          status: 'REQUESTED',
+          reason: 'Blurry',
+          requestedAt: '2026-12-01T00:00:00.000Z',
+          requestedBy: 'admin-1',
+          submittedAt: null,
+        },
+      },
+    });
+
+    await expect(service.acceptCaptainDocument('u1', 'license', 'admin-2')).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+    expect(prisma.captainProfile.update).not.toHaveBeenCalled();
+  });
+
+  it('returns admin document reviews without the raw JSON column', async () => {
+    prisma.captainProfile.findUnique.mockResolvedValue({
+      ...completeProfile,
+      documentReview: {
+        license: {
+          status: 'REQUESTED',
+          reason: 'Blurry',
+          requestedAt: '2026-12-01T00:00:00.000Z',
+          requestedBy: 'admin-1',
+          submittedAt: null,
+        },
+      },
+    });
+    storage.list.mockResolvedValue([...uploadedKeys]);
+
+    const result = (await service.captain('u1')) as any;
+
+    expect(result.documentReview).toBeUndefined();
+    expect(result.documentReviews.license).toMatchObject({
+      status: 'REQUESTED',
+      reason: 'Blurry',
+      requestedBy: 'admin-1',
+    });
+  });
+
+  it('flags captains with a submitted document in the list', async () => {
+    prisma.captainProfile.findMany.mockResolvedValue([
+      {
+        userId: 'u1',
+        user: { id: 'u1', name: 'Cap' },
+        documentReview: {
+          license: {
+            status: 'SUBMITTED',
+            reason: 'Blurry',
+            requestedAt: '2026-12-01T00:00:00.000Z',
+            requestedBy: 'admin-1',
+            submittedAt: '2026-12-02T00:00:00.000Z',
+          },
+        },
+      },
+    ]);
+
+    const rows = (await service.captains({})) as any[];
+
+    expect(rows[0].hasSubmittedDocuments).toBe(true);
+    expect(rows[0].documentReview).toBeUndefined();
+  });
+
   it('restores a suspended captain without re-checking documents', async () => {
     prisma.captainProfile.findUnique.mockResolvedValue({
       userId: 'u1',
@@ -221,16 +411,19 @@ describe('Admin captain review endpoints require the ADMIN role', () => {
     expect(roles).toContain('ADMIN');
   });
 
-  it('denies non-admin users and allows admins', () => {
-    const guard = new RolesGuard(new Reflector());
-    const context = (role: string) => ({
-      getHandler: () => AdminController.prototype.reject,
-      getClass: () => AdminController,
-      switchToHttp: () => ({ getRequest: () => ({ user: { role } }) }),
-    }) as any;
+  it.each(['reject', 'requestDocumentReupload', 'acceptCaptainDocument'] as const)(
+    'denies non-admin users and allows admins on %s',
+    (handler) => {
+      const guard = new RolesGuard(new Reflector());
+      const context = (role: string) => ({
+        getHandler: () => AdminController.prototype[handler],
+        getClass: () => AdminController,
+        switchToHttp: () => ({ getRequest: () => ({ user: { role } }) }),
+      }) as any;
 
-    expect(guard.canActivate(context('CLIENT'))).toBe(false);
-    expect(guard.canActivate(context('CAPTAIN'))).toBe(false);
-    expect(guard.canActivate(context('ADMIN'))).toBe(true);
-  });
+      expect(guard.canActivate(context('CLIENT'))).toBe(false);
+      expect(guard.canActivate(context('CAPTAIN'))).toBe(false);
+      expect(guard.canActivate(context('ADMIN'))).toBe(true);
+    },
+  );
 });

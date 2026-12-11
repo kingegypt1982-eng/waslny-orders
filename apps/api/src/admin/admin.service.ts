@@ -26,12 +26,18 @@ import { AdminAcknowledgementsQueryDto } from './dto/admin-acknowledgements-quer
 import { resolveUploadPath, toPosixPath } from '../orders/proof-upload';
 import { NationalIdCryptoService } from '../captains/national-id-crypto.service';
 import { StorageService } from '../storage/storage.service';
-import { belongsToCaptain, documentField, storedDocumentKey } from '../storage/document-types';
+import { belongsToCaptain, documentField, isDocumentType, storedDocumentKey } from '../storage/document-types';
 import {
   describeDocuments,
   missingRequiredDocuments,
   resolveDocumentStates,
 } from '../storage/captain-documents';
+import {
+  approveDocumentReview,
+  hasSubmittedDocumentReview,
+  readDocumentReviews,
+  requestDocumentReupload as buildDocumentReuploadRequest,
+} from '../storage/document-review';
 import { MISSING_DOCUMENT_MESSAGE } from '../storage/object-storage';
 import { AdminAdvancesQueryDto } from './dto/admin-advances-query.dto';
 import { AdminAdvanceRequestsQueryDto } from './dto/admin-advance-requests-query.dto';
@@ -142,6 +148,8 @@ export class AdminService {
       const rest = c as any;
       delete rest.nationalIdEncrypted;
       delete rest.nationalIdHash;
+      rest.hasSubmittedDocuments = hasSubmittedDocumentReview(rest.documentReview);
+      delete rest.documentReview;
       return rest;
     });
   }
@@ -249,6 +257,8 @@ export class AdminService {
     // `uploaded | pending | missing` per document type, resolved with a single
     // bucket listing. Existing profile fields are left untouched for app 1.0.5.
     rest.documentStates = await resolveDocumentStates(this.storage, userId, profile);
+    rest.documentReviews = readDocumentReviews(rest.documentReview);
+    delete rest.documentReview;
     return rest;
   }
 
@@ -447,6 +457,90 @@ export class AdminService {
       // Notifications are non-critical.
     }
     return captain;
+  }
+
+  /**
+   * Asks a captain to upload one document again. The captain status is never
+   * changed here: approval/suspension stays an explicit admin decision.
+   */
+  async requestDocumentReupload(
+    userId: string,
+    type: string,
+    reason: unknown,
+    adminId: string,
+  ) {
+    if (!isDocumentType(type)) throw new BadRequestException('Unknown document type');
+    const cleaned = this.cleanDocumentReviewReason(reason);
+    const profile = await this.prisma.captainProfile.findUnique({
+      where: { userId },
+      select: { documentReview: true },
+    });
+    if (!profile) throw new NotFoundException('Captain application not found');
+
+    const documentReview = buildDocumentReuploadRequest(profile.documentReview, type, cleaned, adminId);
+    await this.prisma.captainProfile.update({
+      where: { userId },
+      data: { documentReview: documentReview as Prisma.InputJsonValue },
+    });
+
+    try {
+      await this.notifications.create(
+        userId,
+        'مطلوب إعادة رفع مستند',
+        cleaned,
+        NotificationType.CAPTAIN,
+        {
+          screen: 'CAPTAIN_REVIEW',
+          docType: type,
+          reason: cleaned,
+          route: '/captain-documents',
+        },
+      );
+    } catch {
+      // The request is already stored; a notification failure must not undo it.
+      this.logger.warn('Could not notify captain about a document re-upload request');
+    }
+
+    this.logger.log(`admin document re-upload requested type=${type}`);
+    return { documentReviews: readDocumentReviews(documentReview) };
+  }
+
+  /** Accepts a document that the captain re-uploaded after a request. */
+  async acceptCaptainDocument(userId: string, type: string, adminId: string) {
+    if (!isDocumentType(type)) throw new BadRequestException('Unknown document type');
+    const profile = await this.prisma.captainProfile.findUnique({
+      where: { userId },
+      select: { documentReview: true },
+    });
+    if (!profile) throw new NotFoundException('Captain application not found');
+
+    const current = readDocumentReviews(profile.documentReview)[type];
+    if (current && current.status !== 'SUBMITTED') {
+      throw new BadRequestException('Document can only be accepted after it is re-uploaded');
+    }
+
+    const documentReview = approveDocumentReview(
+      profile.documentReview,
+      type,
+      adminId,
+    );
+    await this.prisma.captainProfile.update({
+      where: { userId },
+      data: { documentReview: documentReview as Prisma.InputJsonValue },
+    });
+
+    this.logger.log(`admin document accepted type=${type}`);
+    return { documentReviews: readDocumentReviews(documentReview) };
+  }
+
+  private cleanDocumentReviewReason(reason: unknown): string {
+    const cleaned = typeof reason === 'string' ? reason.replace(/\s+/g, ' ').trim() : '';
+    if (cleaned.length < 3 || cleaned.length > 300) {
+      throw new BadRequestException(
+        'A re-upload reason of 3 to 300 characters is required',
+      );
+    }
+    return cleaned;
   }
 
   async suspendUser(userId: string, suspended: boolean) {
