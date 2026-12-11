@@ -33,8 +33,11 @@ const _tDrop = Color(0xFFFF7955);
 const _tDanger = Color(0xFFFF6B6B);
 
 class TrackingScreen extends ConsumerStatefulWidget {
-  const TrackingScreen({super.key, required this.orderId});
+  const TrackingScreen({super.key, required this.orderId, this.now});
   final String orderId;
+
+  /// Injectable wall clock (tests only); production uses [DateTime.now].
+  final DateTime Function()? now;
   @override
   ConsumerState<TrackingScreen> createState() => _TrackingScreenState();
 }
@@ -58,9 +61,18 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen>
   /// number; the straight-line fallback is drawn dotted with no ETA.
   RoutePreview? _route;
   bool _routeLoading = false;
+  bool _routeInFlight = false;
   String? _routeError;
   int _routeToken = 0;
   String? _locationError;
+
+  /// Route recalculations are throttled: the captain must move at least
+  /// [_routeMinMoveMeters] from the origin of the last calculation, and in any
+  /// case the cached route is reused for at most [_routeMaxAge].
+  static const double _routeMinMoveMeters = 150;
+  static const Duration _routeMaxAge = Duration(seconds: 60);
+  LatLng? _routeOrigin;
+  DateTime? _routeCalculatedAt;
 
   /// Resolves the other party from the order and the signed-in role.
   Map<String, String> _chatCounterpart(Map<String, dynamic> order) {
@@ -227,7 +239,7 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen>
             : null;
       });
       if (hasPoint && isOnTrip) {
-        await _loadRoute(point);
+        await _maybeLoadRoute(point);
       }
     } catch (_) {
       if (!mounted) return;
@@ -256,18 +268,42 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen>
       _locationError = null;
       _routeLoading = false;
     });
+    _routeOrigin = null;
+    _routeCalculatedAt = null;
+    _routeInFlight = false;
     _routeToken++;
   }
 
   void _clearRoute() {
     if (!mounted) return;
+    _routeOrigin = null;
+    _routeCalculatedAt = null;
+    _routeInFlight = false;
+    _routeToken++;
     if (_route == null && _routeError == null && !_routeLoading) return;
     setState(() {
       _route = null;
       _routeError = null;
       _routeLoading = false;
     });
-    _routeToken++;
+  }
+
+  DateTime _now() => widget.now?.call() ?? DateTime.now();
+
+  /// Reuses the cached route unless the captain moved far enough or the cache
+  /// is older than [_routeMaxAge]. Overlapping requests are ignored.
+  Future<void> _maybeLoadRoute(LatLng captain) async {
+    if (_routeInFlight) return;
+    final origin = _routeOrigin;
+    final calculatedAt = _routeCalculatedAt;
+    final stale =
+        calculatedAt == null || _now().difference(calculatedAt) >= _routeMaxAge;
+    final moved =
+        origin == null ||
+        const Distance().as(LengthUnit.Meter, origin, captain) >=
+            _routeMinMoveMeters;
+    if (_route != null && !stale && !moved) return;
+    await _loadRoute(captain);
   }
 
   /// Fetches the current road route between the live captain marker and the
@@ -280,6 +316,8 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen>
     );
     if (delivery == null) {
       if (!mounted) return;
+      _routeOrigin = null;
+      _routeCalculatedAt = null;
       setState(() {
         _route = null;
         _routeError = 'تعذر حساب المسار: بيانات وجهة التسليم غير متاحة.';
@@ -287,6 +325,7 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen>
       return;
     }
     final token = ++_routeToken;
+    _routeInFlight = true;
     if (mounted) {
       setState(() {
         _routeLoading = true;
@@ -298,14 +337,19 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen>
           .read(routingClientProvider)
           .preview(captain, delivery);
       if (!mounted || token != _routeToken) return;
+      _routeOrigin = captain;
+      _routeCalculatedAt = _now();
       setState(() {
         _route = preview;
         _routeLoading = false;
       });
     } catch (_) {
       if (!mounted || token != _routeToken) return;
+      // Keep the last successful route on screen; only the next attempt is
+      // delayed by the same distance/time gate.
+      _routeOrigin = captain;
+      _routeCalculatedAt = _now();
       setState(() {
-        _route = null;
         _routeLoading = false;
         _routeError = 'تعذر حساب المسار والوقت المتوقع. أعد المحاولة.';
       });
@@ -315,6 +359,8 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen>
           message: 'tracking_route_failed',
         ),
       );
+    } finally {
+      if (token == _routeToken) _routeInFlight = false;
     }
   }
 
@@ -323,6 +369,7 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen>
   }
 
   void _retryRoute() {
+    if (_routeInFlight) return;
     final point = _captainPoint;
     if (point == null) {
       _loadLocation();

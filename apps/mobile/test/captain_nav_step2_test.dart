@@ -28,8 +28,8 @@ void main() {
   PackageInfo.setMockInitialValues(
     appName: 'Wasalny Orders',
     packageName: 'com.wasalny.orders',
-    version: '1.0.4',
-    buildNumber: '6',
+    version: '1.0.5',
+    buildNumber: '7',
     buildSignature: '',
   );
   setUp(() => appLanguage.value = 'ar');
@@ -111,6 +111,7 @@ void main() {
       disposed = true;
       container.dispose();
     }
+
     addTearDown(disposeContainer);
     final router = container.read(routerProvider);
     router.go('/');
@@ -166,6 +167,7 @@ void main() {
       disposed = true;
       container.dispose();
     }
+
     addTearDown(disposeContainer);
     final router = container.read(routerProvider);
     router.go('/');

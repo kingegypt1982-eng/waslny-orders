@@ -385,6 +385,111 @@ void main() {
       api.getPaths.where((path) => path.endsWith('/location')),
       hasLength(2),
     );
+    // Same captain position: the cached route is reused.
+    expect(routing.previewCalls, hasLength(1));
+  });
+
+  testWidgets('route recalculation waits for 150m or 60s', (tester) async {
+    tester.view.physicalSize = const Size(800, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    var now = DateTime.utc(2026, 12, 5, 10);
+    final api = _TrackingApiClient(await _preferences())
+      ..order['status'] = 'ON_THE_WAY'
+      ..order['captainId'] = 'captain-1'
+      ..liveLocation = {
+        'latitude': 30.05,
+        'longitude': 31.05,
+        'seenAt': '2026-11-20T10:30:00.000Z',
+      };
+    final routing = _FakeRoutingClient(
+      route: RoutePreview(
+        points: const [LatLng(30.05, 31.05), LatLng(30.1, 31.1)],
+        distanceMeters: 2000,
+        durationSeconds: 480,
+        approximate: false,
+        provider: 'ors',
+      ),
+    );
+
+    await _pumpTracking(tester, api, routing: routing, now: () => now);
+    expect(routing.previewCalls, hasLength(1));
+
+    // ~111 m: below the movement threshold.
+    api.liveLocation = {
+      'latitude': 30.051,
+      'longitude': 31.05,
+      'seenAt': '2026-11-20T10:30:05.000Z',
+    };
+    now = now.add(const Duration(seconds: 5));
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(routing.previewCalls, hasLength(1));
+
+    // ~222 m: above the threshold, recalculate once.
+    api.liveLocation = {
+      'latitude': 30.052,
+      'longitude': 31.05,
+      'seenAt': '2026-11-20T10:30:10.000Z',
+    };
+    now = now.add(const Duration(seconds: 5));
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(routing.previewCalls, hasLength(2));
+
+    // No movement, but the cached route is now older than 60 seconds.
+    now = now.add(const Duration(seconds: 61));
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(routing.previewCalls, hasLength(3));
+  });
+
+  testWidgets('overlapping route requests are ignored', (tester) async {
+    tester.view.physicalSize = const Size(800, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final api = _TrackingApiClient(await _preferences())
+      ..order['status'] = 'ON_THE_WAY'
+      ..order['captainId'] = 'captain-1'
+      ..liveLocation = {
+        'latitude': 30.05,
+        'longitude': 31.05,
+        'seenAt': '2026-11-20T10:30:00.000Z',
+      };
+    final route = RoutePreview(
+      points: const [LatLng(30.05, 31.05), LatLng(30.1, 31.1)],
+      distanceMeters: 2000,
+      durationSeconds: 480,
+      approximate: false,
+      provider: 'ors',
+    );
+    final gate = Completer<RoutePreview>();
+    final routing = _FakeRoutingClient(route: route)..gate = gate;
+
+    await _pumpTracking(tester, api, routing: routing);
+    expect(routing.previewCalls, hasLength(1));
+
+    // The first request is still in flight; a far move must not start another.
+    api.liveLocation = {
+      'latitude': 30.06,
+      'longitude': 31.05,
+      'seenAt': '2026-11-20T10:30:05.000Z',
+    };
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(routing.previewCalls, hasLength(1));
+
+    routing.gate = null;
+    gate.complete(route);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pump(const Duration(milliseconds: 50));
     expect(routing.previewCalls, hasLength(2));
   });
 
@@ -598,6 +703,7 @@ Future<void> _pumpTracking(
   WidgetTester tester,
   _TrackingApiClient api, {
   RoutingClient? routing,
+  DateTime Function()? now,
 }) async {
   await tester.pumpWidget(
     ProviderScope(
@@ -606,7 +712,9 @@ Future<void> _pumpTracking(
         apiClientProvider.overrideWithValue(api),
         if (routing != null) routingClientProvider.overrideWithValue(routing),
       ],
-      child: const MaterialApp(home: TrackingScreen(orderId: 'order-1')),
+      child: MaterialApp(
+        home: TrackingScreen(orderId: 'order-1', now: now),
+      ),
     ),
   );
   await tester.pump();
@@ -707,12 +815,15 @@ class _FakeRoutingClient implements RoutingClient {
   _FakeRoutingClient({required this.route});
 
   RoutePreview route;
+  Completer<RoutePreview>? gate;
   final previewCalls = <List<LatLng>>[];
 
   @override
-  Future<RoutePreview> preview(LatLng pickup, LatLng dropoff) async {
+  Future<RoutePreview> preview(LatLng pickup, LatLng dropoff) {
     previewCalls.add([pickup, dropoff]);
-    return route;
+    final pending = gate;
+    if (pending != null) return pending.future;
+    return Future.value(route);
   }
 
   @override

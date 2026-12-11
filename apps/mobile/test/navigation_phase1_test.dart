@@ -21,8 +21,8 @@ void main() {
   PackageInfo.setMockInitialValues(
     appName: 'Wasalny Orders',
     packageName: 'com.wasalny.orders',
-    version: '1.0.4',
-    buildNumber: '6',
+    version: '1.0.5',
+    buildNumber: '7',
     buildSignature: '',
   );
   setUp(() => appLanguage.value = 'ar');
@@ -31,11 +31,9 @@ void main() {
   test('landing route sends a fresh captain to the documents wizard', () async {
     final api = _NavApiClient(await _preferences());
     expect(
-      await resolveLandingRoute(
-        api,
-        {'role': 'CAPTAIN'},
-        freshCaptainRegistration: true,
-      ),
+      await resolveLandingRoute(api, {
+        'role': 'CAPTAIN',
+      }, freshCaptainRegistration: true),
       '/captain-documents',
     );
   });
