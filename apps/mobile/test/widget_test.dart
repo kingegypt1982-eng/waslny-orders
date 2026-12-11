@@ -322,7 +322,8 @@ void main() {
     expect(router.routeInformationProvider.value.uri.path, '/');
     expect(container.read(sessionProvider)?['role'], 'CLIENT');
     expect(find.byType(WaslnyHomeScreen), findsOneWidget);
-    expect(find.text('Everything you need'), findsOneWidget);
+    // The old hero banner was replaced by the map-first home layout.
+    expect(find.text('Waslny'), findsOneWidget);
 
     await tester.tap(
       find.descendant(
@@ -651,11 +652,12 @@ void main() {
     expect(find.text('اسم المستلم'), findsOneWidget);
     expect(find.text('هاتف المستلم'), findsOneWidget);
 
-    // Default pickup label is real editable text, not a placeholder.
+    // The pickup label starts empty now: the location is chosen from the map
+    // instead of defaulting to Cairo.
     final fields = tester
         .widgetList<TextFormField>(find.byType(TextFormField))
         .toList();
-    expect(fields.first.controller?.text, 'القاهرة، مصر');
+    expect(fields.first.controller?.text, isEmpty);
 
     // Arabic category items.
     await tester.tap(find.byType(DropdownButtonFormField<String>));

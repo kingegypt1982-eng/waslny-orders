@@ -140,6 +140,10 @@ void main() {
     expect(tester.takeException(), isNull);
     // Cancel CaptainHome's profile poll before the binding checks timers.
     await tester.pumpWidget(const SizedBox());
+    // Let the in-flight location lookup finish: it first waits 20s for a fix,
+    // then 5s for the last known position. Both timers outlive the screen
+    // because the platform call itself is not cancellable.
+    await tester.pump(const Duration(seconds: 30));
     disposeContainer();
   });
 

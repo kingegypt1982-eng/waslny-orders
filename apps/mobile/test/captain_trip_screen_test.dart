@@ -423,9 +423,13 @@ Future<void> _pumpTrip(
     // assertions below never hit the network or pollute the API call log.
     routingClientProvider.overrideWithValue(_FakeRoutingClient()),
   ];
-  if (locationService != null) {
-    overrides.add(locationServiceProvider.overrideWithValue(locationService));
-  }
+  // Never hit the real geolocator in widget tests: an in-flight platform
+  // lookup keeps its 20s and 5s timeout timers alive past the widget tree.
+  overrides.add(
+    locationServiceProvider.overrideWithValue(
+      locationService ?? const _FailingLocationService(),
+    ),
+  );
   if (urlOpener != null) {
     overrides.add(urlOpenerProvider.overrideWithValue(urlOpener));
   }
@@ -450,6 +454,14 @@ class _FixedLocationService implements LocationService {
 
   @override
   Future<LocationResult> current() async => LocationResult.ok(point);
+}
+
+class _FailingLocationService implements LocationService {
+  const _FailingLocationService();
+
+  @override
+  Future<LocationResult> current() async =>
+      const LocationResult.failed(LocationFailure.unsupported);
 }
 
 class _FakeRoutingClient implements RoutingClient {
