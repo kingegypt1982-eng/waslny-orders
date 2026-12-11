@@ -113,6 +113,26 @@ AppUpdatePrompt decideAppUpdate({
   return AppUpdatePrompt.optional;
 }
 
+/// Reads the installed app version. Overridable so widget tests can avoid the
+/// `package_info_plus` platform channel, which never answers in a test binding.
+typedef CurrentVersionReader = Future<String> Function();
+
+Future<String> _installedVersion() async {
+  try {
+    final info = await PackageInfo.fromPlatform().timeout(
+      const Duration(seconds: 3),
+    );
+    if (info.version.trim().isNotEmpty) return info.version.trim();
+  } catch (_) {
+    // Fall through to the compile-time default below.
+  }
+  return const String.fromEnvironment('APP_VERSION', defaultValue: '1.0.2');
+}
+
+final currentVersionReaderProvider = Provider<CurrentVersionReader>(
+  (ref) => _installedVersion,
+);
+
 final appUpdateServiceProvider = Provider<AppUpdateService>(
   (ref) => AppUpdateService(ref),
 );
@@ -175,6 +195,15 @@ class AppUpdateService {
       await checkAndPrompt(context, ignoreDismissed: true);
       return;
     }
+    // A broadcast can be tapped on a device that already installed that build
+    // (or a newer one). The installed version is authoritative: never nag the
+    // user to download an update they already have.
+    final targetVersion = version?.trim() ?? '';
+    if (targetVersion.isNotEmpty &&
+        compareAppVersions(await currentVersion(), targetVersion) >= 0) {
+      return;
+    }
+    if (!context.mounted) return;
     final info = AppVersionInfo(
       latestVersion: version?.trim() ?? '',
       minimumVersion: '',
@@ -187,17 +216,7 @@ class AppUpdateService {
     await _show(context, info, AppUpdatePrompt.optional);
   }
 
-  Future<String> currentVersion() async {
-    try {
-      final info = await PackageInfo.fromPlatform().timeout(
-        const Duration(seconds: 3),
-      );
-      if (info.version.trim().isNotEmpty) return info.version.trim();
-    } catch (_) {
-      // Fall through to the compile-time default below.
-    }
-    return const String.fromEnvironment('APP_VERSION', defaultValue: '1.0.2');
-  }
+  Future<String> currentVersion() => _ref.read(currentVersionReaderProvider)();
 
   Future<AppVersionInfo?> _fetch(String current) async {
     try {

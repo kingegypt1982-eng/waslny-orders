@@ -104,6 +104,53 @@ void main() {
     );
   });
 
+  testWidgets(
+    'an app-update notification never prompts for the current build',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final preferences = await SharedPreferences.getInstance();
+      final api = _NoFetchApiClient(preferences);
+      Uri? opened;
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            preferencesProvider.overrideWithValue(preferences),
+            apiClientProvider.overrideWithValue(api),
+            currentVersionReaderProvider.overrideWithValue(() async => '1.0.2'),
+            urlOpenerProvider.overrideWithValue((uri) async {
+              opened = uri;
+              return true;
+            }),
+          ],
+          child: MaterialApp(
+            home: Consumer(
+              builder: (context, ref, _) => Scaffold(
+                body: TextButton(
+                  onPressed: () => ref
+                      .read(appUpdateServiceProvider)
+                      .showFromNotification(
+                        context,
+                        version: '1.0.2',
+                        downloadUrl: 'https://files.example.com/app.apk',
+                      ),
+                  child: const Text('show'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('show'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(opened, isNull);
+      expect(api.gets, 0);
+    },
+  );
+
   testWidgets('an app-update notification opens the payload link directly', (
     tester,
   ) async {
@@ -117,6 +164,7 @@ void main() {
         overrides: [
           preferencesProvider.overrideWithValue(preferences),
           apiClientProvider.overrideWithValue(api),
+          currentVersionReaderProvider.overrideWithValue(() async => '1.0.2'),
           urlOpenerProvider.overrideWithValue((uri) async {
             opened = uri;
             return true;
