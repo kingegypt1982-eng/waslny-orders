@@ -579,6 +579,7 @@ class _FakeTripApi extends ApiClient {
     Uint8List bytes,
     String filename, {
     String field = 'file',
+    ProgressCallback? onSendProgress,
   }) async {
     uploadPaths.add(path);
     if (path.endsWith('/proof/pickup')) order['status'] = 'PICKED_UP';

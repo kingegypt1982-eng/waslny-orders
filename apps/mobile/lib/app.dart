@@ -26,6 +26,7 @@ import 'core/trip_offer_focus.dart';
 import 'screens.dart';
 import 'screens/achievements_screen.dart';
 import 'screens/captain_availability_screen.dart';
+import 'screens/captain_my_documents_screen.dart';
 import 'screens/captain_start_screen.dart';
 import 'screens/captain_trip_screen.dart';
 import 'screens/chat_screen.dart';
@@ -271,6 +272,10 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/captain-documents',
         builder: (context, state) => const CaptainDocumentsScreen(),
+      ),
+      GoRoute(
+        path: '/captain/documents',
+        builder: (context, state) => const CaptainMyDocumentsScreen(),
       ),
       GoRoute(
         path: '/captain/availability',

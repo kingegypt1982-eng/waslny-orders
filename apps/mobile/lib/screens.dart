@@ -1,14 +1,13 @@
 import 'dart:async';
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:latlong2/latlong.dart';
 import 'core/api_client.dart';
+import 'core/captain_document_upload.dart';
 import 'core/captain_profile.dart';
 import 'core/google_auth.dart';
 import 'core/vehicle_catalog.dart';
@@ -1156,14 +1155,6 @@ const List<_Governorate> _governorates = [
   _Governorate('Egyptians born abroad', 'المصريون المولودون بالخارج'),
 ];
 
-enum _DocumentSource { camera, gallery, file }
-
-class _PickedDocument {
-  _PickedDocument({required this.bytes, required this.name});
-  final Uint8List bytes;
-  final String name;
-}
-
 class CaptainDocumentsScreen extends ConsumerStatefulWidget {
   const CaptainDocumentsScreen({super.key});
   @override
@@ -1187,8 +1178,6 @@ class _CaptainDocumentsScreenState
     'vehicle-photo': 'vehiclePhotoDocument',
     'profile-photo': 'profilePhotoDocument',
   };
-  static const int _maxDocumentBytes = 8 * 1024 * 1024;
-  static const List<String> _allowedExtensions = ['pdf', 'jpg', 'jpeg', 'png'];
 
   final _nationalId = TextEditingController();
   final _phone = TextEditingController();
@@ -1211,7 +1200,7 @@ class _CaptainDocumentsScreenState
   String? _modelChoice;
   NationalIdValidation? _nationalIdResult;
   String? _nationalIdErrorText;
-  final Map<String, _PickedDocument> _picked = {};
+  final Map<String, PickedDocument> _picked = {};
 
   @override
   void initState() {
@@ -1468,7 +1457,7 @@ class _CaptainDocumentsScreenState
 
   Future<void> _pickFile(String type) async {
     if (_submitting) return;
-    final source = await showModalBottomSheet<_DocumentSource>(
+    final source = await showModalBottomSheet<DocumentSource>(
       context: context,
       builder: (sheetContext) => SafeArea(
         child: Column(
@@ -1478,46 +1467,33 @@ class _CaptainDocumentsScreenState
               ListTile(
                 leading: const Icon(Icons.photo_camera_outlined),
                 title: Text(_t('Take a photo', 'التقاط صورة')),
-                onTap: () =>
-                    Navigator.pop(sheetContext, _DocumentSource.camera),
+                onTap: () => Navigator.pop(sheetContext, DocumentSource.camera),
               ),
             ListTile(
               leading: const Icon(Icons.photo_library_outlined),
               title: Text(_t('Choose from gallery', 'اختيار من المعرض')),
-              onTap: () => Navigator.pop(sheetContext, _DocumentSource.gallery),
+              onTap: () => Navigator.pop(sheetContext, DocumentSource.gallery),
             ),
             ListTile(
               leading: const Icon(Icons.picture_as_pdf_outlined),
               title: Text(
                 _t('Choose a file (JPG/PNG/PDF)', 'اختيار ملف (JPG/PNG/PDF)'),
               ),
-              onTap: () => Navigator.pop(sheetContext, _DocumentSource.file),
+              onTap: () => Navigator.pop(sheetContext, DocumentSource.file),
             ),
           ],
         ),
       ),
     );
     if (source == null || !mounted) return;
-    final picked = switch (source) {
-      _DocumentSource.camera => await _pickImage(ImageSource.camera),
-      _DocumentSource.gallery => await _pickImage(ImageSource.gallery),
-      _DocumentSource.file => await _pickFromFiles(),
-    };
-    if (picked == null || !mounted) return;
-    setState(() => _picked[type] = picked);
-  }
-
-  Future<_PickedDocument?> _pickImage(ImageSource source) async {
+    PickedDocument? picked;
     try {
-      final picker = ImagePicker();
-      final image = await picker.pickImage(
-        source: source,
-        maxWidth: 1600,
-        imageQuality: 85,
+      picked = await pickCaptainDocument(
+        source,
+        onError: (error) {
+          if (mounted) _showMessage(context, _pickErrorMessage(error));
+        },
       );
-      if (image == null) return null;
-      final bytes = await image.readAsBytes();
-      return _validated(bytes, image.name);
     } catch (_) {
       if (mounted) {
         _showMessage(
@@ -1528,55 +1504,26 @@ class _CaptainDocumentsScreenState
           ),
         );
       }
-      return null;
+      return;
     }
+    if (picked == null || !mounted) return;
+    setState(() => _picked[type] = picked!);
   }
 
-  Future<_PickedDocument?> _pickFromFiles() async {
-    final selection = await FilePicker.platform.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: _allowedExtensions,
-      withData: true,
-    );
-    if (selection == null || selection.files.isEmpty) return null;
-    final file = selection.files.single;
-    if (file.bytes == null) {
-      if (mounted) {
-        _showMessage(
-          context,
-          _t(
-            'Could not read the selected document.',
-            'تعذر قراءة المستند المحدد.',
-          ),
-        );
-      }
-      return null;
-    }
-    return _validated(file.bytes!, file.name);
-  }
-
-  _PickedDocument? _validated(Uint8List bytes, String name) {
-    final extension = name.toLowerCase().split('.').last;
-    if (!_allowedExtensions.contains(extension)) {
-      if (mounted) {
-        _showMessage(
-          context,
-          _t('Upload a PDF, JPG, or PNG file.', 'ارفع ملف PDF أو JPG أو PNG.'),
-        );
-      }
-      return null;
-    }
-    if (bytes.length > _maxDocumentBytes) {
-      if (mounted) {
-        _showMessage(
-          context,
-          _t('The file is larger than 8MB.', 'حجم الملف أكبر من 8 ميجابايت.'),
-        );
-      }
-      return null;
-    }
-    return _PickedDocument(bytes: bytes, name: name);
-  }
+  String _pickErrorMessage(DocumentPickError error) => switch (error) {
+    DocumentPickError.unsupportedType => _t(
+      'Upload a PDF, JPG, or PNG file.',
+      'ارفع ملف PDF أو JPG أو PNG.',
+    ),
+    DocumentPickError.tooLarge => _t(
+      'The file is larger than 8MB.',
+      'حجم الملف أكبر من 8 ميجابايت.',
+    ),
+    DocumentPickError.unreadable => _t(
+      'Could not read the selected document.',
+      'تعذر قراءة المستند المحدد.',
+    ),
+  };
 
   Future<void> _uploadPicked(String type) async {
     final picked = _picked[type];

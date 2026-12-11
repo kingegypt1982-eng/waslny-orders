@@ -209,6 +209,20 @@ class ApiClient {
     return response.data ?? [];
   }
 
+  /// Authenticated binary download (captain documents).
+  ///
+  /// The response is kept in memory only; callers must never write it to disk
+  /// or a log. Auth comes from the same request interceptor as every other
+  /// call, so the bearer token is never placed in a URL.
+  Future<Uint8List> getBytes(String path) async {
+    final response = await dio.get<List<int>>(
+      path,
+      options: Options(responseType: ResponseType.bytes),
+    );
+    final data = response.data;
+    return data == null ? Uint8List(0) : Uint8List.fromList(data);
+  }
+
   Future<Map<String, dynamic>> post(String path, {Object? data}) async {
     final response = await dio.post<Map<String, dynamic>>(path, data: data);
     return response.data ?? {};
@@ -224,12 +238,14 @@ class ApiClient {
     Uint8List bytes,
     String filename, {
     String field = 'file',
+    ProgressCallback? onSendProgress,
   }) async {
     final response = await dio.post<Map<String, dynamic>>(
       path,
       data: FormData.fromMap({
         field: MultipartFile.fromBytes(bytes, filename: filename),
       }),
+      onSendProgress: onSendProgress,
     );
     return response.data ?? {};
   }

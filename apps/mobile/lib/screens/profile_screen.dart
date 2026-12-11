@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:firebase_messaging/firebase_messaging.dart'
     show AuthorizationStatus;
@@ -9,6 +10,9 @@ import 'package:go_router/go_router.dart';
 
 import '../core/api_client.dart';
 import '../core/app_settings_service.dart';
+import '../core/captain_document_upload.dart';
+import '../core/captain_documents.dart';
+import '../core/captain_profile.dart';
 import '../core/fcm_service.dart';
 import '../core/map_diagnostics.dart';
 import '../core/texts.dart';
@@ -128,6 +132,16 @@ class ProfileScreen extends ConsumerWidget {
     final email = user['email']?.toString() ?? '';
     final phone = user['phone']?.toString() ?? '';
     final isArabic = deviceIsArabic();
+    final isCaptain = user['role']?.toString().toUpperCase() == 'CAPTAIN';
+    final captainProfile = isCaptain
+        ? ref.watch(captainProfileProvider).valueOrNull
+        : null;
+    final docsNeedAttention =
+        captainProfile != null &&
+        captainDocumentsNeedAttention(
+          captainProfile['documentStates'],
+          captainProfile['documentReviews'],
+        );
     final role = switch (user['role']?.toString()) {
       'CAPTAIN' => tr(ar: 'مندوب', en: 'Captain'),
       'ADMIN' => tr(ar: 'مدير', en: 'Admin'),
@@ -142,17 +156,10 @@ class ProfileScreen extends ConsumerWidget {
             padding: const EdgeInsets.all(20),
             children: [
               const SizedBox(height: 8),
-              CircleAvatar(
-                radius: 34,
-                backgroundColor: _pCard,
-                child: Text(
-                  name.isEmpty ? '؟' : name.characters.first,
-                  style: const TextStyle(
-                    color: _pGreen,
-                    fontSize: 26,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
+              _ProfileAvatar(
+                name: name,
+                canEdit: isCaptain,
+                revision: captainProfile?['updatedAt']?.toString(),
               ),
               const SizedBox(height: 12),
               Text(
@@ -212,12 +219,26 @@ class ProfileScreen extends ConsumerWidget {
                 ),
                 onTap: () => showSetPasswordDialog(context),
               ),
-              if (user['role']?.toString() == 'CAPTAIN') ...[
+              if (isCaptain) ...[
+                const SizedBox(height: 10),
+                _PTile(
+                  icon: Icons.folder_copy_outlined,
+                  title: tr(ar: 'مستنداتي', en: 'My documents'),
+                  subtitle: tr(
+                    ar: 'عرض مستنداتك ورفع البديل',
+                    en: 'View and replace your documents',
+                  ),
+                  alert: docsNeedAttention,
+                  onTap: () => context.push(captainDocumentsRoute),
+                ),
                 const SizedBox(height: 10),
                 _PTile(
                   icon: Icons.history_outlined,
-                  title: 'سجل الرحلات',
-                  subtitle: 'كل رحلاتك السابقة',
+                  title: tr(ar: 'سجل الرحلات', en: 'Trip history'),
+                  subtitle: tr(
+                    ar: 'كل رحلاتك السابقة',
+                    en: 'All your previous trips',
+                  ),
                   onTap: () => context.push('/history'),
                 ),
               ],
@@ -1194,11 +1215,13 @@ class _PTile extends StatelessWidget {
     required this.title,
     required this.subtitle,
     required this.onTap,
+    this.alert = false,
   });
   final IconData icon;
   final String title;
   final String subtitle;
   final VoidCallback? onTap;
+  final bool alert;
   @override
   Widget build(BuildContext context) => Material(
     color: _pCard,
@@ -1246,6 +1269,17 @@ class _PTile extends StatelessWidget {
                 ],
               ),
             ),
+            if (alert)
+              Container(
+                width: 10,
+                height: 10,
+                margin: const EdgeInsets.only(right: 8),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFF6B6B),
+                  shape: BoxShape.circle,
+                  border: Border.all(color: _pCard, width: 1.5),
+                ),
+              ),
             if (onTap != null)
               Icon(
                 deviceIsArabic()
@@ -1257,6 +1291,238 @@ class _PTile extends StatelessWidget {
           ],
         ),
       ),
+    ),
+  );
+}
+
+/// Captain profile photo: the `profile-photo` document rendered as an avatar.
+///
+/// The image is downloaded as authenticated bytes and kept in memory only; it
+/// is never cached on disk. When it cannot be loaded (missing document, offline
+/// or a storage outage) the captain's name initial is shown instead. Tapping a
+/// captain avatar opens the same image picker/upload flow as the documents
+/// screen, restricted to JPG/PNG.
+class _ProfileAvatar extends ConsumerStatefulWidget {
+  const _ProfileAvatar({
+    required this.name,
+    required this.canEdit,
+    this.revision,
+  });
+
+  final String name;
+  final bool canEdit;
+
+  /// Changes whenever the captain profile is written (for example after a
+  /// profile-photo re-upload from the documents screen), so a cached image is
+  /// re-downloaded instead of staying stale.
+  final String? revision;
+
+  @override
+  ConsumerState<_ProfileAvatar> createState() => _ProfileAvatarState();
+}
+
+class _ProfileAvatarState extends ConsumerState<_ProfileAvatar> {
+  Uint8List? _bytes;
+  bool _uploading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.canEdit) _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant _ProfileAvatar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.canEdit &&
+        (!oldWidget.canEdit || oldWidget.revision != widget.revision)) {
+      _load();
+    }
+  }
+
+  Future<void> _load() async {
+    try {
+      final bytes = await ref
+          .read(apiClientProvider)
+          .getBytes('/captains/me/documents/profile-photo');
+      if (!mounted) return;
+      setState(() => _bytes = isImageBytes(bytes) ? bytes : null);
+    } catch (_) {
+      // No photo yet, offline, or the file is gone: keep the initial.
+    }
+  }
+
+  Future<void> _pickAndUpload() async {
+    if (_uploading) return;
+    final source = await showModalBottomSheet<DocumentSource>(
+      context: context,
+      backgroundColor: _pCard,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (!kIsWeb)
+              ListTile(
+                leading: const Icon(
+                  Icons.photo_camera_outlined,
+                  color: _pGreen,
+                ),
+                title: Text(
+                  tr(ar: 'التقاط صورة', en: 'Take a photo'),
+                  style: const TextStyle(color: Colors.white),
+                ),
+                onTap: () => Navigator.pop(sheetContext, DocumentSource.camera),
+              ),
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined, color: _pGreen),
+              title: Text(
+                tr(ar: 'اختيار من المعرض', en: 'Choose from gallery'),
+                style: const TextStyle(color: Colors.white),
+              ),
+              onTap: () => Navigator.pop(sheetContext, DocumentSource.gallery),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (source == null || !mounted) return;
+
+    PickedDocument? picked;
+    try {
+      picked = await pickCaptainDocument(
+        source,
+        imagesOnly: true,
+        onError: (error) => _snack(_pickErrorMessage(error)),
+      );
+    } catch (_) {
+      if (mounted) {
+        _snack(
+          tr(
+            ar: 'تعذر قراءة الصورة المحددة.',
+            en: 'Could not read the selected image.',
+          ),
+        );
+      }
+      return;
+    }
+    if (picked == null || !mounted) return;
+
+    setState(() => _uploading = true);
+    try {
+      await ref
+          .read(apiClientProvider)
+          .uploadFile(
+            '/captains/documents/profile-photo',
+            picked.bytes,
+            picked.name,
+          );
+      if (!mounted) return;
+      ref.invalidate(captainProfileProvider);
+      await _load();
+      if (mounted) {
+        _snack(
+          tr(ar: 'تم تحديث الصورة الشخصية.', en: 'Profile photo updated.'),
+        );
+      }
+    } catch (error) {
+      if (mounted) _snack(captainDocumentErrorMessage(error));
+    } finally {
+      if (mounted) setState(() => _uploading = false);
+    }
+  }
+
+  String _pickErrorMessage(DocumentPickError error) => switch (error) {
+    DocumentPickError.unsupportedType => tr(
+      ar: 'اختر صورة JPG أو PNG.',
+      en: 'Choose a JPG or PNG image.',
+    ),
+    DocumentPickError.tooLarge => tr(
+      ar: 'حجم الصورة أكبر من 8 ميجابايت.',
+      en: 'The image is larger than 8MB.',
+    ),
+    DocumentPickError.unreadable => tr(
+      ar: 'تعذر قراءة الصورة المحددة.',
+      en: 'Could not read the selected image.',
+    ),
+  };
+
+  void _snack(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bytes = _bytes;
+    final trimmed = widget.name.trim();
+    final initial = trimmed.isEmpty
+        ? '؟'
+        : trimmed.characters.first.toUpperCase();
+    return Semantics(
+      button: widget.canEdit,
+      label: tr(ar: 'الصورة الشخصية', en: 'Profile photo'),
+      child: GestureDetector(
+        onTap: widget.canEdit && !_uploading ? _pickAndUpload : null,
+        child: Stack(
+          alignment: AlignmentDirectional.bottomEnd,
+          children: [
+            CircleAvatar(
+              radius: 34,
+              backgroundColor: _pCard,
+              child: ClipOval(
+                child: bytes != null
+                    ? Image.memory(
+                        bytes,
+                        width: 68,
+                        height: 68,
+                        fit: BoxFit.cover,
+                        cacheWidth: 204,
+                        // A corrupted/unknown image falls back to the initial.
+                        errorBuilder: (_, _, _) => _initial(initial),
+                      )
+                    : _initial(initial),
+              ),
+            ),
+            if (widget.canEdit)
+              Container(
+                padding: const EdgeInsets.all(4),
+                decoration: BoxDecoration(
+                  color: _pGreen,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: _pBg, width: 2),
+                ),
+                child: _uploading
+                    ? const SizedBox(
+                        width: 12,
+                        height: 12,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: _pBg,
+                        ),
+                      )
+                    : const Icon(
+                        Icons.camera_alt_rounded,
+                        size: 12,
+                        color: _pBg,
+                      ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _initial(String initial) => Text(
+    initial,
+    style: const TextStyle(
+      color: _pGreen,
+      fontSize: 26,
+      fontWeight: FontWeight.w800,
     ),
   );
 }

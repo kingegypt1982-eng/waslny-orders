@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 
 import '../core/api_client.dart';
 import '../core/app_update.dart';
+import '../core/captain_documents.dart';
 import '../core/captain_profile.dart';
 
 const _nBg = Color(0xFF03151D);
@@ -92,13 +93,25 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
     final screen = meta['screen']?.toString().toUpperCase();
     final explicitRoute = meta['route']?.toString();
     if (screen == 'APP_UPDATE') return null;
+
+    // A re-upload request for an ACTIVE captain belongs to the live
+    // "my documents" screen; every other review notification keeps the
+    // registration wizard. Checked before `route` because the API still sends
+    // the legacy `/captain-documents` route with re-upload requests.
+    String? captainStatus;
+    if (isCaptain) {
+      final profile = ref.read(captainProfileProvider).valueOrNull;
+      captainStatus = profile?['status']?.toString();
+    }
+    final reviewRoute = captainReviewRoute(
+      meta,
+      isCaptain: isCaptain,
+      captainStatus: captainStatus,
+    );
+    if (reviewRoute != null) return reviewRoute;
+
     if (explicitRoute != null && explicitRoute.isNotEmpty) return explicitRoute;
 
-    if (screen == 'CAPTAIN_REVIEW' ||
-        screen == 'DOCUMENT_APPROVED' ||
-        screen == 'DOCUMENT_REJECTED') {
-      return isCaptain ? '/captain-documents' : null;
-    }
     if (screen == 'NEW_ORDER' || screen == 'AVAILABLE_ORDERS') {
       return isCaptain ? '/captain/availability' : null;
     }
