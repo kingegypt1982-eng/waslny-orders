@@ -16,6 +16,7 @@ class MapDiagnosticEvent {
     required this.category,
     required this.message,
     this.error,
+    this.stack,
   });
 
   final DateTime at;
@@ -23,11 +24,19 @@ class MapDiagnosticEvent {
   final String message;
   final String? error;
 
+  /// Up to five sanitized stack frames (file, function and line).
+  ///
+  /// The platform only stores an error's text by default, which is not enough
+  /// to tell which screen or function failed. Frames contain no coordinates or
+  /// user data, so they are safe to keep next to the message.
+  final String? stack;
+
   Map<String, dynamic> toJson() => {
     'at': at.toIso8601String(),
     'category': category.name,
     'message': message,
     if (error != null) 'error': error,
+    if (stack != null) 'stack': stack,
   };
 
   static MapDiagnosticEvent? fromJson(Object? value) {
@@ -48,6 +57,7 @@ class MapDiagnosticEvent {
       category: category,
       message: message,
       error: _sanitize(value['error']?.toString()),
+      stack: _sanitizeStack(value['stack']?.toString()),
     );
   }
 }
@@ -69,12 +79,14 @@ class MapDiagnostics {
     required MapDiagnosticCategory category,
     required String message,
     Object? error,
+    StackTrace? stack,
   }) async {
     final event = MapDiagnosticEvent(
       at: DateTime.now(),
       category: category,
       message: _sanitize(message) ?? category.name,
       error: _sanitize(error?.toString()),
+      stack: _sanitizeStack(stack?.toString()),
     );
     _memory.insert(0, event);
     if (_memory.length > maxEvents) {
@@ -135,4 +147,27 @@ String? _sanitize(String? text) {
     '[redacted]',
   );
   return redacted.length <= 140 ? redacted : '${redacted.substring(0, 140)}…';
+}
+
+/// Keeps the first five stack frames so a crash names its file and function.
+///
+/// Frames look like `#0  _openChat (package:app/.../x.dart:99)`. Any URLs or
+/// long tokens are stripped, and each line is capped, so no coordinates or
+/// credentials can reach the diagnostics card.
+String? _sanitizeStack(String? stack) {
+  if (stack == null) return null;
+  final frames = <String>[];
+  for (final line in const LineSplitter().convert(stack)) {
+    final trimmed = line.trim();
+    if (trimmed.isEmpty || trimmed.startsWith('=====')) continue;
+    var frame = trimmed
+        .replaceAll(RegExp(r'https?://\S+'), '[url]')
+        .replaceAll(RegExp(r'[A-Za-z0-9_\-]{60,}'), '[redacted]')
+        .replaceAll(RegExp(r'\s+'), ' ');
+    if (frame.isEmpty) continue;
+    if (frame.length > 120) frame = '${frame.substring(0, 120)}…';
+    frames.add(frame);
+    if (frames.length == 5) break;
+  }
+  return frames.isEmpty ? null : frames.join('\n');
 }

@@ -911,7 +911,8 @@ class _MapDiagnosticsCard extends StatefulWidget {
 /// General map health card: the last map/tile/route/location breadcrumbs.
 ///
 /// It deliberately shows no coordinate, order id or token — only a category,
-/// a short message and the time — so it can be shared for support safely.
+/// a short message, an optional sanitized stack and the time — so it can be
+/// shared for support safely.
 class _MapDiagnosticsCardState extends State<_MapDiagnosticsCard> {
   List<MapDiagnosticEvent> _events = const [];
   bool _loading = true;
@@ -1062,6 +1063,18 @@ class _MapDiagnosticsCardState extends State<_MapDiagnosticsCard> {
                                 color: _pMuted,
                                 fontSize: 10.5,
                                 height: 1.4,
+                              ),
+                            ),
+                          if (event.stack != null)
+                            Text(
+                              event.stack!,
+                              maxLines: 5,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: _pMuted,
+                                fontSize: 9.5,
+                                height: 1.3,
+                                fontFamily: 'monospace',
                               ),
                             ),
                         ],

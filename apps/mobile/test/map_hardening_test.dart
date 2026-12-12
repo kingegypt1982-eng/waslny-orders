@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -264,6 +263,38 @@ void main() {
       expect(events.first.error, isNotNull);
       expect(events.first.error!.length, lessThanOrEqualTo(141));
       expect(events.first.error, isNot(contains('A' * 100)));
+    });
+
+    test('keeps at most five sanitized stack frames', () async {
+      SharedPreferences.setMockInitialValues({});
+      await MapDiagnostics.clear();
+      await MapDiagnostics.record(
+        category: MapDiagnosticCategory.frame,
+        message: 'framework_error',
+        error: Exception('boom'),
+        stack: StackTrace.fromString(
+          '#0  _openChat (package:app/screens.dart:10:3)\n'
+          '#1  fetch (https://example.com/secret?token=abc)\n'
+          '#2  token ${'A' * 80}\n'
+          '#3  render (package:app/a.dart:3)\n'
+          '#4  build (package:app/b.dart:4)\n'
+          '#5  hidden (package:app/c.dart:5)\n',
+        ),
+      );
+
+      final events = await MapDiagnostics.recent();
+      final stack = events.first.stack;
+      expect(stack, isNotNull);
+      final frames = stack!.split('\n');
+      expect(frames, hasLength(5));
+      expect(stack, contains('_openChat'));
+      expect(stack, contains('package:app/b.dart:4'));
+      expect(stack, isNot(contains('https://')));
+      expect(stack, isNot(contains('A' * 60)));
+      expect(stack, isNot(contains('hidden')));
+      for (final frame in frames) {
+        expect(frame.length, lessThanOrEqualTo(121));
+      }
     });
   });
 }

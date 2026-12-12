@@ -28,7 +28,8 @@ class MapBoundaryController {
 
   /// Call from `TileLayer.errorTileCallback`. Repeated failures replace the
   /// map with a local Arabic error card and a retry button.
-  void reportTileError(Object error) => _state._onTileError(error);
+  void reportTileError(Object error, [StackTrace? stack]) =>
+      _state._onTileError(error, stack);
 }
 
 typedef MapBoundaryBuilder =
@@ -86,6 +87,7 @@ class MapErrorBoundary extends StatefulWidget {
         category: MapDiagnosticCategory.frame,
         message: 'map_render_failed',
         error: details.exception,
+        stack: details.stack,
       ),
     );
     state._fail(
@@ -123,7 +125,7 @@ class _MapErrorBoundaryState extends State<MapErrorBoundary> {
     super.dispose();
   }
 
-  void _onTileError(Object error) {
+  void _onTileError(Object error, StackTrace? stack) {
     if (!mounted || _failed) return;
     _tileErrors++;
     unawaited(
@@ -131,6 +133,7 @@ class _MapErrorBoundaryState extends State<MapErrorBoundary> {
         category: MapDiagnosticCategory.tiles,
         message: 'tile_load_failed',
         error: error,
+        stack: stack,
       ),
     );
     if (_tileErrors < _maxSilentTileErrors || _tileFailureReported) return;
@@ -306,12 +309,13 @@ bool safeMapMove(
   try {
     controller.move(point, zoom ?? controller.camera.zoom);
     return true;
-  } catch (error) {
+  } catch (error, stack) {
     unawaited(
       MapDiagnostics.record(
         category: MapDiagnosticCategory.map,
         message: 'map_move_failed',
         error: error,
+        stack: stack,
       ),
     );
     return false;
@@ -332,12 +336,13 @@ bool safeMapFit(
   try {
     controller.fitCamera(fit);
     return true;
-  } catch (error) {
+  } catch (error, stack) {
     unawaited(
       MapDiagnostics.record(
         category: MapDiagnosticCategory.map,
         message: 'map_fit_failed',
         error: error,
+        stack: stack,
       ),
     );
     return false;

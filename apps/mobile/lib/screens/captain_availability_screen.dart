@@ -674,13 +674,14 @@ class _CaptainAvailabilityViewState
         _routeOrderId = id;
         _routeApproximate = preview.isFallback;
       });
-    } catch (error) {
+    } catch (error, stack) {
       // Route is optional; the offer card still works without it.
       unawaited(
         MapDiagnostics.record(
           category: MapDiagnosticCategory.route,
           message: 'offer_route_failed',
           error: error,
+          stack: stack,
         ),
       );
     }

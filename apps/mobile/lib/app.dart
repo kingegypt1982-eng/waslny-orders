@@ -68,6 +68,7 @@ void bootstrap() {
             category: MapDiagnosticCategory.frame,
             message: 'framework_error',
             error: details.exception,
+            stack: details.stack,
           ),
         );
         // A mounted map screen owns the failure and shows a retry card.
@@ -83,6 +84,7 @@ void bootstrap() {
             category: MapDiagnosticCategory.frame,
             message: 'uncaught_platform_error',
             error: error,
+            stack: stack,
           ),
         );
         if (!_appStarted) _showFatalScreen();
@@ -127,6 +129,7 @@ void bootstrap() {
           category: MapDiagnosticCategory.frame,
           message: 'uncaught_async_error',
           error: error,
+          stack: stack,
         ),
       );
       if (!_appStarted) _showFatalScreen();
