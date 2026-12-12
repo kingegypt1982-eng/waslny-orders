@@ -1618,7 +1618,7 @@ class _TPickupInvoiceCard extends ConsumerWidget {
                       errorBuilder: (_, _, _) => const Padding(
                         padding: EdgeInsets.all(24),
                         child: Text(
-                          'تعذر عرض صورة الفاتورة',
+                          'غير متاح',
                           style: TextStyle(color: _tMuted),
                         ),
                       ),
@@ -1703,10 +1703,10 @@ class _TPickupInvoiceCard extends ConsumerWidget {
                     height: 58,
                     color: _tCardLight,
                     alignment: Alignment.center,
-                    child: const Icon(
-                      Icons.image_not_supported_outlined,
-                      color: _tMuted,
-                      size: 20,
+                    child: const Text(
+                      'غير متاح',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: _tMuted, fontSize: 10),
                     ),
                   ),
                 ),
