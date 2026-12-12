@@ -103,6 +103,23 @@ export class OrdersController {
       disposition: `inline; filename="${basename(file.path)}"`,
     });
   }
+  @Get(':id/proof/pickup') pickupProof(
+    @Param('id') id: string,
+    @CurrentUser() user: { id: string; role: 'CLIENT' | 'CAPTAIN' | 'ADMIN' },
+  ) {
+    return this.orders.pickupProofForUser(id, user);
+  }
+  @Get(':id/proof/pickup/photo')
+  async pickupProofPhoto(
+    @Param('id') id: string,
+    @CurrentUser() user: { id: string; role: 'CLIENT' | 'CAPTAIN' | 'ADMIN' },
+  ) {
+    const file = await this.orders.pickupProofPhotoForUser(id, user);
+    return new StreamableFile(createReadStream(file.path), {
+      type: file.mimeType,
+      disposition: `inline; filename="${basename(file.path)}"`,
+    });
+  }
   @Get(':id/events') events(@Param('id') id: string, @CurrentUser() user: { id: string; role: 'CLIENT' | 'CAPTAIN' | 'ADMIN' }) { return this.orders.eventsForUser(id, user); }
   @Post(':id/location') @Roles('CAPTAIN') updateLocation(@Param('id') id: string, @CurrentUser() user: { id: string }, @Body() body: LocationDto) {
     return this.orders.updateTripLocation(id, user.id, body.latitude, body.longitude);

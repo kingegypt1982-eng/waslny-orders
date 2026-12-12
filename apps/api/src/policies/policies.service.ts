@@ -1,6 +1,7 @@
 import { createHash } from 'crypto';
 import { ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PolicyAcknowledgementType, ShipmentCategory, UserRole } from '@prisma/client';
+import { requiresInvoicePhoto } from '../orders/orders.constants';
 import { PrismaService } from '../prisma/prisma.service';
 import { AcknowledgePolicyDto } from './acknowledge-policy.dto';
 import { POLICY_CONTENT, POLICY_VERSION } from './policy-content.v1';
@@ -97,8 +98,7 @@ export class PoliciesService {
       select: { captainId: true, category: true },
     });
     if (!order) throw new NotFoundException('Order not found');
-    const invoiceCategories: ShipmentCategory[] = [ShipmentCategory.PURCHASES, ShipmentCategory.FOOD];
-    if (order.captainId !== userId || !invoiceCategories.includes(order.category)) {
+    if (order.captainId !== userId || !requiresInvoicePhoto(order.category)) {
       throw new ForbiddenException();
     }
     if (category && category !== order.category) throw new ConflictException('Acknowledged category does not match the order');

@@ -3,6 +3,30 @@
  * the local demo seed script.
  */
 
+import { ShipmentCategory } from '@prisma/client';
+
+/**
+ * Categories where the captain buys the goods and pays out of pocket. The
+ * pickup confirmation must carry the purchase invoice photo for these
+ * categories; every other category may confirm pickup without a photo.
+ *
+ * This is the single server-side source of truth. Keep in sync with
+ * `apps/mobile/lib/core/order_constants.dart`.
+ */
+export const INVOICE_REQUIRED_CATEGORIES: readonly ShipmentCategory[] = [
+  ShipmentCategory.PURCHASES,
+  ShipmentCategory.FOOD,
+];
+
+export function requiresInvoicePhoto(
+  category: ShipmentCategory | string | null | undefined,
+): boolean {
+  return (
+    !!category &&
+    INVOICE_REQUIRED_CATEGORIES.some((value) => value === category)
+  );
+}
+
 /**
  * Orders waiting for a captain expire after this window: the server cancels
  * them and tells the client, so a stale order never sits open forever.

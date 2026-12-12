@@ -19,6 +19,7 @@ import {
   DEFAULT_MAX_RADIUS_KM,
   DEFAULT_MIN_RADIUS_KM,
   ORDER_SEARCH_EXPIRY_MINUTES,
+  requiresInvoicePhoto,
   resolveOrderAutoCompleteMinutes,
   resolvePublicApiUrl,
 } from './orders.constants';
@@ -921,15 +922,21 @@ export class OrdersService {
       if (!order) throw new NotFoundException('Order not found');
       if (order.captainId !== captainId) throw new ForbiddenException();
       this.assertAllowedTransition(order.status, next);
-      // Pickup and delivery confirmations require photo proof: the direct
-      // PATCH jumps below must go through POST /orders/:id/proof/pickup and
-      // POST /orders/:id/proof/delivery instead. All other jumps stay allowed.
-      if (
-        (order.status === OrderStatus.ARRIVED_AT_PICKUP && next === OrderStatus.PICKED_UP) ||
-        (order.status === OrderStatus.ON_THE_WAY && next === OrderStatus.DELIVERED)
-      ) {
+      // Delivery confirmation always requires photo proof. Pickup requires it
+      // only for invoice-required categories; the remaining categories may
+      // confirm pickup through this plain PATCH.
+      const pickupNeedsInvoice =
+        order.status === OrderStatus.ARRIVED_AT_PICKUP &&
+        next === OrderStatus.PICKED_UP &&
+        requiresInvoicePhoto(order.category);
+      if (pickupNeedsInvoice) {
         throw new UnprocessableEntityException(
-          'Pickup and delivery confirmations require photo proof. Use POST /orders/:id/proof/pickup or POST /orders/:id/proof/delivery.',
+          'صورة الفاتورة مطلوبة. استخدم POST /orders/:id/proof/pickup.',
+        );
+      }
+      if (order.status === OrderStatus.ON_THE_WAY && next === OrderStatus.DELIVERED) {
+        throw new UnprocessableEntityException(
+          'Delivery confirmations require photo proof. Use POST /orders/:id/proof/delivery.',
         );
       }
       const moved = await tx.order.update({
@@ -987,10 +994,18 @@ export class OrdersService {
       if (existing) {
         throw new ConflictException(`${type === ProofType.PICKUP ? 'Pickup' : 'Delivery'} proof already submitted`);
       }
-      // Pickup and delivery confirmations are only valid with a real photo
-      // (the magic-byte check runs in saveProofPhoto before anything is stored).
-      if (!photo) {
-        throw new BadRequestException('A photo is required for pickup and delivery proof');
+      // Delivery proof always needs a real photo. Pickup proof needs one only
+      // for invoice-required categories, where the photo is the purchase
+      // invoice; other categories may confirm pickup without a photo. The
+      // magic-byte check runs in saveProofPhoto before anything is stored.
+      const photoRequired =
+        type === ProofType.DELIVERY || requiresInvoicePhoto(order.category);
+      if (photoRequired && !photo) {
+        throw new BadRequestException(
+          type === ProofType.PICKUP
+            ? 'صورة الفاتورة مطلوبة'
+            : 'A photo is required for delivery proof',
+        );
       }
       let photoPath: string | null = null;
       if (photo) photoPath = (await saveProofPhoto(orderId, photo)).relativePath;
@@ -1039,7 +1054,7 @@ export class OrdersService {
       const order = await tx.order.findUnique({ where: { id: orderId } });
       if (!order) throw new NotFoundException('Order not found');
       if (order.captainId !== captainId) throw new ForbiddenException();
-      if (order.category !== ShipmentCategory.PURCHASES && order.category !== ShipmentCategory.FOOD) {
+      if (!requiresInvoicePhoto(order.category)) {
         throw new UnprocessableEntityException('Invoices are only available for purchases and food orders');
       }
       if (order.status !== OrderStatus.PICKED_UP && order.status !== OrderStatus.ON_THE_WAY) {
@@ -1451,6 +1466,69 @@ export class OrdersService {
         ? 'image/webp'
         : 'image/jpeg';
     return { path: resolved.path, mimeType };
+  }
+
+  /**
+   * The client-owner view of the pickup proof. For invoice-required
+   * categories this photo is the captain's purchase invoice, so it gets a
+   * dedicated owner-checked resource instead of exposing the full proof list
+   * (the captain and admins keep using the shared proofs endpoints).
+   */
+  async pickupProofForUser(orderId: string, user: { id: string; role: UserRole }) {
+    await this.assertClientOwnsOrder(orderId, user);
+    const proof = await this.prisma.orderProof.findFirst({
+      where: { orderId, type: ProofType.PICKUP },
+      select: {
+        id: true,
+        note: true,
+        capturedById: true,
+        photoPath: true,
+        createdAt: true,
+      },
+    });
+    if (!proof) throw new NotFoundException('Pickup proof not found');
+    return {
+      id: proof.id,
+      type: ProofType.PICKUP,
+      note: proof.note,
+      capturedById: proof.capturedById,
+      hasPhoto: !!proof.photoPath,
+      createdAt: proof.createdAt,
+    };
+  }
+
+  /** Streams the pickup proof photo to the client who owns the order. */
+  async pickupProofPhotoForUser(orderId: string, user: { id: string; role: UserRole }) {
+    await this.assertClientOwnsOrder(orderId, user);
+    const proof = await this.prisma.orderProof.findFirst({
+      where: { orderId, type: ProofType.PICKUP },
+      select: { photoPath: true },
+    });
+    const photoPath = proof?.photoPath ? toPosixPath(proof.photoPath) : '';
+    if (!photoPath.startsWith('proofs/')) {
+      throw new NotFoundException('Pickup photo not found');
+    }
+    const resolved = resolveUploadPath(photoPath);
+    if (!resolved || !existsSync(resolved.path)) {
+      throw new NotFoundException('Pickup photo is missing');
+    }
+    const mimeType = photoPath.endsWith('.png')
+      ? 'image/png'
+      : photoPath.endsWith('.webp')
+        ? 'image/webp'
+        : 'image/jpeg';
+    return { path: resolved.path, mimeType };
+  }
+
+  /** Screens that surface the invoice are for the client who owns the order. */
+  private async assertClientOwnsOrder(orderId: string, user: { id: string; role: UserRole }) {
+    if (user.role !== UserRole.CLIENT) throw new ForbiddenException();
+    const order = await this.prisma.order.findUnique({
+      where: { id: orderId },
+      select: { clientId: true },
+    });
+    if (!order) throw new NotFoundException('Order not found');
+    if (order.clientId !== user.id) throw new ForbiddenException();
   }
 
   /**
