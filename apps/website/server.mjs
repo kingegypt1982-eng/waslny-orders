@@ -4,7 +4,8 @@
    - Gzip for text assets, sensible cache headers, security headers
    - /robots.txt and /sitemap.xml are rewritten to the SITE_URL variable
    - Serves 404.html with a real 404 status code
-   - /qr.svg generates a dynamic QR code pointing to the download URL
+   - /qr.svg generates a dynamic QR code pointing to the tracked download link
+   - /public/app/download forwards to the API so each click is counted
    ========================================================================== */
 import http from 'node:http';
 import fs from 'node:fs';
@@ -402,6 +403,43 @@ const server = http.createServer(async (req, res) => {
     const url = req.url || '/';
     let pathname = url.split('?')[0];
 
+    // Public download entry used by the site buttons and the QR code. The API
+    // records an aggregate click and then redirects to the APK, so the visitor
+    // keeps a single canonical tracking URL. Without a configured API we fall
+    // back to the previous direct redirect.
+    if (pathname === '/public/app/download') {
+      const nonce = randomBytes(18).toString('base64');
+      securityHeaders(req, res, nonce);
+      const source = requestedDownloadSource(url);
+      if (API_BASE_URL) {
+        send(res, 302, {
+          'Location': `${API_BASE_URL}/public/app/download?source=${source}`,
+          'Cache-Control': 'no-store',
+          'Pragma': 'no-cache',
+          'Content-Length': '0',
+        }, '', headOnly);
+        logDownload(source, 'tracked');
+        log(req, res, pathname, started);
+        return;
+      }
+      const downloadUrl = await fetchDownloadUrl();
+      if (!downloadUrl) {
+        sendDownloadUnavailable(req, res, headOnly, nonce);
+        logDownload(source, 'unavailable');
+        log(req, res, pathname, started);
+        return;
+      }
+      send(res, 302, {
+        'Location': downloadUrl,
+        'Cache-Control': 'no-store',
+        'Pragma': 'no-cache',
+        'Content-Length': '0',
+      }, '', headOnly);
+      logDownload(source, 'redirect');
+      log(req, res, pathname, started);
+      return;
+    }
+
     if (pathname === '/download') {
       const nonce = randomBytes(18).toString('base64');
       securityHeaders(req, res, nonce);
@@ -445,7 +483,7 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       if (!qrSvgCache) {
-        qrSvgCache = await QRCode.toString(`${SITE_URL}/download?src=qr`, {
+        qrSvgCache = await QRCode.toString(`${SITE_URL}/public/app/download?source=qr`, {
           type: 'svg',
           errorCorrectionLevel: 'Q',
           margin: 2,
@@ -531,6 +569,18 @@ function downloadSource(requestUrl) {
   try {
     const source = (new URL(requestUrl, 'http://localhost').searchParams.get('src') || '').toLowerCase();
     return DOWNLOAD_SOURCES.has(source) ? source : 'other';
+  } catch {
+    return 'other';
+  }
+}
+
+/** Source allow-list for the tracking route; unknown values become `other`. */
+function requestedDownloadSource(requestUrl) {
+  try {
+    const source = (new URL(requestUrl, 'http://localhost').searchParams.get('source') || '').toLowerCase();
+    if (source === 'website' || source === 'qr' || source === 'update') return source;
+    if (source === 'site') return 'website';
+    return 'other';
   } catch {
     return 'other';
   }

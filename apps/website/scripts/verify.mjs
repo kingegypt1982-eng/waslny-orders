@@ -481,6 +481,26 @@ async function runHttpTests() {
     if (!redirect.headers['strict-transport-security']) errors.push('HTTPS proxy request is missing HSTS');
     assertSecurityHeaders(redirect, '/download 302');
 
+    // The buttons and QR point at the tracked route, which forwards to the API
+    // so a click is counted before the APK redirect.
+    const tracked = await request(website.port, '/public/app/download?source=website');
+    if (tracked.status !== 302 || tracked.headers.location !== `${mock.url}/public/app/download?source=website`) {
+      errors.push('/public/app/download did not forward to the API tracking endpoint');
+    }
+    if (tracked.headers['cache-control'] !== 'no-store') errors.push('tracked download redirect is not no-store');
+    assertSecurityHeaders(tracked, '/public/app/download 302');
+    const trackedQr = await request(website.port, '/public/app/download?source=qr');
+    if (!String(trackedQr.headers.location).endsWith('/public/app/download?source=qr')) {
+      errors.push('/public/app/download?source=qr lost the QR source');
+    }
+    const trackedUnknown = await request(website.port, '/public/app/download?source=spam');
+    if (!String(trackedUnknown.headers.location).endsWith('/public/app/download?source=other')) {
+      errors.push('/public/app/download must map an unknown source to other');
+    }
+    if (!homePlain.body.includes('href="/public/app/download?source=website"')) {
+      errors.push('download buttons do not use the tracked endpoint');
+    }
+
     const notFound = await request(website.port, '/no-such-page');
     if (notFound.status !== 404 || !notFound.body.includes('class="error-page"')) errors.push('unknown path did not serve 404.html with 404 status');
     assertSecurityHeaders(notFound, '404');
