@@ -13,6 +13,7 @@ import SupportPage from './SupportPage'
 import SiteSettingsPage from './SiteSettingsPage'
 import SiteLeadsPage from './SiteLeadsPage'
 import NotificationsBell from './NotificationsBell'
+import AppDownloadsCard, { type AppDownloadStats } from './AppDownloadsCard'
 import { API_BASE_URL } from './api-config'
 import {
   buildPricingPayload,
@@ -216,6 +217,7 @@ function RevenueChart({ data }: { data?: { date: string; day: string; revenue: n
 function Overview() {
   const dashboard = useData<DashboardData>('dashboard', '/admin/dashboard')
   const orders = useData<Order[]>('orders', '/admin/orders')
+  const downloads = useData<AppDownloadStats>('app-downloads', '/admin/app-update/downloads')
   const data = dashboard.data
   const rows = orders.data ?? []
   const today = TODAY_LABEL
@@ -223,6 +225,7 @@ function Overview() {
     <QueryError error={dashboard.error} retry={dashboard.refetch} />
     <QueryError error={orders.error} retry={orders.refetch} />
     <section className="metric-grid"><Metric label="Gross delivery value" value={money(data?.revenue ?? 0)} icon={CircleDollarSign} /><Metric label="Orders in progress" value={String(data?.openOrders ?? 0)} icon={ClipboardList} tone="blue" /><Metric label="Active captains" value={String(data?.captains ?? 0)} icon={Bike} tone="orange" /><Metric label="Registered clients" value={String(data?.clients ?? 0)} icon={Users} tone="rose" /></section>
+    <AppDownloadsCard data={downloads.data} error={downloads.error} onRetry={downloads.refetch} />
     <section className="overview-grid"><article className="panel activity-panel"><div className="panel-heading"><div><div className="panel-kicker">PERFORMANCE</div><h2>Delivery activity</h2></div></div><RevenueChart data={data?.weeklyRevenue} /></article>
       <article className="panel attention-panel"><div className="panel-heading"><div><div className="panel-kicker">NEEDS ATTENTION</div><h2>On your radar</h2></div><span className="attention-count">{data?.pendingCaptains ?? 0}</span></div><div className="attention-list"><Link to="/captains" className="attention-item"><span className="attention-icon attention-amber"><ShieldCheck size={17} /></span><span><strong>Captain applications</strong><small>{data?.pendingCaptains ?? 0} waiting for review</small></span><ArrowRight size={16} /></Link></div><div className="attention-footer"><span><i /> Pending applications show up here from live data</span></div></article></section>
     <section className="panel table-panel"><div className="panel-heading table-heading"><div><div className="panel-kicker">LIVE OPERATIONS</div><h2>Recent orders</h2></div><Link to="/orders" className="text-link">View all orders <ArrowRight size={15} /></Link></div>{orders.error ? null : rows.length === 0 ? <div className="empty-inline">{orders.isPending ? 'Loading…' : 'No orders yet.'}</div> : <OrdersTable rows={rows.slice(0, 5)} />}</section><div className="dashboard-foot"><span><i /> {dashboard.isPending ? 'Loading…' : dashboard.error ? 'Stats unavailable' : 'Updated just now'}</span><span>Delivery commission earned <strong>{money(data?.commission ?? 0)}</strong> this month</span></div>
