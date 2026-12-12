@@ -14,6 +14,7 @@ import '../core/json_utils.dart';
 import '../core/location_service.dart';
 import '../core/map_diagnostics.dart';
 import '../core/map_geo.dart';
+import '../core/order_constants.dart';
 import '../core/routing_service.dart';
 import '../core/texts.dart';
 import '../core/url_opener.dart';
@@ -38,16 +39,36 @@ class TripProofPhoto {
 
 typedef TripProofPicker = Future<TripProofPhoto?> Function();
 
+/// Recovers a capture the OS kept after killing the app while the camera was
+/// open (documented `retrieveLostData` flow in the image_picker package).
+Future<TripProofPhoto?> _retrieveLostProof(ImagePicker picker) async {
+  try {
+    final lost = await picker.retrieveLostData();
+    final file = lost.file;
+    if (file == null) return null;
+    return TripProofPhoto(await file.readAsBytes(), file.name);
+  } catch (_) {
+    // retrieveLostData is Android-only; never block a camera pick elsewhere.
+    return null;
+  }
+}
+
 /// Injectable so widget tests can exercise the proof flow without a camera.
 final tripProofPickerProvider = Provider<TripProofPicker>((ref) {
   return () async {
-    final image = await ImagePicker().pickImage(
+    final picker = ImagePicker();
+    // The previous attempt may have been interrupted by the OS reclaiming the
+    // app during capture; recover that file before reopening the camera.
+    final recovered = await _retrieveLostProof(picker);
+    if (recovered != null) return recovered;
+    final image = await picker.pickImage(
       source: ImageSource.camera,
       maxWidth: 1600,
       imageQuality: 85,
     );
-    if (image == null) return null;
-    return TripProofPhoto(await image.readAsBytes(), image.name);
+    if (image != null) return TripProofPhoto(await image.readAsBytes(), image.name);
+    // The camera may have completed in a process that was killed afterwards.
+    return _retrieveLostProof(picker);
   };
 });
 
@@ -177,6 +198,11 @@ class _CaptainTripScreenState extends ConsumerState<CaptainTripScreen>
   }
 
   String get _status => _order['status'] as String? ?? '';
+
+  /// Purchase categories must upload the invoice photo; the rest may confirm
+  /// pickup without a photo.
+  bool get _requiresInvoice =>
+      requiresInvoicePhoto(_order['category']?.toString());
 
   Future<void> _load({bool silent = false}) async {
     final api = ref.read(apiClientProvider);
@@ -472,9 +498,11 @@ class _CaptainTripScreenState extends ConsumerState<CaptainTripScreen>
 
   Future<void> _startDelivery() => _run(_startDeliveryRequest);
 
-  Future<void> _uploadProof(String type, String label) async {
+  /// Returns false when the captain cancelled the picker, so a pickup attempt
+  /// never advances the trip without the photo the server requires.
+  Future<bool> _uploadProof(String type, String label) async {
     final photo = await ref.read(tripProofPickerProvider)();
-    if (photo == null) return;
+    if (photo == null) return false;
     await ref
         .read(apiClientProvider)
         .uploadFile(
@@ -484,13 +512,35 @@ class _CaptainTripScreenState extends ConsumerState<CaptainTripScreen>
           field: 'photo',
         );
     if (mounted) _toast(label);
+    return true;
   }
 
   Future<void> _submitPickupProof() => _run(() async {
-    await _uploadProof('pickup', 'تم تأكيد استلام الشحنة');
+    final uploaded = await _uploadProof('pickup', 'تم تأكيد استلام الشحنة');
+    if (!uploaded) return;
     if (mounted) {
       setState(() => _showingPickupProof = false);
     }
+    await _autoStartDelivery();
+  });
+
+  /// Non-invoice categories may skip the optional pickup photo: the plain
+  /// PATCH is allowed by the server for those categories only.
+  Future<void> _continueWithoutPickupPhoto() => _run(() async {
+    await ref
+        .read(apiClientProvider)
+        .patch(
+          '/orders/${widget.orderId}/status',
+          data: {'status': 'PICKED_UP'},
+        );
+    if (mounted) {
+      setState(() => _showingPickupProof = false);
+      _toast('تم تأكيد الاستلام بدون صورة');
+    }
+    await _autoStartDelivery();
+  });
+
+  Future<void> _autoStartDelivery() async {
     try {
       await _startDeliveryRequest();
     } catch (_) {
@@ -500,10 +550,11 @@ class _CaptainTripScreenState extends ConsumerState<CaptainTripScreen>
         _toast('تعذر بدء التوصيل تلقائيًا، اضغط «ابدأ التوصيل».');
       }
     }
-  });
+  }
 
-  Future<void> _submitDeliveryProof() =>
-      _run(() => _uploadProof('delivery', 'تم تأكيد تسليم الشحنة'));
+  Future<void> _submitDeliveryProof() => _run(() async {
+    await _uploadProof('delivery', 'تم تأكيد تسليم الشحنة');
+  });
 
   Future<void> _loadRating() async {
     try {
@@ -865,7 +916,11 @@ class _CaptainTripScreenState extends ConsumerState<CaptainTripScreen>
 
   String _bannerInstruction() {
     if (_status == 'CANCELLED') return 'تم إلغاء الطلب';
-    if (_showingPickupProof) return 'ارفع صورة الشحنة لبدء التوصيل';
+    if (_showingPickupProof) {
+      return _requiresInvoice
+          ? 'ارفع صورة الفاتورة لبدء التوصيل'
+          : 'ارفع صورة الاستلام أو تابع بدون صورة';
+    }
     switch (_status) {
       case 'ACCEPTED':
         return 'توجّه إلى موقع الاستلام';
@@ -1210,10 +1265,28 @@ class _CaptainTripScreenState extends ConsumerState<CaptainTripScreen>
         if (_showingPickupProof) ...[
           _stageAddress(pickup: true),
           const SizedBox(height: 8),
-          const Text(
-            'ارفع صورة واضحة للشحنة قبل بدء التوصيل.',
-            style: TextStyle(color: _muted, fontSize: 12.5),
+          Text(
+            _requiresInvoice
+                ? 'صورة الفاتورة مطلوبة'
+                : 'صورة الاستلام اختيارية لهذه الفئة. يمكنك رفع صورة أو المتابعة بدون صورة.',
+            key: ValueKey(
+              _requiresInvoice
+                  ? 'pickup-invoice-required-message'
+                  : 'pickup-photo-optional-message',
+            ),
+            style: TextStyle(
+              color: _requiresInvoice ? _text : _muted,
+              fontSize: 12.5,
+              fontWeight: _requiresInvoice ? FontWeight.w800 : FontWeight.w400,
+            ),
           ),
+          if (_requiresInvoice) ...[
+            const SizedBox(height: 4),
+            const Text(
+              'التقط صورة فاتورة الشراء لإتمام استلام الطلب.',
+              style: TextStyle(color: _muted, fontSize: 12),
+            ),
+          ],
         ] else if (_status == 'ACCEPTED' ||
             _status == 'ARRIVED_AT_PICKUP' ||
             _status == 'PICKED_UP') ...[
@@ -1230,6 +1303,26 @@ class _CaptainTripScreenState extends ConsumerState<CaptainTripScreen>
         if (action != null) ...[
           const SizedBox(height: 14),
           _primaryAction(action, _busy ? null : _performAction),
+        ],
+        if (_showingPickupProof && !_requiresInvoice) ...[
+          const SizedBox(height: 10),
+          OutlinedButton.icon(
+            key: const ValueKey('continue-without-pickup-photo'),
+            onPressed: _busy ? null : _continueWithoutPickupPhoto,
+            style: OutlinedButton.styleFrom(
+              foregroundColor: _muted,
+              side: const BorderSide(color: _line),
+              minimumSize: const Size.fromHeight(48),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
+            ),
+            icon: const Icon(Icons.skip_next_rounded, size: 18),
+            label: const Text(
+              'متابعة بدون صورة',
+              style: TextStyle(fontWeight: FontWeight.w800),
+            ),
+          ),
         ],
         if (_status == 'ACCEPTED') ...[
           const SizedBox(height: 10),
@@ -1309,7 +1402,11 @@ class _CaptainTripScreenState extends ConsumerState<CaptainTripScreen>
   /// accepted — before that the captain has no recipient to contact.
 
   String? _actionLabel() {
-    if (_showingPickupProof) return 'تصوير ورفع صورة الاستلام';
+    if (_showingPickupProof) {
+      return _requiresInvoice
+          ? 'تصوير ورفع صورة الفاتورة'
+          : 'تصوير ورفع صورة الاستلام';
+    }
     switch (_status) {
       case 'ACCEPTED':
         return 'وصلت';
