@@ -60,6 +60,89 @@ void main() {
     },
   );
 
+  testWidgets('purchase categories require the invoice photo', (tester) async {
+    final api = _FakeTripApi(
+      await _preferences(),
+      _order('ARRIVED_AT_PICKUP', category: 'PURCHASES'),
+    );
+    await _pumpTrip(tester, api, proof: _fakeProof());
+
+    await tester.tap(find.byKey(const ValueKey('trip-primary-action')));
+    await tester.pump();
+
+    expect(
+      find.byKey(const ValueKey('pickup-invoice-required-message')),
+      findsOneWidget,
+    );
+    expect(find.text('صورة الفاتورة مطلوبة'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('continue-without-pickup-photo')),
+      findsNothing,
+    );
+    expect(find.text('تصوير ورفع صورة الفاتورة'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('trip-primary-action')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(api.uploadPaths, ['/orders/o1/proof/pickup']);
+  });
+
+  testWidgets('non-invoice categories can continue without a pickup photo', (
+    tester,
+  ) async {
+    final api = _FakeTripApi(await _preferences(), _order('ARRIVED_AT_PICKUP'));
+    await _pumpTrip(tester, api, proof: _fakeProof());
+
+    await tester.tap(find.byKey(const ValueKey('trip-primary-action')));
+    await tester.pump();
+
+    expect(
+      find.byKey(const ValueKey('pickup-photo-optional-message')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('continue-without-pickup-photo')),
+      findsOneWidget,
+    );
+
+    await tester.tap(
+      find.byKey(const ValueKey('continue-without-pickup-photo')),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(api.uploadPaths, isEmpty);
+    expect(
+      api.patchCalls.map((call) => call['status']),
+      containsAll(<String>['PICKED_UP', 'ON_THE_WAY']),
+    );
+    expect(find.text('التوجه لموقع التسليم'), findsOneWidget);
+  });
+
+  testWidgets('cancelling the invoice camera never advances the trip', (
+    tester,
+  ) async {
+    final api = _FakeTripApi(
+      await _preferences(),
+      _order('ARRIVED_AT_PICKUP', category: 'PURCHASES'),
+    );
+    await _pumpTrip(tester, api, picker: () async => null);
+
+    await tester.tap(find.byKey(const ValueKey('trip-primary-action')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('trip-primary-action')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(api.uploadPaths, isEmpty);
+    expect(api.patchCalls, isEmpty);
+    expect(
+      find.byKey(const ValueKey('pickup-invoice-required-message')),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('failed automatic start leaves a retryable picked-up stage', (
     tester,
   ) async {
@@ -385,11 +468,11 @@ Future<SharedPreferences> _preferences() async {
 TripProofPhoto _fakeProof() =>
     TripProofPhoto(Uint8List.fromList(const [1, 2, 3]), 'proof.jpg');
 
-Map<String, dynamic> _order(String status) => {
+Map<String, dynamic> _order(String status, {String category = 'PACKAGE'}) => {
   'id': 'o1',
   'reference': 'DEMO-1',
   'status': status,
-  'category': 'PACKAGE',
+  'category': category,
   // Prisma Decimal columns arrive as JSON strings.
   'price': '39.44',
   'commission': '3.94',
@@ -410,6 +493,7 @@ Future<void> _pumpTrip(
   LocationService? locationService,
   UrlOpener? urlOpener,
   TripProofPhoto? proof,
+  TripProofPicker? picker,
   GoRouter? router,
 }) async {
   tester.view.physicalSize = const Size(800, 1600);
@@ -433,7 +517,9 @@ Future<void> _pumpTrip(
   if (urlOpener != null) {
     overrides.add(urlOpenerProvider.overrideWithValue(urlOpener));
   }
-  if (proof != null) {
+  if (picker != null) {
+    overrides.add(tripProofPickerProvider.overrideWithValue(picker));
+  } else if (proof != null) {
     overrides.add(tripProofPickerProvider.overrideWithValue(() async => proof));
   }
   await tester.pumpWidget(

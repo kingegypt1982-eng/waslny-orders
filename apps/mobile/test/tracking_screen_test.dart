@@ -48,6 +48,78 @@ void main() {
     );
   });
 
+  testWidgets('client sees and opens the captain invoice for purchase orders', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final api = _TrackingApiClient(await _preferences())
+      ..order['status'] = 'PICKED_UP'
+      ..order['category'] = 'PURCHASES'
+      ..pickupProof = {
+        'id': 'proof-1',
+        'type': 'PICKUP',
+        'hasPhoto': true,
+      };
+    await _pumpTracking(tester, api);
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(api.getPaths, contains('/orders/order-1/proof/pickup'));
+    expect(find.byKey(const ValueKey('pickup-invoice-card')), findsOneWidget);
+    expect(find.text('فاتورة المندوب'), findsOneWidget);
+
+    final thumbnail = find.byKey(const ValueKey('pickup-invoice-thumbnail'));
+    await tester.ensureVisible(thumbnail);
+    await tester.pump();
+    await tester.tap(thumbnail);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(
+      find.byKey(const ValueKey('pickup-invoice-fullscreen-image')),
+      findsOneWidget,
+    );
+    expect(find.text('فاتورة المندوب'), findsNWidgets(2));
+
+    await tester.tap(find.byKey(const ValueKey('pickup-invoice-close')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(
+      find.byKey(const ValueKey('pickup-invoice-fullscreen-image')),
+      findsNothing,
+    );
+  });
+
+  testWidgets('non-purchase orders never label the pickup photo as invoice', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final api = _TrackingApiClient(await _preferences())
+      ..order['status'] = 'PICKED_UP'
+      ..order['category'] = 'PACKAGE'
+      ..pickupProof = {
+        'id': 'proof-1',
+        'type': 'PICKUP',
+        'hasPhoto': true,
+      };
+    await _pumpTracking(tester, api);
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(
+      api.getPaths.where((path) => path.endsWith('/proof/pickup')),
+      isEmpty,
+    );
+    expect(find.byKey(const ValueKey('pickup-invoice-card')), findsNothing);
+    expect(find.text('فاتورة المندوب'), findsNothing);
+  });
+
   testWidgets('accepted order shows real captain data and contact action', (
     tester,
   ) async {
@@ -731,6 +803,7 @@ class _TrackingApiClient extends ApiClient {
   Map<String, dynamic>? liveLocation;
   bool locationError = false;
   Map<String, dynamic>? savedRating;
+  Map<String, dynamic>? pickupProof;
   Completer<Map<String, dynamic>>? cancelCompleter;
   Completer<Map<String, dynamic>>? ratingCompleter;
   bool ratingConflict = false;
@@ -771,6 +844,20 @@ class _TrackingApiClient extends ApiClient {
       return savedRating == null
           ? <String, dynamic>{}
           : Map<String, dynamic>.from(savedRating!);
+    }
+    if (path.endsWith('/proof/pickup')) {
+      if (pickupProof == null) {
+        final request = RequestOptions(path: path);
+        throw DioException(
+          requestOptions: request,
+          response: Response(
+            requestOptions: request,
+            statusCode: 404,
+            data: {'message': 'Pickup proof not found'},
+          ),
+        );
+      }
+      return Map<String, dynamic>.from(pickupProof!);
     }
     return Map<String, dynamic>.from(order);
   }

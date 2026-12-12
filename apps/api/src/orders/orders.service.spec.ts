@@ -80,6 +80,7 @@ describe('OrdersService wallet rules', () => {
     clientId: 'client1',
     captainId: 'cap1',
     status: 'ACCEPTED',
+    category: ShipmentCategory.PURCHASES,
     commission: 15,
   };
 
@@ -657,6 +658,26 @@ describe('OrdersService wallet rules', () => {
     expect(tx.order.update).not.toHaveBeenCalled();
   });
 
+  it('allows a plain pickup confirmation for categories without an invoice', async () => {
+    const packageArrived = {
+      ...acceptedOrder,
+      status: 'ARRIVED_AT_PICKUP',
+      category: ShipmentCategory.PACKAGE,
+    };
+    tx.order.findUnique.mockResolvedValue(packageArrived);
+    tx.order.update.mockImplementation(async ({ data }: any) => ({ ...packageArrived, ...data }));
+
+    await service.transition('o1', 'cap1', 'PICKED_UP' as any);
+
+    expect(tx.order.update).toHaveBeenCalledWith({
+      where: { id: 'o1' },
+      data: expect.objectContaining({ status: 'PICKED_UP' }),
+    });
+    expect(tx.orderEvent.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ fromStatus: 'ARRIVED_AT_PICKUP', toStatus: 'PICKED_UP' }),
+    });
+  });
+
   it('records an event on client cancellation', async () => {
     tx.order.findUnique.mockResolvedValue({ ...acceptedOrder });
     tx.order.update.mockResolvedValue({ ...acceptedOrder, status: 'CANCELLED' });
@@ -981,6 +1002,44 @@ describe('OrdersService wallet rules', () => {
     expect(tx.order.update).not.toHaveBeenCalled();
   });
 
+  it('allows pickup proof without a photo for a non-invoice category', async () => {
+    const packageArrived = { ...arrivedOrder, category: ShipmentCategory.PACKAGE };
+    tx.order.findUnique.mockResolvedValue(packageArrived);
+    tx.orderProof.findFirst.mockResolvedValue(null);
+    tx.orderProof.create.mockImplementation(async ({ data }: any) => ({ id: 'p1', ...data }));
+    tx.order.update.mockImplementation(async ({ data }: any) => ({ ...packageArrived, ...data }));
+
+    const updated = await service.submitPickupProof('o1', 'cap1');
+
+    expect(updated.status).toBe('PICKED_UP');
+    expect(tx.orderProof.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ type: 'PICKUP', photoPath: null }),
+    });
+    expect(tx.order.update).toHaveBeenCalledWith({
+      where: { id: 'o1' },
+      data: expect.objectContaining({ status: 'PICKED_UP' }),
+    });
+  });
+
+  it('still accepts a pickup photo for non-invoice categories (1.0.5 clients)', async () => {
+    const packageArrived = { ...arrivedOrder, category: ShipmentCategory.PACKAGE };
+    tx.order.findUnique.mockResolvedValue(packageArrived);
+    tx.orderProof.findFirst.mockResolvedValue(null);
+    jest.spyOn(proofUpload, 'saveProofPhoto').mockResolvedValue({
+      relativePath: 'proofs/o1/x.jpg',
+      mimeType: 'image/jpeg',
+    });
+    tx.orderProof.create.mockImplementation(async ({ data }: any) => ({ id: 'p1', ...data }));
+    tx.order.update.mockImplementation(async ({ data }: any) => ({ ...packageArrived, ...data }));
+
+    await service.submitPickupProof('o1', 'cap1', pngPhoto);
+
+    expect(proofUpload.saveProofPhoto).toHaveBeenCalled();
+    expect(tx.orderProof.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ type: 'PICKUP', photoPath: 'proofs/o1/x.jpg' }),
+    });
+  });
+
   it('rejects delivery proof in the wrong state or by a stranger captain', async () => {
     tx.order.findUnique.mockResolvedValue({ ...acceptedOrder, status: 'PICKED_UP' });
     tx.orderProof.findFirst.mockResolvedValue(null);
@@ -1029,6 +1088,53 @@ describe('OrdersService wallet rules', () => {
     await expect(service.proofsForUser('o1', { id: 'stranger', role: 'CLIENT' as any })).rejects.toBeInstanceOf(
       ForbiddenException,
     );
+  });
+
+  it('serves the pickup invoice proof to the owning client only', async () => {
+    prisma.order.findUnique.mockResolvedValue({ id: 'o1', clientId: 'client1' });
+    prisma.orderProof.findFirst.mockResolvedValue({
+      id: 'p1',
+      note: 'Invoice',
+      capturedById: 'cap1',
+      photoPath: 'proofs/o1/x.jpg',
+      createdAt: new Date(),
+    });
+
+    const proof = await service.pickupProofForUser('o1', { id: 'client1', role: UserRole.CLIENT });
+    expect(proof).toMatchObject({ id: 'p1', type: 'PICKUP', hasPhoto: true });
+    expect(proof).not.toHaveProperty('photoPath');
+
+    await expect(
+      service.pickupProofForUser('o1', { id: 'stranger', role: UserRole.CLIENT }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(
+      service.pickupProofForUser('o1', { id: 'cap1', role: UserRole.CAPTAIN }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('streams the pickup invoice photo to the owning client only', async () => {
+    prisma.order.findUnique.mockResolvedValue({ id: 'o1', clientId: 'client1' });
+    prisma.orderProof.findFirst.mockResolvedValue({ photoPath: 'proofs/o1/inv.png' });
+    jest.spyOn(fs, 'existsSync').mockReturnValue(true);
+
+    const file = await service.pickupProofPhotoForUser('o1', {
+      id: 'client1',
+      role: UserRole.CLIENT,
+    });
+    expect(file.mimeType).toBe('image/png');
+    expect(file.path.endsWith('inv.png')).toBe(true);
+
+    await expect(
+      service.pickupProofPhotoForUser('o1', { id: 'stranger', role: UserRole.CLIENT }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(
+      service.pickupProofPhotoForUser('o1', { id: 'cap1', role: UserRole.CAPTAIN }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+
+    prisma.orderProof.findFirst.mockResolvedValue(null);
+    await expect(
+      service.pickupProofPhotoForUser('o1', { id: 'client1', role: UserRole.CLIENT }),
+    ).rejects.toBeInstanceOf(NotFoundException);
   });
 
   it('streams proof photos to authorized parties only', async () => {
