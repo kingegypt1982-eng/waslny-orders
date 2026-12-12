@@ -5,12 +5,13 @@ import {
   ServiceUnavailableException,
   UnprocessableEntityException,
 } from '@nestjs/common';
-import * as fs from 'fs';
+import { Readable } from 'stream';
 import { NotificationsService } from '../notifications/notifications.service';
 import { OrderEventsService } from '../order-events/order-events.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { AdminService } from './admin.service';
 import { ChatService } from '../firebase/chat.service';
+import { PROOF_FILE_UNAVAILABLE_MESSAGE } from '../storage/object-storage';
 
 describe('AdminService', () => {
   const tx = {
@@ -46,6 +47,7 @@ describe('AdminService', () => {
 
   const crypto = { decrypt: jest.fn(), encrypt: jest.fn(), hash: jest.fn(), last4: jest.fn() };
   const storage = { get: jest.fn(), list: jest.fn() };
+  const proofStorage = { get: jest.fn(), put: jest.fn(), delete: jest.fn(), exists: jest.fn(), list: jest.fn() };
   const fcm = { notifyUser: jest.fn().mockResolvedValue(undefined) };
   const service = new AdminService(
     prisma as unknown as PrismaService,
@@ -55,6 +57,7 @@ describe('AdminService', () => {
     crypto as any,
     storage as any,
     fcm as any,
+    proofStorage as any,
   );
 
   beforeEach(() => {
@@ -66,6 +69,11 @@ describe('AdminService', () => {
       key: 'captains/u1/a.jpg',
     });
     storage.list.mockResolvedValue([]);
+    proofStorage.get.mockResolvedValue({
+      stream: Readable.from(['photo']),
+      contentType: 'image/jpeg',
+      key: 'orders/o1/invoice/inv.jpg',
+    });
   });
 
   it('returns dashboard stats with totals, revenue and commission', async () => {
@@ -535,13 +543,38 @@ describe('AdminService', () => {
       });
     });
 
-    it('serves invoice photos stored with Windows separators', async () => {
-      prisma.purchaseInvoice.findUnique.mockResolvedValue({ photoPath: 'proofs\\o1\\inv.png' });
-      jest.spyOn(fs, 'existsSync').mockReturnValue(true);
+    it('serves invoice photos stored with Windows separators from proof storage', async () => {
+      prisma.purchaseInvoice.findUnique.mockResolvedValue({ photoPath: 'orders\\o1\\invoice\\inv.png' });
+      const stream = Readable.from(['png']);
+      proofStorage.get.mockResolvedValue({ stream, contentType: 'image/png', key: 'orders/o1/invoice/inv.png' });
 
       const file = await service.orderInvoicePhoto('o1');
 
-      expect(file.mimeType).toBe('image/png');
+      expect(file.contentType).toBe('image/png');
+      expect(file.stream).toBe(stream);
+      expect(proofStorage.get).toHaveBeenCalledWith('orders/o1/invoice/inv.png');
+    });
+
+    it('returns 404 for legacy or missing invoice photos without crashing', async () => {
+      prisma.purchaseInvoice.findUnique.mockResolvedValue({ photoPath: 'proofs/o1/private.png' });
+
+      await expect(service.orderInvoicePhoto('o1')).rejects.toMatchObject({
+        response: { message: PROOF_FILE_UNAVAILABLE_MESSAGE },
+      });
+      expect(proofStorage.get).not.toHaveBeenCalled();
+
+      prisma.purchaseInvoice.findUnique.mockResolvedValue({ photoPath: 'orders/o1/invoice/gone.png' });
+      proofStorage.get.mockResolvedValue(null);
+      await expect(service.orderInvoicePhoto('o1')).rejects.toMatchObject({
+        response: { message: PROOF_FILE_UNAVAILABLE_MESSAGE },
+      });
+    });
+
+    it('propagates the 503 when proof storage is not configured', async () => {
+      prisma.purchaseInvoice.findUnique.mockResolvedValue({ photoPath: 'orders/o1/invoice/inv.png' });
+      proofStorage.get.mockRejectedValue(new ServiceUnavailableException('proof storage unavailable'));
+
+      await expect(service.orderInvoicePhoto('o1')).rejects.toBeInstanceOf(ServiceUnavailableException);
     });
   });
 

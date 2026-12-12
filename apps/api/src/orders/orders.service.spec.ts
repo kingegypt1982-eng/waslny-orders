@@ -1,6 +1,6 @@
-import { BadRequestException, ConflictException, ForbiddenException, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, NotFoundException, ServiceUnavailableException, UnprocessableEntityException } from '@nestjs/common';
 import { OrderStatus, PolicyAcknowledgementType, PurchaseInvoiceStatus, ShipmentCategory, UserRole } from '@prisma/client';
-import * as fs from 'fs';
+import { Readable } from 'stream';
 import { NotificationsService } from '../notifications/notifications.service';
 import { OrderEventsService } from '../order-events/order-events.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -8,7 +8,7 @@ import { RedisService } from '../redis/redis.module';
 import { OrdersService } from './orders.service';
 import { DEFAULT_ORDER_AUTO_COMPLETE_MINUTES, resolveOrderAutoCompleteMinutes } from './orders.constants';
 import { ChatService } from '../firebase/chat.service';
-import * as proofUpload from './proof-upload';
+import { PROOF_FILE_UNAVAILABLE_MESSAGE } from '../storage/object-storage';
 
 describe('OrdersService wallet rules', () => {
   const tx = {
@@ -51,6 +51,7 @@ describe('OrdersService wallet rules', () => {
   };
   const orderEvents = new OrderEventsService(prisma as unknown as PrismaService);
   const storage = { get: jest.fn(), put: jest.fn(), delete: jest.fn(), exists: jest.fn(), list: jest.fn() };
+  const proofStorage = { get: jest.fn(), put: jest.fn(), delete: jest.fn(), exists: jest.fn(), list: jest.fn() };
 
   const service = new OrdersService(
     prisma as unknown as PrismaService,
@@ -61,6 +62,7 @@ describe('OrdersService wallet rules', () => {
     chat as any,
     fcm as any,
     storage as any,
+    proofStorage as any,
   );
 
   beforeEach(() => {
@@ -931,14 +933,24 @@ describe('OrdersService wallet rules', () => {
   it('submits pickup proof and moves to PICKED_UP', async () => {
     tx.order.findUnique.mockResolvedValue({ ...arrivedOrder });
     tx.orderProof.findFirst.mockResolvedValue(null);
-    jest.spyOn(proofUpload, 'saveProofPhoto').mockResolvedValue({ relativePath: 'proofs/o1/x.jpg', mimeType: 'image/jpeg' });
+    proofStorage.put.mockResolvedValue(undefined);
     tx.orderProof.create.mockImplementation(async ({ data }: any) => ({ id: 'p1', ...data }));
     tx.order.update.mockImplementation(async ({ data }: any) => ({ ...arrivedOrder, ...data }));
 
     await service.submitPickupProof('o1', 'cap1', pngPhoto, 'Box handed over');
 
+    expect(proofStorage.put).toHaveBeenCalledWith(
+      expect.stringMatching(/^orders\/o1\/pickup\/[0-9a-f-]{36}\.png$/),
+      pngPhoto.buffer,
+      'image/png',
+    );
     expect(tx.orderProof.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({ orderId: 'o1', type: 'PICKUP', photoPath: 'proofs/o1/x.jpg', capturedById: 'cap1' }),
+      data: expect.objectContaining({
+        orderId: 'o1',
+        type: 'PICKUP',
+        photoPath: expect.stringMatching(/^orders\/o1\/pickup\/.+\.png$/),
+        capturedById: 'cap1',
+      }),
     });
     expect(tx.order.update).toHaveBeenCalledWith({
       where: { id: 'o1' },
@@ -971,14 +983,24 @@ describe('OrdersService wallet rules', () => {
   it('submits delivery proof with a photo and moves to DELIVERED (1.0.5 clients)', async () => {
     tx.order.findUnique.mockResolvedValue({ ...onTheWayOrder });
     tx.orderProof.findFirst.mockResolvedValue(null);
-    jest.spyOn(proofUpload, 'saveProofPhoto').mockResolvedValue({ relativePath: 'proofs/o1/x.jpg', mimeType: 'image/jpeg' });
+    proofStorage.put.mockResolvedValue(undefined);
     tx.orderProof.create.mockImplementation(async ({ data }: any) => ({ id: 'p2', ...data }));
     tx.order.update.mockImplementation(async ({ data }: any) => ({ ...onTheWayOrder, ...data }));
 
     await service.submitDeliveryProof('o1', 'cap1', pngPhoto);
 
+    expect(proofStorage.put).toHaveBeenCalledWith(
+      expect.stringMatching(/^orders\/o1\/delivery\/[0-9a-f-]{36}\.png$/),
+      pngPhoto.buffer,
+      'image/png',
+    );
     expect(tx.orderProof.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({ orderId: 'o1', type: 'DELIVERY', photoPath: 'proofs/o1/x.jpg', capturedById: 'cap1' }),
+      data: expect.objectContaining({
+        orderId: 'o1',
+        type: 'DELIVERY',
+        photoPath: expect.stringMatching(/^orders\/o1\/delivery\/.+\.png$/),
+        capturedById: 'cap1',
+      }),
     });
     expect(tx.order.update).toHaveBeenCalledWith({
       where: { id: 'o1' },
@@ -1003,7 +1025,7 @@ describe('OrdersService wallet rules', () => {
     const updated = await service.submitDeliveryProof('o1', 'cap1');
 
     expect(updated.status).toBe('DELIVERED');
-    expect(proofUpload.saveProofPhoto).not.toHaveBeenCalled();
+    expect(proofStorage.put).not.toHaveBeenCalled();
     expect(tx.orderProof.create).toHaveBeenCalledWith({
       data: expect.objectContaining({ orderId: 'o1', type: 'DELIVERY', photoPath: null, capturedById: 'cap1' }),
     });
@@ -1060,18 +1082,18 @@ describe('OrdersService wallet rules', () => {
     const packageArrived = { ...arrivedOrder, category: ShipmentCategory.PACKAGE };
     tx.order.findUnique.mockResolvedValue(packageArrived);
     tx.orderProof.findFirst.mockResolvedValue(null);
-    jest.spyOn(proofUpload, 'saveProofPhoto').mockResolvedValue({
-      relativePath: 'proofs/o1/x.jpg',
-      mimeType: 'image/jpeg',
-    });
+    proofStorage.put.mockResolvedValue(undefined);
     tx.orderProof.create.mockImplementation(async ({ data }: any) => ({ id: 'p1', ...data }));
     tx.order.update.mockImplementation(async ({ data }: any) => ({ ...packageArrived, ...data }));
 
     await service.submitPickupProof('o1', 'cap1', pngPhoto);
 
-    expect(proofUpload.saveProofPhoto).toHaveBeenCalled();
+    expect(proofStorage.put).toHaveBeenCalled();
     expect(tx.orderProof.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({ type: 'PICKUP', photoPath: 'proofs/o1/x.jpg' }),
+      data: expect.objectContaining({
+        type: 'PICKUP',
+        photoPath: expect.stringMatching(/^orders\/o1\/pickup\/.+\.png$/),
+      }),
     });
   });
 
@@ -1086,27 +1108,45 @@ describe('OrdersService wallet rules', () => {
     await expect(service.submitDeliveryProof('o1', 'cap1')).rejects.toBeInstanceOf(ForbiddenException);
   });
 
-  it('changes nothing when proof persistence fails', async () => {
+  it('changes nothing and removes the uploaded photo when DB persistence fails', async () => {
     tx.order.findUnique.mockResolvedValue({ ...arrivedOrder });
     tx.orderProof.findFirst.mockResolvedValue(null);
-    jest.spyOn(proofUpload, 'saveProofPhoto').mockResolvedValue({ relativePath: 'proofs/o1/x.jpg', mimeType: 'image/jpeg' });
+    proofStorage.put.mockResolvedValue(undefined);
     tx.orderProof.create.mockRejectedValue(new Error('db down'));
 
     await expect(service.submitPickupProof('o1', 'cap1', pngPhoto)).rejects.toThrow('db down');
     expect(tx.order.update).not.toHaveBeenCalled();
     expect(tx.orderEvent.create).not.toHaveBeenCalled();
+    expect(proofStorage.delete).toHaveBeenCalledWith(
+      expect.stringMatching(/^orders\/o1\/pickup\/.+\.png$/),
+    );
   });
 
   it('aborts the whole submission when the status move fails', async () => {
     tx.order.findUnique.mockResolvedValue({ ...arrivedOrder });
     tx.orderProof.findFirst.mockResolvedValue(null);
-    jest.spyOn(proofUpload, 'saveProofPhoto').mockResolvedValue({ relativePath: 'proofs/o1/x.jpg', mimeType: 'image/jpeg' });
+    proofStorage.put.mockResolvedValue(undefined);
     tx.orderProof.create.mockImplementation(async ({ data }: any) => ({ id: 'p1', ...data }));
     tx.order.update.mockRejectedValue(new Error('db down'));
 
     await expect(service.submitPickupProof('o1', 'cap1', pngPhoto)).rejects.toThrow('db down');
-    // In production the surrounding transaction rolls the proof row back too.
+    // In production the surrounding transaction rolls the proof row back too,
+    // and the uploaded object is deleted as compensation.
     expect(tx.orderEvent.create).not.toHaveBeenCalled();
+    expect(proofStorage.delete).toHaveBeenCalled();
+  });
+
+  it('answers 503 when proof storage is not configured and writes no rows', async () => {
+    tx.order.findUnique.mockResolvedValue({ ...arrivedOrder });
+    tx.orderProof.findFirst.mockResolvedValue(null);
+    proofStorage.put.mockRejectedValue(new ServiceUnavailableException('proof storage unavailable'));
+
+    await expect(service.submitPickupProof('o1', 'cap1', pngPhoto)).rejects.toBeInstanceOf(
+      ServiceUnavailableException,
+    );
+    expect(tx.orderProof.create).not.toHaveBeenCalled();
+    expect(tx.order.update).not.toHaveBeenCalled();
+    expect(proofStorage.delete).not.toHaveBeenCalled();
   });
 
   it('lists proofs to the owner without internal paths, and forbids strangers', async () => {
@@ -1151,15 +1191,17 @@ describe('OrdersService wallet rules', () => {
 
   it('streams the pickup invoice photo to the owning client only', async () => {
     prisma.order.findUnique.mockResolvedValue({ id: 'o1', clientId: 'client1' });
-    prisma.orderProof.findFirst.mockResolvedValue({ photoPath: 'proofs/o1/inv.png' });
-    jest.spyOn(fs, 'existsSync').mockReturnValue(true);
+    prisma.orderProof.findFirst.mockResolvedValue({ photoPath: 'orders/o1/pickup/inv.png' });
+    const stream = Readable.from(['png']);
+    proofStorage.get.mockResolvedValue({ stream, contentType: 'image/png', key: 'orders/o1/pickup/inv.png' });
 
     const file = await service.pickupProofPhotoForUser('o1', {
       id: 'client1',
       role: UserRole.CLIENT,
     });
-    expect(file.mimeType).toBe('image/png');
-    expect(file.path.endsWith('inv.png')).toBe(true);
+    expect(file.contentType).toBe('image/png');
+    expect(file.stream).toBe(stream);
+    expect(proofStorage.get).toHaveBeenCalledWith('orders/o1/pickup/inv.png');
 
     await expect(
       service.pickupProofPhotoForUser('o1', { id: 'stranger', role: UserRole.CLIENT }),
@@ -1171,25 +1213,27 @@ describe('OrdersService wallet rules', () => {
     prisma.orderProof.findFirst.mockResolvedValue(null);
     await expect(
       service.pickupProofPhotoForUser('o1', { id: 'client1', role: UserRole.CLIENT }),
-    ).rejects.toBeInstanceOf(NotFoundException);
+    ).rejects.toMatchObject({ response: { message: PROOF_FILE_UNAVAILABLE_MESSAGE } });
   });
 
   it('streams proof photos to authorized parties only', async () => {
     prisma.order.findUnique.mockResolvedValue({ ...acceptedOrder, client: {}, captain: {} });
     prisma.orderProof.findUnique.mockResolvedValue({
-      id: 'p1', orderId: 'o1', type: 'PICKUP', photoPath: 'proofs/o1/x.jpg',
+      id: 'p1', orderId: 'o1', type: 'PICKUP', photoPath: 'orders/o1/pickup/x.jpg',
     });
-    jest.spyOn(fs, 'existsSync').mockReturnValue(true);
+    const stream = Readable.from(['jpeg']);
+    proofStorage.get.mockResolvedValue({ stream, contentType: 'image/jpeg', key: 'orders/o1/pickup/x.jpg' });
 
     const file = await service.proofPhotoForUser('o1', 'p1', { id: 'cap1', role: 'CAPTAIN' as any });
-    expect(file.path.endsWith('x.jpg')).toBe(true);
-    expect(file.mimeType).toBe('image/jpeg');
+    expect(file.stream).toBe(stream);
+    expect(file.contentType).toBe('image/jpeg');
+    expect(proofStorage.get).toHaveBeenCalledWith('orders/o1/pickup/x.jpg');
 
     await expect(
       service.proofPhotoForUser('o1', 'p1', { id: 'stranger', role: 'CLIENT' as any }),
     ).rejects.toBeInstanceOf(ForbiddenException);
 
-    prisma.orderProof.findUnique.mockResolvedValue({ id: 'p1', orderId: 'other', type: 'PICKUP', photoPath: 'proofs/other/x.jpg' });
+    prisma.orderProof.findUnique.mockResolvedValue({ id: 'p1', orderId: 'other', type: 'PICKUP', photoPath: 'orders/other/pickup/x.jpg' });
     await expect(
       service.proofPhotoForUser('o1', 'p1', { id: 'client1', role: 'CLIENT' as any }),
     ).rejects.toBeInstanceOf(NotFoundException);
@@ -1198,22 +1242,45 @@ describe('OrdersService wallet rules', () => {
   it('serves proof photos stored with Windows separators', async () => {
     prisma.order.findUnique.mockResolvedValue({ ...acceptedOrder, client: {}, captain: {} });
     prisma.orderProof.findUnique.mockResolvedValue({
-      id: 'p1', orderId: 'o1', type: 'PICKUP', photoPath: 'proofs\\o1\\x.jpg',
+      id: 'p1', orderId: 'o1', type: 'PICKUP', photoPath: 'orders\\o1\\pickup\\x.jpg',
     });
-    jest.spyOn(fs, 'existsSync').mockReturnValue(true);
+    const stream = Readable.from(['jpeg']);
+    proofStorage.get.mockResolvedValue({ stream, contentType: 'image/jpeg', key: 'orders/o1/pickup/x.jpg' });
 
     const file = await service.proofPhotoForUser('o1', 'p1', { id: 'cap1', role: 'CAPTAIN' as any });
-    expect(file.path.endsWith('x.jpg')).toBe(true);
-    expect(file.mimeType).toBe('image/jpeg');
+    expect(file.contentType).toBe('image/jpeg');
+    expect(proofStorage.get).toHaveBeenCalledWith('orders/o1/pickup/x.jpg');
   });
 
   it('serves invoice photos stored with Windows separators', async () => {
     prisma.order.findUnique.mockResolvedValue({ ...invoiceOrder, client: {}, captain: {} });
-    prisma.purchaseInvoice.findUnique.mockResolvedValue({ photoPath: 'proofs\\o1\\inv.png' });
-    jest.spyOn(fs, 'existsSync').mockReturnValue(true);
+    prisma.purchaseInvoice.findUnique.mockResolvedValue({ photoPath: 'orders\\o1\\invoice\\inv.png' });
+    const stream = Readable.from(['png']);
+    proofStorage.get.mockResolvedValue({ stream, contentType: 'image/png', key: 'orders/o1/invoice/inv.png' });
 
     const file = await service.invoicePhotoForUser('o1', { id: 'client1', role: 'CLIENT' as any });
-    expect(file.mimeType).toBe('image/png');
+    expect(file.contentType).toBe('image/png');
+    expect(proofStorage.get).toHaveBeenCalledWith('orders/o1/invoice/inv.png');
+  });
+
+  it('returns 404 for legacy local-disk proof rows and missing bucket objects', async () => {
+    prisma.order.findUnique.mockResolvedValue({ ...acceptedOrder, client: {}, captain: {} });
+    prisma.orderProof.findUnique.mockResolvedValue({
+      id: 'p1', orderId: 'o1', type: 'PICKUP', photoPath: 'proofs/o1/legacy.jpg',
+    });
+
+    await expect(
+      service.proofPhotoForUser('o1', 'p1', { id: 'cap1', role: 'CAPTAIN' as any }),
+    ).rejects.toMatchObject({ response: { message: PROOF_FILE_UNAVAILABLE_MESSAGE } });
+    expect(proofStorage.get).not.toHaveBeenCalled();
+
+    prisma.orderProof.findUnique.mockResolvedValue({
+      id: 'p1', orderId: 'o1', type: 'PICKUP', photoPath: 'orders/o1/pickup/gone.jpg',
+    });
+    proofStorage.get.mockResolvedValue(null);
+    await expect(
+      service.proofPhotoForUser('o1', 'p1', { id: 'cap1', role: 'CAPTAIN' as any }),
+    ).rejects.toMatchObject({ response: { message: PROOF_FILE_UNAVAILABLE_MESSAGE } });
   });
 
   const invoiceOrder = {
@@ -1251,23 +1318,43 @@ describe('OrdersService wallet rules', () => {
     expect(tx.purchaseInvoice.create).not.toHaveBeenCalled();
   });
 
-  it('submits an invoice with a private photo path and records an event', async () => {
+  it('submits an invoice with a private photo key and records an event', async () => {
     tx.order.findUnique.mockResolvedValue({ ...invoiceOrder });
     tx.purchaseInvoice.findUnique.mockResolvedValue(null);
     tx.purchaseInvoice.create.mockImplementation(async ({ data }: any) => ({
-      id: 'invoice1', ...data, status: PurchaseInvoiceStatus.SUBMITTED, createdAt: new Date(), photoPath: 'proofs/o1/random.png',
+      id: 'invoice1', ...data, status: PurchaseInvoiceStatus.SUBMITTED, createdAt: new Date(),
     }));
     prisma.order.findUnique.mockResolvedValue({ clientId: 'client1' });
-    jest.spyOn(proofUpload, 'saveProofPhoto').mockResolvedValue({ relativePath: 'proofs/o1/random.png', mimeType: 'image/png' });
+    proofStorage.put.mockResolvedValue(undefined);
 
     const result = await service.submitInvoice('o1', 'cap1', { amount: 120, note: 'Receipt' }, pngPhoto);
 
+    expect(proofStorage.put).toHaveBeenCalledWith(
+      expect.stringMatching(/^orders\/o1\/invoice\/[0-9a-f-]{36}\.png$/),
+      pngPhoto.buffer,
+      'image/png',
+    );
     expect(result).not.toHaveProperty('photoPath');
     expect(result).toMatchObject({ id: 'invoice1', amount: expect.anything(), hasPhoto: true });
     expect(tx.orderEvent.create).toHaveBeenCalledWith({
       data: expect.objectContaining({ orderId: 'o1', fromStatus: 'PICKED_UP', toStatus: 'PICKED_UP', actorRole: 'CAPTAIN' }),
     });
     expect(notifications.create).toHaveBeenCalledWith('client1', expect.any(String), expect.any(String), 'ORDER', { orderId: 'o1' });
+  });
+
+  it('removes the uploaded invoice photo when the row cannot be written', async () => {
+    tx.order.findUnique.mockResolvedValue({ ...invoiceOrder });
+    tx.purchaseInvoice.findUnique.mockResolvedValue(null);
+    tx.purchaseInvoice.create.mockRejectedValue(new Error('db down'));
+    proofStorage.put.mockResolvedValue(undefined);
+
+    await expect(
+      service.submitInvoice('o1', 'cap1', { amount: 120 }, pngPhoto),
+    ).rejects.toThrow('db down');
+    expect(proofStorage.delete).toHaveBeenCalledWith(
+      expect.stringMatching(/^orders\/o1\/invoice\/.+\.png$/),
+    );
+    expect(tx.orderEvent.create).not.toHaveBeenCalled();
   });
 
   it('lets only the owner respond once and does not move money', async () => {

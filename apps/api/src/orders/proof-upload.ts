@@ -1,16 +1,18 @@
 import { BadRequestException } from '@nestjs/common';
 import { randomUUID } from 'crypto';
-import { mkdir, writeFile } from 'fs/promises';
-import { dirname, join, resolve } from 'path';
 
-/** Same storage style as captain documents: local `uploads/` dir, never statically served. */
+/** Order photos live in the private `order-proofs` bucket (or UPLOADS_DIR in dev). */
 export const PROOF_MAX_BYTES = 5 * 1024 * 1024;
-export const PROOF_ROOT = 'proofs';
 
 export interface ProofPhotoInput {
   buffer: Buffer;
   size: number;
 }
+
+export type OrderProofKind = 'pickup' | 'delivery' | 'invoice';
+
+const PROOF_KINDS: ReadonlySet<string> = new Set(['pickup', 'delivery', 'invoice']);
+const SAFE_ORDER_ID = /^[A-Za-z0-9_-]+$/;
 
 const JPEG_SIG = [0xff, 0xd8, 0xff];
 const PNG_SIG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
@@ -45,19 +47,48 @@ export function toPosixPath(relativePath: string): string {
   return relativePath.split('\\').join('/');
 }
 
-export async function saveProofPhoto(orderId: string, file: ProofPhotoInput) {
-  const { extension, mimeType } = validateProofPhoto(file);
-  const relativePath = toPosixPath(join(PROOF_ROOT, orderId, `${randomUUID()}${extension}`));
-  const absolutePath = join(process.cwd(), 'uploads', relativePath);
-  await mkdir(dirname(absolutePath), { recursive: true });
-  await writeFile(absolutePath, file.buffer);
-  return { relativePath, mimeType };
+/**
+ * Builds the only key shape order photos may use. The UUID makes overwrites
+ * impossible (`upsert:false`), so a failed upload can never replace a previous
+ * photo silently.
+ */
+export function buildOrderProofKey(orderId: string, kind: OrderProofKind, extension: string): string {
+  if (!SAFE_ORDER_ID.test(orderId)) throw new BadRequestException('Invalid order id');
+  if (!PROOF_KINDS.has(kind)) throw new BadRequestException('Invalid proof type');
+  return `orders/${orderId}/${kind}/${randomUUID()}${extension}`;
 }
 
-/** Same traversal-guard style as admin captain documents. Returns null when unsafe. */
-export function resolveUploadPath(relativePath: string) {
-  const root = resolve(process.cwd(), 'uploads');
-  const path = resolve(root, toPosixPath(relativePath));
-  if (!path.startsWith(`${root}/`) && !path.startsWith(`${root}\\`)) return null;
-  return { root, path };
+/** Normalizes a database value; legacy values (`proofs/...`) simply fail the guard below. */
+export function normalizeOrderProofKey(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const key = value.trim().replace(/\\/g, '/');
+  if (!key || key.startsWith('/') || key.includes('\0')) return null;
+  return key;
+}
+
+/**
+ * A stored key must belong to this order and this exact kind. Anything else,
+ * including the old local-disk `proofs/...` rows, is treated as unavailable.
+ */
+export function isOrderProofKeyForOrder(
+  key: string | null,
+  orderId: string,
+  kind?: OrderProofKind,
+): key is string {
+  if (!key) return false;
+  const segments = key.split('/');
+  if (segments.length !== 4) return false;
+  if (segments[0] !== 'orders' || segments[1] !== orderId) return false;
+  if (!PROOF_KINDS.has(segments[2])) return false;
+  if (kind && segments[2] !== kind) return false;
+  const name = segments[3];
+  return !!name && name !== '.' && name !== '..';
+}
+
+/** Content type for order photos, including WebP which the shared helper omits. */
+export function proofContentTypeFromKey(key: string): string {
+  const lower = key.toLowerCase();
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.webp')) return 'image/webp';
+  return 'image/jpeg';
 }

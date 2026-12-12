@@ -5,8 +5,6 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { OrderEventsService } from '../order-events/order-events.service';
 import { ChatService } from '../firebase/chat.service';
 import { FcmService } from '../firebase/fcm.service';
-import { existsSync } from 'fs';
-import { resolve } from 'path';
 import { AdminOrderDto } from './dto/admin-order.dto';
 import { AdminCaptainsQueryDto } from './dto/admin-captains-query.dto';
 import { AdminCaptainsMapQueryDto } from './dto/admin-captains-map-query.dto';
@@ -24,9 +22,11 @@ import { AdminTransactionsQueryDto } from './dto/admin-transactions-query.dto';
 import { UpdatePricingDto } from './dto/update-pricing.dto';
 import { AdminTopUpsQueryDto } from '../topups/dto/admin-topups-query.dto';
 import { AdminAcknowledgementsQueryDto } from './dto/admin-acknowledgements-query.dto';
-import { resolveUploadPath, toPosixPath } from '../orders/proof-upload';
+import { isOrderProofKeyForOrder, normalizeOrderProofKey, proofContentTypeFromKey } from '../orders/proof-upload';
 import { NationalIdCryptoService } from '../captains/national-id-crypto.service';
 import { StorageService } from '../storage/storage.service';
+import { OrderProofStorageService } from '../storage/order-proof-storage.service';
+import { PROOF_FILE_UNAVAILABLE_MESSAGE } from '../storage/object-storage';
 import { belongsToCaptain, documentField, isDocumentType, storedDocumentKey } from '../storage/document-types';
 import {
   describeDocuments,
@@ -62,6 +62,7 @@ export class AdminService {
     private readonly crypto: NationalIdCryptoService,
     private readonly storage: StorageService,
     private readonly fcm: FcmService,
+    private readonly proofStorage: OrderProofStorageService,
   ) {}
 
   async dashboard() {
@@ -357,12 +358,13 @@ export class AdminService {
 
   async orderInvoicePhoto(orderId: string) {
     const invoice = await this.prisma.purchaseInvoice.findUnique({ where: { orderId }, select: { photoPath: true } });
-    const photoPath = invoice?.photoPath ? toPosixPath(invoice.photoPath) : '';
-    if (!photoPath.startsWith('proofs/')) throw new NotFoundException('Invoice photo not found');
-    const resolved = resolveUploadPath(photoPath);
-    if (!resolved || !existsSync(resolved.path)) throw new NotFoundException('Invoice photo is missing');
-    const mimeType = photoPath.endsWith('.png') ? 'image/png' : photoPath.endsWith('.webp') ? 'image/webp' : 'image/jpeg';
-    return { path: resolved.path, mimeType };
+    const key = normalizeOrderProofKey(invoice?.photoPath);
+    if (!isOrderProofKeyForOrder(key, orderId, 'invoice')) {
+      throw new NotFoundException(PROOF_FILE_UNAVAILABLE_MESSAGE);
+    }
+    const object = await this.proofStorage.get(key);
+    if (!object) throw new NotFoundException(PROOF_FILE_UNAVAILABLE_MESSAGE);
+    return { ...object, key, contentType: proofContentTypeFromKey(key) };
   }
 
   async captainDocument(userId: string, type: string) {

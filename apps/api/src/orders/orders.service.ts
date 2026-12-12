@@ -1,6 +1,5 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
 import { CaptainStatus, EventActor, NotificationType, OrderStatus, PolicyAcknowledgementType, Prisma, ProofType, PurchaseInvoiceStatus, ShipmentCategory, UserRole, WalletTransactionType, CommissionRefundStatus, CommissionRefundSource, CommissionRefundCase } from '@prisma/client';
-import { existsSync } from 'fs';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.module';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -23,8 +22,17 @@ import {
   resolveOrderAutoCompleteMinutes,
   resolvePublicApiUrl,
 } from './orders.constants';
-import { ProofPhotoInput, resolveUploadPath, saveProofPhoto, toPosixPath } from './proof-upload';
+import {
+  buildOrderProofKey,
+  isOrderProofKeyForOrder,
+  normalizeOrderProofKey,
+  ProofPhotoInput,
+  proofContentTypeFromKey,
+  validateProofPhoto,
+} from './proof-upload';
 import { StorageService } from '../storage/storage.service';
+import { OrderProofStorageService } from '../storage/order-proof-storage.service';
+import { PROOF_FILE_UNAVAILABLE_MESSAGE } from '../storage/object-storage';
 import { belongsToCaptain, storedDocumentKey } from '../storage/document-types';
 
 const radians = (degrees: number) => degrees * Math.PI / 180;
@@ -105,6 +113,7 @@ export class OrdersService {
     private readonly chat: ChatService,
     private readonly fcm: FcmService,
     private readonly storage: StorageService,
+    private readonly proofStorage: OrderProofStorageService,
   ) {}
 
   /** Best-effort notification: never breaks the order flow. */
@@ -972,10 +981,35 @@ export class OrdersService {
   }
 
   /**
+   * Validates and uploads one order photo. The key is generated before the
+   * request, so a failed upload can never leave a partially written object and
+   * `upsert:false` means it can never overwrite another photo.
+   */
+  private async storeProofPhoto(
+    orderId: string,
+    kind: 'pickup' | 'delivery' | 'invoice',
+    photo: ProofPhotoInput,
+  ): Promise<string> {
+    const { extension, mimeType } = validateProofPhoto(photo);
+    const key = buildOrderProofKey(orderId, kind, extension);
+    await this.proofStorage.put(key, photo.buffer, mimeType);
+    return key;
+  }
+
+  /** Best-effort compensation: never turns a primary failure into a storage 503. */
+  private async deleteProofPhotoQuietly(key: string) {
+    try {
+      await this.proofStorage.delete(key);
+    } catch {
+      this.logger.warn('Order proof cleanup failed');
+    }
+  }
+
+  /**
    * Proof submission shares the transition state machine: the proof row, the
    * status move, and the audit event are created in one transaction.
-   * The photo file itself is written first and cannot roll back; a failed
-   * transaction therefore leaves an orphan file but never inconsistent rows.
+   * The photo is uploaded before the row is written; when the transaction
+   * fails the uploaded object is deleted so no orphan is left behind.
    */
   private submitProof(
     orderId: string,
@@ -986,6 +1020,7 @@ export class OrdersService {
     photo?: ProofPhotoInput,
     note?: string,
   ) {
+    let uploadedKey: string | null = null;
     return this.prisma.$transaction(async (tx) => {
       const order = await tx.order.findUnique({ where: { id: orderId } });
       if (!order) throw new NotFoundException('Order not found');
@@ -999,16 +1034,21 @@ export class OrdersService {
       // where the photo is the purchase invoice; delivery proof never requires
       // one, and other categories may confirm pickup without a photo. When a
       // photo is supplied (including from 1.0.5 clients) it is still validated
-      // through saveProofPhoto before anything is stored.
+      // before any storage call.
       const photoRequired =
         type === ProofType.PICKUP && requiresInvoicePhoto(order.category);
       if (photoRequired && !photo) {
         throw new BadRequestException('صورة الفاتورة مطلوبة');
       }
-      let photoPath: string | null = null;
-      if (photo) photoPath = (await saveProofPhoto(orderId, photo)).relativePath;
+      if (photo) {
+        uploadedKey = await this.storeProofPhoto(
+          orderId,
+          type === ProofType.PICKUP ? 'pickup' : 'delivery',
+          photo,
+        );
+      }
       await tx.orderProof.create({
-        data: { orderId, type, photoPath, capturedById: captainId, note: note || undefined },
+        data: { orderId, type, photoPath: uploadedKey, capturedById: captainId, note: note || undefined },
       });
       const updated = await tx.order.update({
         where: { id: orderId },
@@ -1023,6 +1063,9 @@ export class OrdersService {
         note: eventNote,
       });
       return updated;
+    }).catch(async (error) => {
+      if (uploadedKey) await this.deleteProofPhotoQuietly(uploadedKey);
+      throw error;
     });
   }
 
@@ -1050,44 +1093,51 @@ export class OrdersService {
   async submitInvoice(orderId: string, captainId: string, input: SubmitInvoiceDto, photo?: ProofPhotoInput) {
     if (!photo) throw new BadRequestException('Invoice photo is required');
     if (!Number.isFinite(input.amount) || input.amount <= 0) throw new BadRequestException('Invoice amount must be greater than zero');
-    const invoice = await this.prisma.$transaction(async (tx) => {
-      const order = await tx.order.findUnique({ where: { id: orderId } });
-      if (!order) throw new NotFoundException('Order not found');
-      if (order.captainId !== captainId) throw new ForbiddenException();
-      if (!requiresInvoicePhoto(order.category)) {
-        throw new UnprocessableEntityException('Invoices are only available for purchases and food orders');
-      }
-      if (order.status !== OrderStatus.PICKED_UP && order.status !== OrderStatus.ON_THE_WAY) {
-        throw new UnprocessableEntityException('Invoice can only be submitted after pickup and before delivery');
-      }
-      const existing = await tx.purchaseInvoice.findUnique({ where: { orderId } });
-      if (existing) throw new ConflictException('Invoice already submitted');
-      if (order.estimatedBudget && new Prisma.Decimal(input.amount).greaterThan(order.estimatedBudget)) {
-        throw new BadRequestException({ code: 'BUDGET_EXCEEDED', message: 'Invoice amount exceeds the estimated budget' });
-      }
-      if (!(await this.policies.hasAcknowledgement(captainId, PolicyAcknowledgementType.PURCHASE_INVOICE, { orderId }))) {
-        throw ackRequired(PolicyAcknowledgementType.PURCHASE_INVOICE, { orderId });
-      }
-      const photoPath = (await saveProofPhoto(orderId, photo)).relativePath;
-      const created = await tx.purchaseInvoice.create({
-        data: {
+    let uploadedKey: string | null = null;
+    let invoice: Awaited<ReturnType<PrismaService['purchaseInvoice']['create']>>;
+    try {
+      invoice = await this.prisma.$transaction(async (tx) => {
+        const order = await tx.order.findUnique({ where: { id: orderId } });
+        if (!order) throw new NotFoundException('Order not found');
+        if (order.captainId !== captainId) throw new ForbiddenException();
+        if (!requiresInvoicePhoto(order.category)) {
+          throw new UnprocessableEntityException('Invoices are only available for purchases and food orders');
+        }
+        if (order.status !== OrderStatus.PICKED_UP && order.status !== OrderStatus.ON_THE_WAY) {
+          throw new UnprocessableEntityException('Invoice can only be submitted after pickup and before delivery');
+        }
+        const existing = await tx.purchaseInvoice.findUnique({ where: { orderId } });
+        if (existing) throw new ConflictException('Invoice already submitted');
+        if (order.estimatedBudget && new Prisma.Decimal(input.amount).greaterThan(order.estimatedBudget)) {
+          throw new BadRequestException({ code: 'BUDGET_EXCEEDED', message: 'Invoice amount exceeds the estimated budget' });
+        }
+        if (!(await this.policies.hasAcknowledgement(captainId, PolicyAcknowledgementType.PURCHASE_INVOICE, { orderId }))) {
+          throw ackRequired(PolicyAcknowledgementType.PURCHASE_INVOICE, { orderId });
+        }
+        uploadedKey = await this.storeProofPhoto(orderId, 'invoice', photo);
+        const created = await tx.purchaseInvoice.create({
+          data: {
+            orderId,
+            capturedById: captainId,
+            amount: new Prisma.Decimal(input.amount),
+            photoPath: uploadedKey,
+            note: input.note,
+          },
+        });
+        await this.orderEvents.record(tx, {
           orderId,
-          capturedById: captainId,
-          amount: new Prisma.Decimal(input.amount),
-          photoPath,
-          note: input.note,
-        },
+          fromStatus: order.status,
+          toStatus: order.status,
+          actorId: captainId,
+          actorRole: EventActor.CAPTAIN,
+          note: 'Purchase invoice submitted',
+        });
+        return created;
       });
-      await this.orderEvents.record(tx, {
-        orderId,
-        fromStatus: order.status,
-        toStatus: order.status,
-        actorId: captainId,
-        actorRole: EventActor.CAPTAIN,
-        note: 'Purchase invoice submitted',
-      });
-      return created;
-    });
+    } catch (error) {
+      if (uploadedKey) await this.deleteProofPhotoQuietly(uploadedKey);
+      throw error;
+    }
     const order = await this.prisma.order.findUnique({ where: { id: orderId }, select: { clientId: true } });
     if (order) await this.notify(order.clientId, 'فاتورة مشتريات جديدة', 'أرسل المندوب فاتورة لمراجعتها.', NotificationType.ORDER, { orderId });
     return this.sanitizeInvoice(invoice);
@@ -1143,12 +1193,13 @@ export class OrdersService {
   async invoicePhotoForUser(orderId: string, user: { id: string; role: UserRole }) {
     await this.getForUser(orderId, user);
     const invoice = await this.prisma.purchaseInvoice.findUnique({ where: { orderId }, select: { photoPath: true } });
-    const photoPath = invoice?.photoPath ? toPosixPath(invoice.photoPath) : '';
-    if (!photoPath.startsWith('proofs/')) throw new NotFoundException('Invoice photo not found');
-    const resolved = resolveUploadPath(photoPath);
-    if (!resolved || !existsSync(resolved.path)) throw new NotFoundException('Invoice photo is missing');
-    const mimeType = photoPath.endsWith('.png') ? 'image/png' : photoPath.endsWith('.webp') ? 'image/webp' : 'image/jpeg';
-    return { path: resolved.path, mimeType };
+    const key = normalizeOrderProofKey(invoice?.photoPath);
+    if (!isOrderProofKeyForOrder(key, orderId, 'invoice')) {
+      throw new NotFoundException(PROOF_FILE_UNAVAILABLE_MESSAGE);
+    }
+    const object = await this.proofStorage.get(key);
+    if (!object) throw new NotFoundException(PROOF_FILE_UNAVAILABLE_MESSAGE);
+    return { ...object, key, contentType: proofContentTypeFromKey(key) };
   }
 
   private sanitizeInvoice<T extends { photoPath: string }>(invoice: T) {
@@ -1449,23 +1500,23 @@ export class OrdersService {
 
   /**
    * Resolves a proof photo for streaming. Ownership is enforced first, then
-   * the stored path is confined to the proofs directory (traversal guard).
+   * the stored key must belong to this order and this proof kind. Legacy rows
+   * that still point at the deleted local disk answer 404 instead of crashing.
    */
   async proofPhotoForUser(orderId: string, proofId: string, user: { id: string; role: UserRole }) {
     await this.getForUser(orderId, user);
     const proof = await this.prisma.orderProof.findUnique({ where: { id: proofId } });
-    const photoPath = proof?.photoPath ? toPosixPath(proof.photoPath) : '';
-    if (!proof || proof.orderId !== orderId || !photoPath.startsWith('proofs/')) {
-      throw new NotFoundException('Proof photo not found');
+    if (!proof || proof.orderId !== orderId) {
+      throw new NotFoundException(PROOF_FILE_UNAVAILABLE_MESSAGE);
     }
-    const resolved = resolveUploadPath(photoPath);
-    if (!resolved || !existsSync(resolved.path)) throw new NotFoundException('Proof photo is missing');
-    const mimeType = photoPath.endsWith('.png')
-      ? 'image/png'
-      : photoPath.endsWith('.webp')
-        ? 'image/webp'
-        : 'image/jpeg';
-    return { path: resolved.path, mimeType };
+    const kind = proof.type === ProofType.PICKUP ? 'pickup' : 'delivery';
+    const key = normalizeOrderProofKey(proof.photoPath);
+    if (!isOrderProofKeyForOrder(key, orderId, kind)) {
+      throw new NotFoundException(PROOF_FILE_UNAVAILABLE_MESSAGE);
+    }
+    const object = await this.proofStorage.get(key);
+    if (!object) throw new NotFoundException(PROOF_FILE_UNAVAILABLE_MESSAGE);
+    return { ...object, key, contentType: proofContentTypeFromKey(key) };
   }
 
   /**
@@ -1504,20 +1555,13 @@ export class OrdersService {
       where: { orderId, type: ProofType.PICKUP },
       select: { photoPath: true },
     });
-    const photoPath = proof?.photoPath ? toPosixPath(proof.photoPath) : '';
-    if (!photoPath.startsWith('proofs/')) {
-      throw new NotFoundException('Pickup photo not found');
+    const key = normalizeOrderProofKey(proof?.photoPath);
+    if (!isOrderProofKeyForOrder(key, orderId, 'pickup')) {
+      throw new NotFoundException(PROOF_FILE_UNAVAILABLE_MESSAGE);
     }
-    const resolved = resolveUploadPath(photoPath);
-    if (!resolved || !existsSync(resolved.path)) {
-      throw new NotFoundException('Pickup photo is missing');
-    }
-    const mimeType = photoPath.endsWith('.png')
-      ? 'image/png'
-      : photoPath.endsWith('.webp')
-        ? 'image/webp'
-        : 'image/jpeg';
-    return { path: resolved.path, mimeType };
+    const object = await this.proofStorage.get(key);
+    if (!object) throw new NotFoundException(PROOF_FILE_UNAVAILABLE_MESSAGE);
+    return { ...object, key, contentType: proofContentTypeFromKey(key) };
   }
 
   /** Screens that surface the invoice are for the client who owns the order. */

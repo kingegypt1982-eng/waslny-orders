@@ -2,13 +2,13 @@ import { Body, Controller, Get, Param, Patch, Post, Query, Res, StreamableFile, 
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { OrderStatus } from '@prisma/client';
-import { createReadStream } from 'fs';
 import type { Response } from 'express';
 import { memoryStorage } from 'multer';
 import { basename } from 'path';
 import { CurrentUser, Roles } from '../auth/auth.decorators';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
+import { streamStoredObject } from '../storage/stream-response';
 import { CreateOrderDto } from './dto/create-order.dto';
 import { AvailableOrdersQueryDto } from './dto/available-orders-query.dto';
 import { ProofNoteDto } from './dto/proof-note.dto';
@@ -81,12 +81,13 @@ export class OrdersController {
     return this.orders.invoiceForUser(id, user);
   }
   @Get(':id/invoice/photo')
-  async invoicePhoto(@Param('id') id: string, @CurrentUser() user: { id: string; role: 'CLIENT' | 'CAPTAIN' | 'ADMIN' }) {
+  async invoicePhoto(
+    @Param('id') id: string,
+    @CurrentUser() user: { id: string; role: 'CLIENT' | 'CAPTAIN' | 'ADMIN' },
+    @Res({ passthrough: true }) res: Response,
+  ) {
     const file = await this.orders.invoicePhotoForUser(id, user);
-    return new StreamableFile(createReadStream(file.path), {
-      type: file.mimeType,
-      disposition: `inline; filename="${basename(file.path)}"`,
-    });
+    return streamStoredObject(res, file);
   }
   @Get(':id/proofs') proofs(@Param('id') id: string, @CurrentUser() user: { id: string; role: 'CLIENT' | 'CAPTAIN' | 'ADMIN' }) {
     return this.orders.proofsForUser(id, user);
@@ -96,12 +97,10 @@ export class OrdersController {
     @Param('id') id: string,
     @Param('proofId') proofId: string,
     @CurrentUser() user: { id: string; role: 'CLIENT' | 'CAPTAIN' | 'ADMIN' },
+    @Res({ passthrough: true }) res: Response,
   ) {
     const file = await this.orders.proofPhotoForUser(id, proofId, user);
-    return new StreamableFile(createReadStream(file.path), {
-      type: file.mimeType,
-      disposition: `inline; filename="${basename(file.path)}"`,
-    });
+    return streamStoredObject(res, file);
   }
   @Get(':id/proof/pickup') pickupProof(
     @Param('id') id: string,
@@ -113,12 +112,10 @@ export class OrdersController {
   async pickupProofPhoto(
     @Param('id') id: string,
     @CurrentUser() user: { id: string; role: 'CLIENT' | 'CAPTAIN' | 'ADMIN' },
+    @Res({ passthrough: true }) res: Response,
   ) {
     const file = await this.orders.pickupProofPhotoForUser(id, user);
-    return new StreamableFile(createReadStream(file.path), {
-      type: file.mimeType,
-      disposition: `inline; filename="${basename(file.path)}"`,
-    });
+    return streamStoredObject(res, file);
   }
   @Get(':id/events') events(@Param('id') id: string, @CurrentUser() user: { id: string; role: 'CLIENT' | 'CAPTAIN' | 'ADMIN' }) { return this.orders.eventsForUser(id, user); }
   @Post(':id/location') @Roles('CAPTAIN') updateLocation(@Param('id') id: string, @CurrentUser() user: { id: string }, @Body() body: LocationDto) {

@@ -46,3 +46,13 @@ export const DOCUMENT_VERIFICATION_UNAVAILABLE_MESSAGE =
 /** Sent when a captain upload does not match a supported magic-byte signature. */
 export const INVALID_DOCUMENT_MESSAGE =
   'صيغة الملف غير مدعومة. المسموح فقط: PDF أو JPG أو PNG.';
+
+/** Sent when order-proof storage is not configured (or the provider fails). */
+export const PROOF_STORAGE_UNAVAILABLE_MESSAGE =
+  'مساحة تخزين ملفات الطلبات غير متاحة حاليًا. حاول مرة أخرى بعد قليل.';
+
+/**
+ * Sent when a database row points at a legacy/lost proof key. The API never
+ * fails on missing files: clients render this as «غير متاح».
+ */
+export const PROOF_FILE_UNAVAILABLE_MESSAGE = 'الملف غير متاح';

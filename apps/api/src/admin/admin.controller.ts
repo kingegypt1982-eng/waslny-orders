@@ -2,7 +2,6 @@ import { Body, Controller, Get, Param, Patch, Post, Query, Res, StreamableFile, 
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { CaptainStatus } from '@prisma/client';
 import type { Response } from 'express';
-import { createReadStream } from 'fs';
 import { basename } from 'path';
 import { IsBoolean } from 'class-validator';
 import { CurrentUser, Roles } from '../auth/auth.decorators';
@@ -19,6 +18,7 @@ import { UpdatePricingDto } from './dto/update-pricing.dto';
 import { AdminTopUpsQueryDto } from '../topups/dto/admin-topups-query.dto';
 import { AdminAcknowledgementsQueryDto } from './dto/admin-acknowledgements-query.dto';
 import { AdminCommissionRefundsQueryDto } from './dto/admin-commission-refunds-query.dto';
+import { streamStoredObject } from '../storage/stream-response';
 import { AdminService } from './admin.service';
 import { AdminNotificationsService } from '../admin-notifications/admin-notifications.service';
 import { AdminNotificationsQueryDto } from './dto/admin-notifications-query.dto';
@@ -50,12 +50,9 @@ export class AdminController {
   @Get('orders/:id/proofs') orderProofs(@Param('id') id: string) { return this.admin.orderProofs(id); }
   @Get('orders/:id/invoice') orderInvoice(@Param('id') id: string) { return this.admin.orderInvoice(id); }
   @Get('orders/:id/invoice/photo')
-  async orderInvoicePhoto(@Param('id') id: string) {
+  async orderInvoicePhoto(@Param('id') id: string, @Res({ passthrough: true }) res: Response) {
     const file = await this.admin.orderInvoicePhoto(id);
-    return new StreamableFile(createReadStream(file.path), {
-      type: file.mimeType,
-      disposition: `inline; filename="${basename(file.path)}"`,
-    });
+    return streamStoredObject(res, file);
   }
   @Get('orders/:id/chat') orderChat(@Param('id') id: string) { return this.admin.getOrderChat(id); }
   @Get('acknowledgements') acknowledgements(@Query() query: AdminAcknowledgementsQueryDto) { return this.admin.acknowledgements(query); }

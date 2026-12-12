@@ -57,7 +57,7 @@ export class SupabaseObjectStorage implements ObjectStorage {
     if (!response.body) return null;
 
     const header = response.headers.get('content-type')?.split(';')[0]?.trim();
-    const contentType = header && /^(image\/(jpeg|png)|application\/pdf)$/.test(header)
+    const contentType = header && /^(image\/(jpeg|png|webp)|application\/pdf)$/.test(header)
       ? header
       : contentTypeFromKey(key);
     const length = Number(response.headers.get('content-length') ?? '');

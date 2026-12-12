@@ -55,6 +55,7 @@ describe('sensitive category acknowledgement on POST /orders', () => {
     chat as any,
     fcm as any,
     { get: jest.fn(), put: jest.fn(), delete: jest.fn(), exists: jest.fn(), list: jest.fn() } as any,
+    { get: jest.fn(), put: jest.fn(), delete: jest.fn(), exists: jest.fn(), list: jest.fn() } as any,
   );
 
   const pipe = new ValidationPipe({

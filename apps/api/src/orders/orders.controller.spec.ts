@@ -7,10 +7,20 @@ import { OrdersService } from './orders.service';
 
 describe('OrdersController captain photo', () => {
   let controller: OrdersController;
-  let orders: { captainPhotoForUser: jest.Mock };
+  let orders: {
+    captainPhotoForUser: jest.Mock;
+    invoicePhotoForUser: jest.Mock;
+    proofPhotoForUser: jest.Mock;
+    pickupProofPhotoForUser: jest.Mock;
+  };
 
   beforeEach(() => {
-    orders = { captainPhotoForUser: jest.fn() };
+    orders = {
+      captainPhotoForUser: jest.fn(),
+      invoicePhotoForUser: jest.fn(),
+      proofPhotoForUser: jest.fn(),
+      pickupProofPhotoForUser: jest.fn(),
+    };
     controller = new OrdersController(orders as unknown as OrdersService);
     jest
       .spyOn(fs, 'createReadStream')
@@ -63,4 +73,35 @@ describe('OrdersController captain photo', () => {
     ).rejects.toThrow('not found');
     expect(res.setHeader).not.toHaveBeenCalled();
   });
+
+  it('streams proof and invoice photos without shared caching', async () => {
+    const object = {
+      stream: Readable.from(['x']),
+      contentType: 'image/webp',
+      key: 'orders/o1/pickup/photo.webp',
+      size: 1,
+    };
+    orders.invoicePhotoForUser.mockResolvedValue(object);
+    orders.proofPhotoForUser.mockResolvedValue(object);
+    orders.pickupProofPhotoForUser.mockResolvedValue(object);
+    const user = { id: 'client1', role: 'CLIENT' as const };
+
+    const calls = [
+      (response: Response) => controller.invoicePhoto('o1', user, response),
+      (response: Response) => controller.proofPhoto('o1', 'p1', user, response),
+      (response: Response) => controller.pickupProofPhoto('o1', user, response),
+    ];
+    for (const call of calls) {
+      const response = res();
+      const file = await call(response);
+      expect(response.setHeader).toHaveBeenCalledWith('Cache-Control', 'private, no-store');
+      expect(response.setHeader).toHaveBeenCalledWith('X-Content-Type-Options', 'nosniff');
+      expect(file).toBeInstanceOf(StreamableFile);
+      expect(file.getHeaders().type).toBe('image/webp');
+    }
+  });
 });
+
+function res(): Response {
+  return { setHeader: jest.fn() } as unknown as Response;
+}
