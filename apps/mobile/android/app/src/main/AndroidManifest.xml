@@ -69,5 +69,10 @@
             <action android:name="android.intent.action.SENDTO"/>
             <data android:scheme="sms"/>
         </intent>
+        <!-- Proof photos: package visibility is required on Android 11+ so the
+             camera app that handles IMAGE_CAPTURE can be discovered. -->
+        <intent>
+            <action android:name="android.media.action.IMAGE_CAPTURE"/>
+        </intent>
     </queries>
 </manifest>
