@@ -53,6 +53,11 @@ function setup(overrides: {
     notification: {
       createMany: jest.fn().mockResolvedValue({ count: captains.length }),
     },
+    appDownload: {
+      create: jest.fn().mockResolvedValue({ id: 'download-1' }),
+      count: jest.fn().mockResolvedValue(0),
+      groupBy: jest.fn().mockResolvedValue([]),
+    },
   };
   const firebase = {
     sendMulticast: jest.fn().mockResolvedValue({
@@ -159,6 +164,120 @@ describe('AppUpdateService', () => {
       await expect(service.getVersion('1.0.3', 'android')).resolves.toMatchObject({
         updateAvailable: false,
         updateRequired: false,
+      });
+    });
+  });
+
+  describe('downloads', () => {
+    const androidUa =
+      'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36';
+
+    it('records only the source and device, then returns the APK URL', async () => {
+      const { service, prisma } = setup();
+      await expect(
+        service.recordDownload({
+          source: 'qr',
+          userAgent: androidUa,
+          ip: '203.0.113.9',
+        }),
+      ).resolves.toEqual({
+        downloadUrl: 'https://files.supabase.co/app.apk',
+        device: 'android',
+      });
+
+      expect(prisma.appDownload.create).toHaveBeenCalledWith({
+        data: { source: 'qr', device: 'android' },
+      });
+      const stored = JSON.stringify(prisma.appDownload.create.mock.calls[0]);
+      expect(stored).not.toContain('203.0.113.9');
+      expect(stored).not.toContain('Pixel');
+    });
+
+    it('maps an unknown source to other and an iPhone to ios', async () => {
+      const { service, prisma } = setup();
+      const result = await service.recordDownload({
+        source: 'spam',
+        userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X)',
+      });
+
+      expect(result.device).toBe('ios');
+      expect(prisma.appDownload.create).toHaveBeenCalledWith({
+        data: { source: 'other', device: 'ios' },
+      });
+    });
+
+    it('still returns the APK link when the database write fails', async () => {
+      const { service, prisma } = setup();
+      prisma.appDownload.create.mockRejectedValue(new Error('db down'));
+
+      await expect(
+        service.recordDownload({ source: 'website', userAgent: androidUa }),
+      ).resolves.toMatchObject({
+        downloadUrl: 'https://files.supabase.co/app.apk',
+      });
+    });
+
+    it('does not redirect when the configured URL is not allowed', async () => {
+      const { service, prisma } = setup({
+        settings: {
+          ...baseSettings,
+          downloadUrl: 'https://evil.example.com/app.apk',
+        },
+      });
+
+      await expect(
+        service.recordDownload({ source: 'website', userAgent: androidUa }),
+      ).resolves.toMatchObject({ downloadUrl: null });
+      // The click is still counted even when the link is unusable.
+      expect(prisma.appDownload.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('throttles repeated clicks from the same IP but keeps redirecting', async () => {
+      const { service, prisma } = setup({
+        config: { APP_DOWNLOAD_RATE_LIMIT_PER_MINUTE: '1' },
+      });
+
+      const first = await service.recordDownload({
+        source: 'website',
+        userAgent: androidUa,
+        ip: '198.51.100.4',
+      });
+      const second = await service.recordDownload({
+        source: 'website',
+        userAgent: androidUa,
+        ip: '198.51.100.4',
+      });
+
+      expect(first.downloadUrl).toBe('https://files.supabase.co/app.apk');
+      expect(second.downloadUrl).toBe('https://files.supabase.co/app.apk');
+      expect(prisma.appDownload.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('aggregates totals with a source and device split', async () => {
+      const { service, prisma } = setup();
+      prisma.appDownload.count
+        .mockResolvedValueOnce(40)
+        .mockResolvedValueOnce(6)
+        .mockResolvedValueOnce(22);
+      prisma.appDownload.groupBy
+        .mockResolvedValueOnce([
+          { source: 'website', _count: { _all: 25 } },
+          { source: 'qr', _count: { _all: 10 } },
+          { source: 'update', _count: { _all: 5 } },
+          { source: 'legacy', _count: { _all: 99 } },
+        ])
+        .mockResolvedValueOnce([
+          { device: 'android', _count: { _all: 30 } },
+          { device: 'ios', _count: { _all: 7 } },
+          { device: 'other', _count: { _all: 3 } },
+        ]);
+
+      await expect(service.getDownloadStats()).resolves.toEqual({
+        total: 40,
+        today: 6,
+        last7Days: 22,
+        bySource: { website: 25, qr: 10, update: 5, other: 0 },
+        byDevice: { android: 30, ios: 7, desktop: 0, other: 3 },
       });
     });
   });

@@ -32,6 +32,11 @@ export class AdminAppUpdateController {
     return this.appUpdate.audience();
   }
 
+  @Get('downloads')
+  downloads() {
+    return this.appUpdate.getDownloadStats();
+  }
+
   @Patch()
   update(@Body() body: UpdateAppSettingsDto) {
     return this.appUpdate.updateSettings(body);

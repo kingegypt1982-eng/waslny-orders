@@ -5,6 +5,7 @@ import {
   Logger,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { createHmac, randomBytes } from 'node:crypto';
 import {
   CaptainStatus,
   NotificationType,
@@ -12,11 +13,35 @@ import {
 } from '@prisma/client';
 import { FirebaseService } from '../firebase/firebase.service';
 import { PrismaService } from '../prisma/prisma.service';
+import {
+  detectDownloadDevice,
+  DOWNLOAD_DEVICES,
+  DOWNLOAD_SOURCES,
+  DownloadDevice,
+  DownloadRateLimiter,
+  DownloadSource,
+  normalizeDownloadSource,
+} from './app-download.util';
 import { downloadUrlError } from './download-url.util';
 import { UpdateAppSettingsDto } from './dto/update-app-settings.dto';
 import { compareVersions, isValidVersion } from './version.util';
 
 const CHUNK_SIZE = 500;
+const DEFAULT_DOWNLOAD_RATE_LIMIT = 20;
+
+export interface AppDownloadStats {
+  total: number;
+  today: number;
+  last7Days: number;
+  bySource: Record<DownloadSource, number>;
+  byDevice: Record<DownloadDevice, number>;
+}
+
+export interface AppDownloadResult {
+  /** Validated APK URL, or null when the configured link is not usable. */
+  downloadUrl: string | null;
+  device: DownloadDevice;
+}
 
 export interface AppAudience {
   activeCaptains: number;
@@ -39,6 +64,8 @@ export interface AppVersionResponse {
 @Injectable()
 export class AppUpdateService {
   private readonly logger = new Logger(AppUpdateService.name);
+  private readonly ipSalt = randomBytes(16).toString('hex');
+  private downloadLimiter: DownloadRateLimiter | null = null;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -94,6 +121,66 @@ export class AppUpdateService {
       platform: platform ?? null,
       checkedAt: new Date().toISOString(),
     };
+  }
+
+  /**
+   * Records one public download click (best-effort) and returns the validated
+   * APK link plus the coarse device label. A write failure is logged and
+   * swallowed so the visitor is still redirected.
+   */
+  async recordDownload(input: {
+    source?: string | null;
+    userAgent?: string | null;
+    ip?: string | null;
+  }): Promise<AppDownloadResult> {
+    const source = normalizeDownloadSource(input.source);
+    const device = detectDownloadDevice(input.userAgent);
+    const [downloadUrl] = await Promise.all([
+      this.currentDownloadUrl(),
+      this.recordDownloadRow(source, device, input.ip),
+    ]);
+    return { downloadUrl, device };
+  }
+
+  /** Aggregate counters for the admin dashboard. No personal data involved. */
+  async getDownloadStats(): Promise<AppDownloadStats> {
+    const startOfToday = new Date();
+    startOfToday.setUTCHours(0, 0, 0, 0);
+    const startOfWindow = new Date(startOfToday);
+    startOfWindow.setUTCDate(startOfWindow.getUTCDate() - 6);
+
+    const [total, today, last7Days, sourceRows, deviceRows] = await Promise.all(
+      [
+        this.prisma.appDownload.count(),
+        this.prisma.appDownload.count({
+          where: { createdAt: { gte: startOfToday } },
+        }),
+        this.prisma.appDownload.count({
+          where: { createdAt: { gte: startOfWindow } },
+        }),
+        this.prisma.appDownload.groupBy({
+          by: ['source'],
+          _count: { _all: true },
+        }),
+        this.prisma.appDownload.groupBy({
+          by: ['device'],
+          _count: { _all: true },
+        }),
+      ],
+    );
+
+    const bySource = zeroedCounters(DOWNLOAD_SOURCES);
+    for (const row of sourceRows) {
+      const key = row.source as DownloadSource;
+      if (key in bySource) bySource[key] = row._count._all;
+    }
+    const byDevice = zeroedCounters(DOWNLOAD_DEVICES);
+    for (const row of deviceRows) {
+      const key = row.device as DownloadDevice;
+      if (key in byDevice) byDevice[key] = row._count._all;
+    }
+
+    return { total, today, last7Days, bySource, byDevice };
   }
 
   async updateSettings(input: UpdateAppSettingsDto) {
@@ -326,9 +413,76 @@ export class AppUpdateService {
     return value === 'true' || value === '1';
   }
 
+  private async recordDownloadRow(
+    source: DownloadSource,
+    device: DownloadDevice,
+    ip: string | null | undefined,
+  ): Promise<void> {
+    if (!this.downloadRateLimiter().allow(this.ipKey(ip))) {
+      this.logger.debug('App download click skipped by the per-IP limiter');
+      return;
+    }
+    try {
+      await this.prisma.appDownload.create({ data: { source, device } });
+    } catch (error) {
+      // Tracking must never break the redirect the visitor is waiting for.
+      this.logger.warn(
+        `App download click was not recorded: ${errorMessage(error)}`,
+      );
+    }
+  }
+
+  private async currentDownloadUrl(): Promise<string | null> {
+    try {
+      const settings = await this.getSettings();
+      const downloadUrl = settings.downloadUrl?.trim() ?? '';
+      if (!downloadUrl) return null;
+      return downloadUrlError(downloadUrl, this.allowedHosts()) === null
+        ? downloadUrl
+        : null;
+    } catch (error) {
+      this.logger.warn(
+        `App download URL could not be read: ${errorMessage(error)}`,
+      );
+      return null;
+    }
+  }
+
+  /** Keyed hash: the raw visitor IP never leaves this method. */
+  private ipKey(ip: string | null | undefined): string {
+    return createHmac('sha256', this.ipSalt)
+      .update((ip ?? '').trim() || 'unknown')
+      .digest('hex');
+  }
+
+  private downloadRateLimiter(): DownloadRateLimiter {
+    if (!this.downloadLimiter) {
+      const configured = Number.parseInt(
+        this.config.get<string>('APP_DOWNLOAD_RATE_LIMIT_PER_MINUTE') ?? '',
+        10,
+      );
+      const limit =
+        Number.isFinite(configured) && configured > 0
+          ? configured
+          : DEFAULT_DOWNLOAD_RATE_LIMIT;
+      this.downloadLimiter = new DownloadRateLimiter(limit);
+    }
+    return this.downloadLimiter;
+  }
+
   private allowedHosts(): string {
     return this.config.get<string>('APP_DOWNLOAD_ALLOWED_HOSTS') ?? '';
   }
+}
+
+function zeroedCounters<T extends string>(
+  keys: readonly T[],
+): Record<T, number> {
+  return Object.fromEntries(keys.map((key) => [key, 0])) as Record<T, number>;
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : 'unknown error';
 }
 
 function chunkArray<T>(items: T[], size: number): T[][] {

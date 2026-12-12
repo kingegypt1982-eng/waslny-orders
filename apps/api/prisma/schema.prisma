@@ -298,6 +298,21 @@ model AppBroadcast {
   @@index([createdAt])
 }
 
+/// One aggregate-only row per public app-download click. No IP address, no full
+/// User-Agent and no user id are stored: only the coarse source and device.
+/// The admin dashboard reads these rows as counters; they are never joined to
+/// a person.
+model AppDownload {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+  /// website | qr | update | other
+  source    String   @default("other")
+  /// android | ios | desktop | other
+  device    String   @default("other")
+
+  @@index([createdAt])
+}
+
 enum SiteLeadType {
   CLIENT
   COURIER
