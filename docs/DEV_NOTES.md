@@ -91,7 +91,7 @@ npm run wallets:backfill-captains
 
 رقم هاتف المندوب يظهر للعميل فقط أثناء الحالات النشطة `ACCEPTED`, `ARRIVED_AT_PICKUP`, `PICKED_UP`, `ON_THE_WAY`, `DELIVERED`، ويصبح `null` في `COMPLETED` و`CANCELLED`. المندوب نفسه والمدير يرون الرقم دائمًا.
 
-إثبات الصورة في `POST /orders/:id/proof/pickup|delivery`: صورة التسليم إلزامية دائمًا، وصورة الاستلام إلزامية فقط لفئتي `PURCHASES` و`FOOD` (فاتورة المندوب) واختيارية لبقية الفئات. الملف يجب أن يكون JPEG/PNG/WebP حقيقيًا حسب magic bytes (الحد 5 MB). التخطي المباشر بالـ PATCH إلى `PICKED_UP` مرفوض بـ 422 فقط للفئات المشمولة، وإلى `DELIVERED` مرفوض دائمًا. العميل صاحب الطلب يقرأ الفاتورة عبر `GET /orders/:id/proof/pickup` و`GET /orders/:id/proof/pickup/photo` (ملكية صارمة للعميل صاحب الطلب).
+إثبات الصورة في `POST /orders/:id/proof/pickup|delivery`: صورة التسليم اختيارية لكل الفئات (تُتحقق وتُحفظ إن أُرسلت، ويُسجَّل صف إثبات `DELIVERY` بلا مسار صورة إن غابت)، وصورة الاستلام إلزامية فقط لفئتي `PURCHASES` و`FOOD` (فاتورة المندوب) واختيارية لبقية الفئات. الملف يجب أن يكون JPEG/PNG/WebP حقيقيًا حسب magic bytes (الحد 5 MB). التخطي المباشر بالـ PATCH إلى `PICKED_UP` مرفوض بـ 422 فقط للفئات المشمولة، وإلى `DELIVERED` مرفوض دائمًا لصالح مسار إثبات التسليم. العميل صاحب الطلب يقرأ الفاتورة عبر `GET /orders/:id/proof/pickup` و`GET /orders/:id/proof/pickup/photo` (ملكية صارمة للعميل صاحب الطلب).
 
 الإعداد على Railway: أضف `PUBLIC_API_URL` (مثال `https://waslny-orders-production.up.railway.app/api/v1`) و`ORDER_AUTO_COMPLETE_MINUTES` إن رغبت بقيمة غير 120، ثم أعد النشر. لو تُرك `PUBLIC_API_URL` فارغًا يعيد الخادم المسار النسبي ويعتمد التطبيق على `API_BASE_URL` في حلّه. لا تشغّل أي migration لهذه الدفعة.
 

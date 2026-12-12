@@ -968,7 +968,7 @@ describe('OrdersService wallet rules', () => {
     expect(tx.order.update).not.toHaveBeenCalled();
   });
 
-  it('submits delivery proof and moves to DELIVERED', async () => {
+  it('submits delivery proof with a photo and moves to DELIVERED (1.0.5 clients)', async () => {
     tx.order.findUnique.mockResolvedValue({ ...onTheWayOrder });
     tx.orderProof.findFirst.mockResolvedValue(null);
     jest.spyOn(proofUpload, 'saveProofPhoto').mockResolvedValue({ relativePath: 'proofs/o1/x.jpg', mimeType: 'image/jpeg' });
@@ -989,16 +989,51 @@ describe('OrdersService wallet rules', () => {
     });
   });
 
-  it('rejects pickup and delivery proof without a real photo', async () => {
+  it.each([
+    ShipmentCategory.PURCHASES,
+    ShipmentCategory.FOOD,
+    ShipmentCategory.PACKAGE,
+  ])('confirms delivery without a photo for %s orders', async (category) => {
+    const order = { ...onTheWayOrder, category };
+    tx.order.findUnique.mockResolvedValue(order);
+    tx.orderProof.findFirst.mockResolvedValue(null);
+    tx.orderProof.create.mockImplementation(async ({ data }: any) => ({ id: 'p2', ...data }));
+    tx.order.update.mockImplementation(async ({ data }: any) => ({ ...order, ...data }));
+
+    const updated = await service.submitDeliveryProof('o1', 'cap1');
+
+    expect(updated.status).toBe('DELIVERED');
+    expect(proofUpload.saveProofPhoto).not.toHaveBeenCalled();
+    expect(tx.orderProof.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ orderId: 'o1', type: 'DELIVERY', photoPath: null, capturedById: 'cap1' }),
+    });
+    expect(tx.order.update).toHaveBeenCalledWith({
+      where: { id: 'o1' },
+      data: expect.objectContaining({ status: 'DELIVERED', deliveredAt: expect.any(Date) }),
+    });
+    expect(tx.orderEvent.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ fromStatus: 'ON_THE_WAY', toStatus: 'DELIVERED', actorRole: 'CAPTAIN' }),
+    });
+    expect(notifications.create).toHaveBeenCalledWith('client1', expect.any(String), expect.any(String), 'ORDER', {
+      orderId: 'o1',
+    });
+  });
+
+  it('rejects a second delivery proof with 409', async () => {
+    tx.order.findUnique.mockResolvedValue({ ...onTheWayOrder });
+    tx.orderProof.findFirst.mockResolvedValue({ id: 'p2' });
+
+    await expect(service.submitDeliveryProof('o1', 'cap1')).rejects.toBeInstanceOf(ConflictException);
+    expect(tx.orderProof.create).not.toHaveBeenCalled();
+    expect(tx.order.update).not.toHaveBeenCalled();
+  });
+
+  it('still requires the invoice photo for pickup in invoice categories', async () => {
     tx.order.findUnique.mockResolvedValue({ ...arrivedOrder });
     tx.orderProof.findFirst.mockResolvedValue(null);
 
     await expect(service.submitPickupProof('o1', 'cap1')).rejects.toBeInstanceOf(BadRequestException);
     expect(tx.orderProof.create).not.toHaveBeenCalled();
-    expect(tx.order.update).not.toHaveBeenCalled();
-
-    tx.order.findUnique.mockResolvedValue({ ...onTheWayOrder });
-    await expect(service.submitDeliveryProof('o1', 'cap1')).rejects.toBeInstanceOf(BadRequestException);
     expect(tx.order.update).not.toHaveBeenCalled();
   });
 
@@ -1078,12 +1113,14 @@ describe('OrdersService wallet rules', () => {
     prisma.order.findUnique.mockResolvedValue({ ...acceptedOrder, client: {}, captain: {} });
     prisma.orderProof.findMany.mockResolvedValue([
       { id: 'p1', orderId: 'o1', type: 'PICKUP', note: null, capturedById: 'cap1', photoPath: 'proofs/o1/x.jpg', createdAt: new Date() },
+      { id: 'p2', orderId: 'o1', type: 'DELIVERY', note: null, capturedById: 'cap1', photoPath: null, createdAt: new Date() },
     ]);
 
     const proofs = await service.proofsForUser('o1', { id: 'client1', role: 'CLIENT' as any });
-    expect(proofs).toHaveLength(1);
+    expect(proofs).toHaveLength(2);
     expect(proofs[0]).not.toHaveProperty('photoPath');
     expect(proofs[0]).toMatchObject({ type: 'PICKUP', hasPhoto: true });
+    expect(proofs[1]).toMatchObject({ type: 'DELIVERY', hasPhoto: false });
 
     await expect(service.proofsForUser('o1', { id: 'stranger', role: 'CLIENT' as any })).rejects.toBeInstanceOf(
       ForbiddenException,

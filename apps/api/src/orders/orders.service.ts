@@ -922,9 +922,10 @@ export class OrdersService {
       if (!order) throw new NotFoundException('Order not found');
       if (order.captainId !== captainId) throw new ForbiddenException();
       this.assertAllowedTransition(order.status, next);
-      // Delivery confirmation always requires photo proof. Pickup requires it
-      // only for invoice-required categories; the remaining categories may
-      // confirm pickup through this plain PATCH.
+      // Pickup requires the invoice photo only for invoice-required
+      // categories; the remaining categories may confirm pickup through this
+      // plain PATCH. Delivery always goes through the proof endpoint so the
+      // trip keeps an explicit delivery record (the photo itself is optional).
       const pickupNeedsInvoice =
         order.status === OrderStatus.ARRIVED_AT_PICKUP &&
         next === OrderStatus.PICKED_UP &&
@@ -936,7 +937,7 @@ export class OrdersService {
       }
       if (order.status === OrderStatus.ON_THE_WAY && next === OrderStatus.DELIVERED) {
         throw new UnprocessableEntityException(
-          'Delivery confirmations require photo proof. Use POST /orders/:id/proof/delivery.',
+          'Delivery confirmations use POST /orders/:id/proof/delivery.',
         );
       }
       const moved = await tx.order.update({
@@ -994,18 +995,15 @@ export class OrdersService {
       if (existing) {
         throw new ConflictException(`${type === ProofType.PICKUP ? 'Pickup' : 'Delivery'} proof already submitted`);
       }
-      // Delivery proof always needs a real photo. Pickup proof needs one only
-      // for invoice-required categories, where the photo is the purchase
-      // invoice; other categories may confirm pickup without a photo. The
-      // magic-byte check runs in saveProofPhoto before anything is stored.
+      // Pickup proof needs a real photo only for invoice-required categories,
+      // where the photo is the purchase invoice; delivery proof never requires
+      // one, and other categories may confirm pickup without a photo. When a
+      // photo is supplied (including from 1.0.5 clients) it is still validated
+      // through saveProofPhoto before anything is stored.
       const photoRequired =
-        type === ProofType.DELIVERY || requiresInvoicePhoto(order.category);
+        type === ProofType.PICKUP && requiresInvoicePhoto(order.category);
       if (photoRequired && !photo) {
-        throw new BadRequestException(
-          type === ProofType.PICKUP
-            ? 'صورة الفاتورة مطلوبة'
-            : 'A photo is required for delivery proof',
-        );
+        throw new BadRequestException('صورة الفاتورة مطلوبة');
       }
       let photoPath: string | null = null;
       if (photo) photoPath = (await saveProofPhoto(orderId, photo)).relativePath;
@@ -1037,6 +1035,8 @@ export class OrdersService {
   }
 
   async submitDeliveryProof(orderId: string, captainId: string, photo?: ProofPhotoInput, note?: string) {
+    // The photo is optional on delivery: a missing photo still records the
+    // DELIVERY proof row and performs the same ON_THE_WAY -> DELIVERED move.
     // Commission settlement is intentionally untouched here: like a plain
     // transition to DELIVERED, no wallet movement happens; finalization still
     // occurs at client completion with the existing logic.
