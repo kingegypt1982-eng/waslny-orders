@@ -13,6 +13,7 @@ import '../core/fcm_service.dart';
 import '../core/json_utils.dart';
 import '../core/map_diagnostics.dart';
 import '../core/map_geo.dart';
+import '../core/order_constants.dart';
 import '../core/routing_service.dart';
 import '../widgets/map_error_boundary.dart';
 import '../widgets/rating_input.dart';
@@ -118,6 +119,11 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen>
   int _ratingStars = 5;
   final TextEditingController _ratingComment = TextEditingController();
 
+  /// Pickup proof metadata for the owning client. For invoice-required
+  /// categories this is the captain's purchase invoice thumbnail.
+  Map<String, dynamic>? _pickupProof;
+  bool _pickupProofLoading = false;
+
   @override
   void initState() {
     super.initState();
@@ -182,6 +188,7 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen>
         });
         _setPollingInterval(data['status']?.toString() ?? 'PENDING');
       }
+      unawaited(_loadPickupProof(data));
       await _loadLocation();
       // The API accepts a rating from DELIVERED onward, so offer it as soon as
       // the captain marks delivery — not only after client confirmation.
@@ -195,6 +202,38 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen>
       }
     } catch (error) {
       if (mounted) setState(() => _error = ApiClient.errorMessage(error));
+    }
+  }
+
+  /// Loads the owner-visible pickup proof once pickup happened. The server
+  /// only exposes it for invoice-required categories, where the pickup photo
+  /// is the captain's purchase invoice; a 404 simply means "not uploaded yet".
+  Future<void> _loadPickupProof(Map<String, dynamic> order) async {
+    if (_pickupProof != null || _pickupProofLoading) return;
+    final role = ref.read(sessionProvider)?['role'];
+    final category = order['category']?.toString();
+    final status = order['status']?.toString() ?? '';
+    const visibleStatuses = <String>{
+      'PICKED_UP',
+      'ON_THE_WAY',
+      'DELIVERED',
+      'COMPLETED',
+    };
+    if (role != 'CLIENT' ||
+        !requiresInvoicePhoto(category) ||
+        !visibleStatuses.contains(status)) {
+      return;
+    }
+    _pickupProofLoading = true;
+    try {
+      final data = await ref
+          .read(apiClientProvider)
+          .getMap('/orders/${widget.orderId}/proof/pickup');
+      if (mounted && data.isNotEmpty) setState(() => _pickupProof = data);
+    } catch (_) {
+      // Not uploaded yet (or a transient error); retry on the next poll.
+    } finally {
+      _pickupProofLoading = false;
     }
   }
 
@@ -621,6 +660,7 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen>
                                 hasCaptainPoint: _captainPoint != null,
                                 onRetryLocation: _retryLocation,
                                 onRetryRoute: _retryRoute,
+                                pickupProof: _pickupProof,
                               ),
                             ),
                           ],
@@ -987,6 +1027,7 @@ class _TBody extends ConsumerWidget {
     required this.hasCaptainPoint,
     required this.onRetryLocation,
     required this.onRetryRoute,
+    required this.pickupProof,
   });
   final Map<String, dynamic> order;
   final bool canceling;
@@ -1010,6 +1051,7 @@ class _TBody extends ConsumerWidget {
   final bool hasCaptainPoint;
   final VoidCallback onRetryLocation;
   final VoidCallback onRetryRoute;
+  final Map<String, dynamic>? pickupProof;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -1053,6 +1095,15 @@ class _TBody extends ConsumerWidget {
           ],
           const SizedBox(height: 12),
           _TInfoCard(order: order, status: status),
+          if (isClient &&
+              pickupProof != null &&
+              requiresInvoicePhoto(order['category']?.toString())) ...[
+            const SizedBox(height: 12),
+            _TPickupInvoiceCard(
+              orderId: order['id']?.toString() ?? '',
+              proof: pickupProof!,
+            ),
+          ],
           if (captain != null) ...[
             const SizedBox(height: 12),
             _TCaptainCard(
@@ -1505,6 +1556,167 @@ class _TInfoRow extends StatelessWidget {
       ],
     ),
   );
+}
+
+/// Owner-visible pickup proof for invoice-required categories: the captain's
+/// purchase invoice. The thumbnail opens full-screen; the bearer token is
+/// attached explicitly because `Image.network` bypasses the Dio interceptor.
+class _TPickupInvoiceCard extends ConsumerWidget {
+  const _TPickupInvoiceCard({required this.orderId, required this.proof});
+
+  final String orderId;
+  final Map<String, dynamic> proof;
+
+  void _open(BuildContext context, String url, Map<String, String>? headers) {
+    showDialog<void>(
+      context: context,
+      barrierColor: Colors.black,
+      builder: (dialogContext) => Dialog.fullscreen(
+        backgroundColor: _tBg,
+        child: SafeArea(
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+                child: Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'فاتورة المندوب',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 17,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      key: const ValueKey('pickup-invoice-close'),
+                      onPressed: () => Navigator.of(dialogContext).pop(),
+                      icon: const Icon(
+                        Icons.close_rounded,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: InteractiveViewer(
+                  child: Center(
+                    child: Image.network(
+                      url,
+                      key: const ValueKey('pickup-invoice-fullscreen-image'),
+                      headers: headers,
+                      fit: BoxFit.contain,
+                      loadingBuilder: (context, child, progress) =>
+                          progress == null
+                          ? child
+                          : const Center(
+                              child: CircularProgressIndicator(color: _tGreen),
+                            ),
+                      errorBuilder: (_, _, _) => const Padding(
+                        padding: EdgeInsets.all(24),
+                        child: Text(
+                          'تعذر عرض صورة الفاتورة',
+                          style: TextStyle(color: _tMuted),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final token = ref.watch(preferencesProvider).getString('access_token');
+    final headers = token == null || token.isEmpty
+        ? null
+        : {'Authorization': 'Bearer $token'};
+    final url = ApiClient.mediaUrl('/orders/$orderId/proof/pickup/photo');
+    final hasPhoto = proof['hasPhoto'] == true;
+    return Container(
+      key: const ValueKey('pickup-invoice-card'),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: _tCard,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: _tBorder),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: _tCardLight,
+              borderRadius: BorderRadius.circular(13),
+            ),
+            child: const Icon(
+              Icons.receipt_long_rounded,
+              color: _tGreen,
+              size: 24,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'فاتورة المندوب',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  hasPhoto ? 'اضغط لعرض صورة الفاتورة' : 'لم تُرفق صورة للفاتورة',
+                  style: const TextStyle(color: _tMuted, fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+          if (hasPhoto) ...[
+            const SizedBox(width: 10),
+            GestureDetector(
+              key: const ValueKey('pickup-invoice-thumbnail'),
+              onTap: () => _open(context, url, headers),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(11),
+                child: Image.network(
+                  url,
+                  headers: headers,
+                  width: 58,
+                  height: 58,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, _, _) => Container(
+                    width: 58,
+                    height: 58,
+                    color: _tCardLight,
+                    alignment: Alignment.center,
+                    child: const Icon(
+                      Icons.image_not_supported_outlined,
+                      color: _tMuted,
+                      size: 20,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
 }
 
 class _TSearchCard extends StatelessWidget {
