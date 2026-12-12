@@ -1058,8 +1058,8 @@ class _TBody extends ConsumerWidget {
     final status = order['status']?.toString() ?? 'PENDING';
     final role = ref.watch(sessionProvider)?['role'];
     final isClient = role == 'CLIENT';
-    // Pickup and delivery confirmations require photo proof. The shared trip
-    // screen owns that flow, so open it instead of calling PATCH /status here.
+    // Pickup and delivery confirmations go through the shared trip screen,
+    // which owns the proof flow; only the pickup invoice photo is mandatory.
     final needsProof = status == 'ARRIVED_AT_PICKUP' || status == 'ON_THE_WAY';
     final captain = _trackCaptain(order);
     return ListView(

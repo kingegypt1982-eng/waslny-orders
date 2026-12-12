@@ -41,9 +41,14 @@ typedef TripProofPicker = Future<TripProofPhoto?> Function();
 
 /// Recovers a capture the OS kept after killing the app while the camera was
 /// open (documented `retrieveLostData` flow in the image_picker package).
-Future<TripProofPhoto?> _retrieveLostProof(ImagePicker picker) async {
+/// Shared by pickup and delivery proofs so a lost delivery capture is not
+/// silently discarded either.
+@visibleForTesting
+Future<TripProofPhoto?> recoverLostTripProof({
+  required Future<LostDataResponse> Function() retrieveLostData,
+}) async {
   try {
-    final lost = await picker.retrieveLostData();
+    final lost = await retrieveLostData();
     final file = lost.file;
     if (file == null) return null;
     return TripProofPhoto(await file.readAsBytes(), file.name);
@@ -52,6 +57,9 @@ Future<TripProofPhoto?> _retrieveLostProof(ImagePicker picker) async {
     return null;
   }
 }
+
+Future<TripProofPhoto?> _retrieveLostProof(ImagePicker picker) =>
+    recoverLostTripProof(retrieveLostData: picker.retrieveLostData);
 
 /// Injectable so widget tests can exercise the proof flow without a camera.
 final tripProofPickerProvider = Provider<TripProofPicker>((ref) {
@@ -75,9 +83,10 @@ final tripProofPickerProvider = Provider<TripProofPicker>((ref) {
 /// Screens 14 & 15 — the captain trip.
 ///
 /// Screen 14: the trip progress with the single valid action for the current
-/// status. Pickup and delivery confirmations require proof photos, so those
-/// steps call POST /orders/:id/proof/pickup|delivery instead of a plain
-/// status patch. Screen 15: the trip summary and earnings, shown once the
+/// status. Pickup and delivery confirmations go through
+/// POST /orders/:id/proof/pickup|delivery: pickup needs the invoice photo for
+/// invoice categories, while the delivery photo is optional everywhere.
+/// Screen 15: the trip summary and earnings, shown once the
 /// order is delivered/completed.
 class CaptainTripScreen extends ConsumerStatefulWidget {
   const CaptainTripScreen({super.key, required this.orderId});
@@ -498,8 +507,8 @@ class _CaptainTripScreenState extends ConsumerState<CaptainTripScreen>
 
   Future<void> _startDelivery() => _run(_startDeliveryRequest);
 
-  /// Returns false when the captain cancelled the picker, so a pickup attempt
-  /// never advances the trip without the photo the server requires.
+  /// Returns false when the captain cancelled the picker, so an attempt never
+  /// advances the trip without the photo the server requires.
   Future<bool> _uploadProof(String type, String label) async {
     final photo = await ref.read(tripProofPickerProvider)();
     if (photo == null) return false;
@@ -553,7 +562,20 @@ class _CaptainTripScreenState extends ConsumerState<CaptainTripScreen>
   }
 
   Future<void> _submitDeliveryProof() => _run(() async {
-    await _uploadProof('delivery', 'تم تأكيد تسليم الشحنة');
+    final uploaded = await _uploadProof('delivery', 'تم تأكيد تسليم الشحنة');
+    if (!uploaded && mounted) {
+      _toast('لم يتم التسليم. التقط صورة أو اختر «تسليم بدون صورة».');
+    }
+  });
+
+  /// Delivery photo is optional for every category. The proof endpoint still
+  /// records the DELIVERY row (without a photo path) and performs the same
+  /// ON_THE_WAY -> DELIVERED transition and side effects.
+  Future<void> _submitDeliveryWithoutPhoto() => _run(() async {
+    await ref
+        .read(apiClientProvider)
+        .post('/orders/${widget.orderId}/proof/delivery', data: {});
+    if (mounted) _toast('تم تأكيد التسليم بدون صورة');
   });
 
   Future<void> _loadRating() async {
@@ -1293,6 +1315,12 @@ class _CaptainTripScreenState extends ConsumerState<CaptainTripScreen>
           _stageAddress(pickup: true),
         ] else if (_status == 'ON_THE_WAY') ...[
           _stageAddress(pickup: false),
+          const SizedBox(height: 4),
+          const Text(
+            'صورة التسليم اختيارية. التقط صورة أو سلّم بدون صورة.',
+            key: ValueKey('delivery-photo-optional-message'),
+            style: TextStyle(color: _muted, fontSize: 12),
+          ),
         ],
         if (_status == 'DELIVERED') ...[
           const Text(
@@ -1302,7 +1330,41 @@ class _CaptainTripScreenState extends ConsumerState<CaptainTripScreen>
         ],
         if (action != null) ...[
           const SizedBox(height: 14),
-          _primaryAction(action, _busy ? null : _performAction),
+          if (_status == 'ON_THE_WAY')
+            Row(
+              children: [
+                Expanded(
+                  child: _primaryAction(action, _busy ? null : _performAction),
+                ),
+                const SizedBox(width: 10),
+                SizedBox(
+                  width: 124,
+                  height: 55,
+                  child: OutlinedButton(
+                    key: const ValueKey('delivery-without-photo'),
+                    onPressed: _busy ? null : _submitDeliveryWithoutPhoto,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: _muted,
+                      side: const BorderSide(color: _line),
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                    child: const Text(
+                      'تسليم بدون صورة',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 11.5,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            )
+          else
+            _primaryAction(action, _busy ? null : _performAction),
         ],
         if (_showingPickupProof && !_requiresInvoice) ...[
           const SizedBox(height: 10),
@@ -1415,7 +1477,7 @@ class _CaptainTripScreenState extends ConsumerState<CaptainTripScreen>
       case 'PICKED_UP':
         return 'ابدأ التوصيل';
       case 'ON_THE_WAY':
-        return 'وصلت لموقع التسليم';
+        return 'التقاط صورة';
       default:
         return null;
     }
@@ -1745,7 +1807,7 @@ class _CaptainTripScreenState extends ConsumerState<CaptainTripScreen>
           if (proofsByType.isNotEmpty) ...[
             const Divider(color: _line, height: 18),
             Text(
-              'إثباتات مرفوعة: ${proofsByType.keys.map(_proofLabel).join('، ')}',
+              'إثباتات الرحلة: ${proofsByType.values.map(_proofLabel).join('، ')}',
               style: const TextStyle(fontSize: 12.5, color: _muted),
             ),
           ],
@@ -1852,6 +1914,11 @@ class _CaptainTripScreenState extends ConsumerState<CaptainTripScreen>
     return labels[category] ?? category ?? '-';
   }
 
-  String _proofLabel(String type) =>
-      type == 'PICKUP' ? 'صورة الاستلام' : 'صورة التسليم';
+  String _proofLabel(Map proof) {
+    final hasPhoto = proof['hasPhoto'] == true;
+    if ((proof['type']?.toString() ?? '') == 'PICKUP') {
+      return hasPhoto ? 'صورة الاستلام' : 'لم يُرفع صورة استلام';
+    }
+    return hasPhoto ? 'صورة التسليم' : 'لم يُرفع صورة تسليم';
+  }
 }

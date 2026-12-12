@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wasalny_orders/core/api_client.dart';
@@ -194,18 +195,98 @@ void main() {
     final api = _FakeTripApi(await _preferences(), _order('ON_THE_WAY'));
     await _pumpTrip(tester, api, proof: _fakeProof());
 
-    expect(find.text('وصلت لموقع التسليم'), findsOneWidget);
+    expect(find.text('التقاط صورة'), findsOneWidget);
+    expect(find.text('تسليم بدون صورة'), findsOneWidget);
     expect(find.text('تفاصيل الشحنة'), findsOneWidget);
     expect(find.text('نقطة الاستلام'), findsOneWidget);
     expect(find.text('نقطة التسليم'), findsNWidgets(2));
 
-    await tester.tap(find.text('وصلت لموقع التسليم'));
+    await tester.tap(find.text('التقاط صورة'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
 
     expect(api.uploadPaths, ['/orders/o1/proof/delivery']);
     expect(find.text('في انتظار تأكيد العميل'), findsNothing);
     expect(find.text('تم التسليم'), findsOneWidget);
+  });
+
+  testWidgets('on-the-way trip can be delivered without a photo', (
+    tester,
+  ) async {
+    final api = _FakeTripApi(await _preferences(), _order('ON_THE_WAY'));
+    await _pumpTrip(tester, api);
+
+    expect(
+      find.byKey(const ValueKey('delivery-photo-optional-message')),
+      findsOneWidget,
+    );
+    expect(find.text('تسليم بدون صورة'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('delivery-without-photo')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(api.uploadPaths, isEmpty);
+    expect(api.postPaths, contains('/orders/o1/proof/delivery'));
+    expect(api.order['status'], 'DELIVERED');
+    expect(find.text('تم التسليم'), findsOneWidget);
+  });
+
+  testWidgets('cancelling the delivery camera never delivers silently', (
+    tester,
+  ) async {
+    final api = _FakeTripApi(await _preferences(), _order('ON_THE_WAY'));
+    await _pumpTrip(tester, api, picker: () async => null);
+
+    await tester.tap(find.text('التقاط صورة'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(api.uploadPaths, isEmpty);
+    expect(api.postPaths, isEmpty);
+    expect(api.order['status'], 'ON_THE_WAY');
+    expect(find.text('التقاط صورة'), findsOneWidget);
+    expect(find.textContaining('لم يتم التسليم'), findsOneWidget);
+  });
+
+  testWidgets('delivery proof without a photo is shown as not uploaded', (
+    tester,
+  ) async {
+    final api = _FakeTripApi(await _preferences(), _order('COMPLETED'))
+      ..events = [
+        {
+          'toStatus': 'COMPLETED',
+          'fromStatus': 'DELIVERED',
+          'actorRole': 'CLIENT',
+          'note': 'Client confirmed delivery',
+        },
+      ]
+      ..proofs = [
+        {'id': 'p2', 'type': 'DELIVERY', 'hasPhoto': false},
+      ];
+    await _pumpTrip(tester, api);
+
+    expect(find.text('إثباتات الرحلة: لم يُرفع صورة تسليم'), findsOneWidget);
+  });
+
+  test('recovered lost camera photo is reused as a proof photo', () async {
+    final photo = await recoverLostTripProof(
+      retrieveLostData: () async => LostDataResponse(
+        file: XFile.fromData(
+          Uint8List.fromList(const [1, 2, 3]),
+          path: 'lost-delivery.jpg',
+        ),
+      ),
+    );
+
+    expect(photo, isNotNull);
+    expect(photo!.name, 'lost-delivery.jpg');
+    expect(photo.bytes, const [1, 2, 3]);
+
+    final empty = await recoverLostTripProof(
+      retrieveLostData: () async => LostDataResponse.empty(),
+    );
+    expect(empty, isNull);
   });
 
   testWidgets('delivered trip shows the earnings summary while waiting', (
@@ -325,7 +406,7 @@ void main() {
       ]
       ..proofs = [
         {'id': 'p1', 'type': 'PICKUP', 'hasPhoto': true},
-        {'id': 'p2', 'type': 'DELIVERED', 'hasPhoto': true},
+        {'id': 'p2', 'type': 'DELIVERY', 'hasPhoto': true},
       ];
     await _pumpTrip(tester, api);
 
@@ -337,7 +418,7 @@ void main() {
     expect(find.text('سجل الرحلة'), findsOneWidget);
     expect(find.text('Client confirmed delivery'), findsOneWidget);
     expect(
-      find.text('إثباتات مرفوعة: صورة الاستلام، صورة التسليم'),
+      find.text('إثباتات الرحلة: صورة الاستلام، صورة التسليم'),
       findsOneWidget,
     );
   });
@@ -655,6 +736,10 @@ class _FakeTripApi extends ApiClient {
         if (body['comment'] != null) 'comment': body['comment'],
       };
       return Map<String, dynamic>.from(rating!);
+    }
+    if (path.endsWith('/proof/delivery')) {
+      order['status'] = 'DELIVERED';
+      return Map<String, dynamic>.from(order);
     }
     return <String, dynamic>{};
   }
