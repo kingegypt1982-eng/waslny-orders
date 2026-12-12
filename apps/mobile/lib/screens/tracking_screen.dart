@@ -598,7 +598,9 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen>
                     onBack: () =>
                         context.canPop() ? context.pop() : context.go('/'),
                     onRefresh: _load,
-                    onOpenChat: () => _openChat(order!),
+                    onOpenChat: () {
+                      if (order != null) _openChat(order);
+                    },
                   ),
                   if (order == null)
                     Expanded(

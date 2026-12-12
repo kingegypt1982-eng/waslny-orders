@@ -48,6 +48,29 @@ void main() {
     );
   });
 
+  testWidgets('chat action is inert while the order is still loading', (
+    tester,
+  ) async {
+    final api = _TrackingApiClient(await _preferences())
+      ..orderCompleter = Completer<Map<String, dynamic>>();
+    await _pumpTracking(tester, api);
+
+    final header = tester.widget(
+      find.byWidgetPredicate(
+        (widget) => widget.runtimeType.toString() == '_THeader',
+      ),
+    );
+    // kChatEnabled is off, so the chat button is not built; invoking the
+    // header action directly must not dereference a missing order.
+    (header as dynamic).onOpenChat();
+    expect(tester.takeException(), isNull);
+
+    api.orderCompleter!.complete(Map<String, dynamic>.from(api.order));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.byKey(const ValueKey('captain-search-card')), findsOneWidget);
+  });
+
   testWidgets('client sees and opens the captain invoice for purchase orders', (
     tester,
   ) async {
@@ -806,6 +829,7 @@ class _TrackingApiClient extends ApiClient {
   Map<String, dynamic>? pickupProof;
   Completer<Map<String, dynamic>>? cancelCompleter;
   Completer<Map<String, dynamic>>? ratingCompleter;
+  Completer<Map<String, dynamic>>? orderCompleter;
   bool ratingConflict = false;
   final order = <String, dynamic>{
     'id': 'order-1',
@@ -859,7 +883,7 @@ class _TrackingApiClient extends ApiClient {
       }
       return Map<String, dynamic>.from(pickupProof!);
     }
-    return Map<String, dynamic>.from(order);
+    return orderCompleter?.future ?? Map<String, dynamic>.from(order);
   }
 
   @override
