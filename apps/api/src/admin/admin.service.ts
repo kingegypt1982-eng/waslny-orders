@@ -784,6 +784,15 @@ export class AdminService {
 
       const updated = await tx.order.update({ where: { id: orderId }, data });
 
+      // Admin completion follows the same accounting as the client/system
+      // paths: a completed trip is counted for the captain.
+      if (nextStatus === OrderStatus.COMPLETED && currentStatus !== OrderStatus.COMPLETED && newCaptainId) {
+        await tx.captainProfile.update({
+          where: { userId: newCaptainId },
+          data: { totalTrips: { increment: 1 } },
+        });
+      }
+
       if (nextStatus !== order.status || captainChanged) {
         const notes: string[] = [];
         if (captainChanged) {

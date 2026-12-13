@@ -17,7 +17,7 @@ describe('AdminService', () => {
   const tx = {
     order: { findUnique: jest.fn(), update: jest.fn() },
     orderEvent: { create: jest.fn().mockResolvedValue({ id: 'e1' }) },
-    captainProfile: { findUnique: jest.fn() },
+    captainProfile: { findUnique: jest.fn(), update: jest.fn() },
     wallet: { updateMany: jest.fn(), update: jest.fn(), upsert: jest.fn() },
     walletTransaction: { create: jest.fn(), findFirst: jest.fn() },
     captainAdvance: { findUnique: jest.fn(), create: jest.fn(), update: jest.fn(), aggregate: jest.fn() },
@@ -188,6 +188,19 @@ describe('AdminService', () => {
     id: 'o1', reference: 'WS-1', clientId: 'c1', captainId: 'capA',
     status: 'ACCEPTED', commission: 20, price: 200, deliveredAt: null, completedAt: null,
   };
+
+  it('counts the trip when an admin completes an order', async () => {
+    tx.order.findUnique.mockResolvedValue({ ...assignedOrder, status: 'DELIVERED' });
+    tx.order.update.mockImplementation(async ({ data }: any) => ({ ...assignedOrder, ...data }));
+    tx.captainProfile.update.mockResolvedValue({ totalTrips: 3 });
+
+    await service.updateOrder('o1', { status: 'COMPLETED' }, 'admin1');
+
+    expect(tx.captainProfile.update).toHaveBeenCalledWith({
+      where: { userId: 'capA' },
+      data: { totalTrips: { increment: 1 } },
+    });
+  });
 
   it('reassigns a captain: debits the new holder, refunds the previous one', async () => {    tx.order.findUnique.mockResolvedValue({ ...assignedOrder });
     tx.captainProfile.findUnique.mockResolvedValue({ status: 'ACTIVE' });
