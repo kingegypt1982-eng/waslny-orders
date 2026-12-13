@@ -48,6 +48,12 @@ import { CloseCaptainAdvanceDto } from './dto/close-captain-advance.dto';
 import { CreateCaptainAdvanceDto } from './dto/create-captain-advance.dto';
 import { AdminCommissionRefundsQueryDto } from './dto/admin-commission-refunds-query.dto';
 import { maxOpenTotal, perAdvanceMax } from '../common/advance-limits';
+import {
+  commissionForPrice,
+  effectiveCommissionPercent,
+  isPromoActive,
+} from '../welcome-offer/commission';
+import { WelcomeOfferService } from '../welcome-offer/welcome-offer.service';
 
 @Injectable()
 export class AdminService {
@@ -63,6 +69,7 @@ export class AdminService {
     private readonly storage: StorageService,
     private readonly fcm: FcmService,
     private readonly proofStorage: OrderProofStorageService,
+    private readonly welcomeOffer: WelcomeOfferService,
   ) {}
 
   async dashboard() {
@@ -471,6 +478,23 @@ export class AdminService {
         });
       }
     }
+
+    // First-time approval only: suspended captains who are re-activated keep
+    // their existing grant (or stay without one for the manual admin grant).
+    const firstApproval =
+      status === CaptainStatus.ACTIVE &&
+      current.status !== CaptainStatus.ACTIVE &&
+      current.status !== CaptainStatus.SUSPENDED;
+    if (firstApproval) {
+      try {
+        await this.welcomeOffer.ensureGrant(userId);
+      } catch (error) {
+        // The approval is already saved; a bonus failure must never undo it.
+        this.logger.warn(
+          `Welcome offer grant was not created (${error instanceof Error ? error.name : 'UnknownError'})`,
+        );
+      }
+    }
     return captain;
   }
 
@@ -626,6 +650,12 @@ export class AdminService {
     return this.prisma.$transaction(async (tx) => {
       const order = await tx.order.findUnique({ where: { id: orderId } });
       if (!order) throw new NotFoundException('Order not found');
+      // The amount the current/previous captain actually paid. It may be the
+      // promo amount, so every refund path must use this snapshot.
+      const previousCommission = new Prisma.Decimal(order.commission);
+      let nextCommission: Prisma.Decimal | null = null;
+      let nextCommissionPercent: number | null = null;
+      let nextGrantId: string | null = null;
 
       const TERMINAL_STATUSES: OrderStatus[] = [OrderStatus.COMPLETED, OrderStatus.CANCELLED];
       const currentStatus: OrderStatus = order.status;
@@ -654,9 +684,24 @@ export class AdminService {
       if (captainChanged && newCaptainId && !cancelling) {
         const captain = await tx.captainProfile.findUnique({ where: { userId: newCaptainId } });
         if (!captain || captain.status !== CaptainStatus.ACTIVE) throw new ForbiddenException('Captain is not approved');
+        const now = new Date();
+        const promoGrant = await tx.welcomeBonusGrant.findUnique({
+          where: { captainId: newCaptainId },
+          select: { id: true, promoEndsAt: true, promoCommissionPercent: true },
+        });
+        const pricing = await tx.pricingSettings.upsert({ where: { id: 'default' }, update: {}, create: {} });
+        nextCommissionPercent = effectiveCommissionPercent(
+          Number(pricing.commissionPercent),
+          promoGrant,
+          now,
+        );
+        nextCommission = new Prisma.Decimal(
+          commissionForPrice(Number(order.price), nextCommissionPercent),
+        );
+        nextGrantId = isPromoActive(promoGrant, now) ? promoGrant?.id ?? null : null;
         const debit = await tx.wallet.updateMany({
-          where: { userId: newCaptainId, balance: { gte: order.commission } },
-          data: { balance: { decrement: order.commission } },
+          where: { userId: newCaptainId, balance: { gte: nextCommission } },
+          data: { balance: { decrement: nextCommission } },
         });
         if (!debit.count) throw new UnprocessableEntityException('Captain wallet cannot cover the commission');
         await tx.walletTransaction.create({
@@ -664,7 +709,7 @@ export class AdminService {
             userId: newCaptainId,
             orderId,
             type: WalletTransactionType.ORDER_COMMISSION,
-            amount: new Prisma.Decimal(order.commission).negated(),
+            amount: nextCommission.negated(),
             note: 'Commission reserved on admin reassignment',
           },
         });
@@ -689,7 +734,7 @@ export class AdminService {
               orderBy: { createdAt: 'desc' },
               select: { amount: true },
             });
-            const amount = commissionTx ? new Prisma.Decimal(commissionTx.amount).abs() : new Prisma.Decimal(order.commission);
+            const amount = commissionTx ? new Prisma.Decimal(commissionTx.amount).abs() : previousCommission;
             try {
               await tx.commissionRefundCase.create({
                 data: {
@@ -707,13 +752,13 @@ export class AdminService {
           }
         } else {
           // Immediate refund: reassign or unassign.
-          await tx.wallet.update({ where: { userId: previousHolder }, data: { balance: { increment: order.commission } } });
+          await tx.wallet.update({ where: { userId: previousHolder }, data: { balance: { increment: previousCommission } } });
           await tx.walletTransaction.create({
             data: {
               userId: previousHolder,
               orderId,
               type: WalletTransactionType.COMMISSION_REFUND,
-              amount: order.commission,
+              amount: previousCommission,
               note: cancelling ? 'Commission refunded on admin cancellation' : 'Commission released on admin reassignment',
             },
           });
@@ -729,6 +774,11 @@ export class AdminService {
         if (newCaptainId && !previousHolder) data.acceptedAt = new Date();
       }
       data.status = nextStatus;
+      if (nextCommission) {
+        data.commission = nextCommission;
+        data.commissionPercentApplied = new Prisma.Decimal(nextCommissionPercent ?? 0);
+        data.welcomeOfferGrantId = nextGrantId;
+      }
       if (nextStatus === OrderStatus.DELIVERED && !order.deliveredAt) data.deliveredAt = new Date();
       if (nextStatus === OrderStatus.COMPLETED && !order.completedAt) data.completedAt = new Date();
 

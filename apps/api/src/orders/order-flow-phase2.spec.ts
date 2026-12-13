@@ -18,6 +18,7 @@ describe('Order flow phase 2 guards, location and rating', () => {
     orderSkip: { deleteMany: jest.fn(), upsert: jest.fn() },
     captainProfile: { findUnique: jest.fn(), update: jest.fn(), updateMany: jest.fn() },
     pricingSettings: { upsert: jest.fn() },
+    welcomeBonusGrant: { findUnique: jest.fn() },
     wallet: { updateMany: jest.fn(), update: jest.fn() },
     walletTransaction: { create: jest.fn() },
     user: { findUnique: jest.fn() },
@@ -31,6 +32,7 @@ describe('Order flow phase 2 guards, location and rating', () => {
     orderEvent: { findMany: jest.fn() },
     captainProfile: { findUnique: jest.fn(), update: jest.fn() },
     pricingSettings: { upsert: jest.fn() },
+    welcomeBonusGrant: { findUnique: jest.fn() },
     user: { findUnique: jest.fn() },
     wallet: { findUnique: jest.fn() },
     orderRating: { findUnique: jest.fn(), findFirst: jest.fn() },
@@ -65,7 +67,9 @@ describe('Order flow phase 2 guards, location and rating', () => {
     prisma.$queryRaw.mockResolvedValue([]);
     prisma.$executeRaw.mockResolvedValue(1);
     prisma.pricingSettings.upsert.mockResolvedValue({ basePrice: 30, pricePerKm: 8, commissionPercent: 10, minimumWalletBalance: 0, disabledCategories: [] });
-    tx.pricingSettings.upsert.mockResolvedValue({ minimumWalletBalance: 0 });
+    tx.pricingSettings.upsert.mockResolvedValue({ minimumWalletBalance: 0, commissionPercent: 10 });
+    tx.welcomeBonusGrant.findUnique.mockResolvedValue(null);
+    prisma.welcomeBonusGrant.findUnique.mockResolvedValue(null);
     prisma.user.findUnique.mockResolvedValue({ phone: '+201000000000' });
     tx.user.findUnique.mockResolvedValue({ phone: '+201000000000' });
     notifications.create.mockResolvedValue({ id: 'n1' });
@@ -336,7 +340,7 @@ describe('Order flow phase 2 guards, location and rating', () => {
     );
   });
 
-  const pendingZeroOrder = { id: 'o-zero', status: 'SEARCHING_CAPTAIN', captainId: null, commission: 0, reference: 'WS-0' };
+  const pendingZeroOrder = { id: 'o-zero', status: 'SEARCHING_CAPTAIN', captainId: null, commission: 0, price: 0, reference: 'WS-0' };
 
   async function acceptZeroOrder() {
     tx.order.findUnique.mockResolvedValue(pendingZeroOrder);
@@ -359,7 +363,7 @@ describe('Order flow phase 2 guards, location and rating', () => {
   });
 
   it('still rejects an order whose commission exceeds the wallet balance', async () => {
-    tx.order.findUnique.mockResolvedValue({ ...pendingZeroOrder, commission: 10 });
+    tx.order.findUnique.mockResolvedValue({ ...pendingZeroOrder, commission: 10, price: 100 });
     tx.captainProfile.findUnique.mockResolvedValue({ userId: 'cap1', status: 'ACTIVE' });
     tx.wallet.updateMany.mockResolvedValue({ count: 0 });
 

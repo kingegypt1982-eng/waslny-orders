@@ -44,6 +44,7 @@ describe('AdminService captains national ID', () => {
       { list: jest.fn().mockResolvedValue([]), get: jest.fn() } as any,
       { notifyUser: jest.fn() } as any,
       { get: jest.fn(), put: jest.fn(), delete: jest.fn(), exists: jest.fn(), list: jest.fn() } as any,
+      { ensureGrant: jest.fn().mockResolvedValue({ granted: false, reason: 'disabled' }) } as any,
     );
 
     const result = await service.captains({});
@@ -76,6 +77,7 @@ describe('AdminService captains national ID', () => {
       { list: jest.fn().mockResolvedValue([]), get: jest.fn() } as any,
       { notifyUser: jest.fn() } as any,
       { get: jest.fn(), put: jest.fn(), delete: jest.fn(), exists: jest.fn(), list: jest.fn() } as any,
+      { ensureGrant: jest.fn().mockResolvedValue({ granted: false, reason: 'disabled' }) } as any,
     );
 
     const result = await service.captain('u1');

@@ -34,6 +34,11 @@ import { StorageService } from '../storage/storage.service';
 import { OrderProofStorageService } from '../storage/order-proof-storage.service';
 import { PROOF_FILE_UNAVAILABLE_MESSAGE } from '../storage/object-storage';
 import { belongsToCaptain, storedDocumentKey } from '../storage/document-types';
+import {
+  commissionForPrice,
+  effectiveCommissionPercent,
+  isPromoActive,
+} from '../welcome-offer/commission';
 
 const radians = (degrees: number) => degrees * Math.PI / 180;
 
@@ -757,6 +762,17 @@ export class OrdersService {
       select: { balance: true },
     });
     if (Number(wallet?.balance ?? 0) < Number(settings.minimumWalletBalance)) return [];
+    const now = new Date();
+    const promoGrant = await this.prisma.welcomeBonusGrant.findUnique({
+      where: { captainId: userId },
+      select: { id: true, promoEndsAt: true, promoCommissionPercent: true },
+    });
+    const promoActive = isPromoActive(promoGrant, now);
+    const promoPercent = effectiveCommissionPercent(
+      Number(settings.commissionPercent),
+      promoGrant,
+      now,
+    );
     const minRadius = Number(settings.minRadiusKm ?? DEFAULT_MIN_RADIUS_KM);
     const maxRadius = Number(settings.maxRadiusKm ?? DEFAULT_MAX_RADIUS_KM);
     const ownRadius = Number(captain.serviceRadiusKm) || maxRadius;
@@ -776,6 +792,11 @@ export class OrdersService {
     return orders
       .map((order) => ({
         ...order,
+        // The captain sees the promo commission before accepting, matching
+        // what accept() will actually reserve.
+        ...(promoActive
+          ? { commission: commissionForPrice(Number(order.price), promoPercent) }
+          : {}),
         distanceToPickupKm: round2(distanceKm(latitude, longitude, order.pickupLatitude, order.pickupLongitude)),
       }))
       .filter((order) => order.distanceToPickupKm <= radiusKm);
@@ -876,24 +897,45 @@ export class OrdersService {
       ))) {
         throw ackRequired(PolicyAcknowledgementType.SENSITIVE_CATEGORY, { orderId, category: order.category });
       }
-      const required = Math.max(Number(order.commission), Number(pricing.minimumWalletBalance));
+      const now = new Date();
+      const promoGrant = await tx.welcomeBonusGrant.findUnique({
+        where: { captainId },
+        select: { id: true, promoEndsAt: true, promoCommissionPercent: true },
+      });
+      const promoActive = isPromoActive(promoGrant, now);
+      const appliedPercent = effectiveCommissionPercent(
+        Number(pricing.commissionPercent),
+        promoGrant,
+        now,
+      );
+      const commission = new Prisma.Decimal(
+        commissionForPrice(Number(order.price), appliedPercent),
+      );
+      const required = Math.max(Number(commission), Number(pricing.minimumWalletBalance));
       // A zero-cost order must not require a Wallet row or attempt a zero debit.
       if (required > 0) {
         const debit = await tx.wallet.updateMany({
           where: { userId: captainId, balance: { gte: new Prisma.Decimal(required) } },
-          data: { balance: { decrement: new Prisma.Decimal(order.commission) } },
+          data: { balance: { decrement: commission } },
         });
         if (!debit.count) throw new UnprocessableEntityException('Insufficient wallet balance to accept this order');
       }
       const assigned = await tx.order.updateMany({
         where: { id: orderId, captainId: null, status: { in: [OrderStatus.PENDING, OrderStatus.SEARCHING_CAPTAIN] } },
-        data: { captainId, status: OrderStatus.ACCEPTED, acceptedAt: new Date() },
+        data: {
+          captainId,
+          status: OrderStatus.ACCEPTED,
+          acceptedAt: now,
+          commission,
+          commissionPercentApplied: new Prisma.Decimal(appliedPercent),
+          welcomeOfferGrantId: promoActive ? promoGrant?.id ?? null : null,
+        },
       });
       if (!assigned.count) throw new ConflictException('Order was accepted by another captain');
       await tx.orderSkip.deleteMany({ where: { orderId } });
       if (required > 0) {
         await tx.walletTransaction.create({
-          data: { userId: captainId, orderId, type: WalletTransactionType.ORDER_COMMISSION, amount: new Prisma.Decimal(order.commission).negated(), note: 'Order commission reserved at acceptance' },
+          data: { userId: captainId, orderId, type: WalletTransactionType.ORDER_COMMISSION, amount: commission.negated(), note: 'Order commission reserved at acceptance' },
         });
       }
       const updated = await tx.order.findUnique({ where: { id: orderId } });

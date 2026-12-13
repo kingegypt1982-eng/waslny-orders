@@ -18,6 +18,7 @@ describe('AdminService captain review', () => {
   const chat = { getOrderChat: jest.fn() };
   const storage = { list: jest.fn(), get: jest.fn() };
   const fcm = { notifyUser: jest.fn().mockResolvedValue(undefined) };
+  const welcomeOffer = { ensureGrant: jest.fn().mockResolvedValue({ granted: true, reason: 'granted' }) };
   const orderEvents = new OrderEventsService({ orderEvent: { findMany: jest.fn() } } as unknown as PrismaService);
   const service = new AdminService(
     prisma as unknown as PrismaService,
@@ -28,6 +29,7 @@ describe('AdminService captain review', () => {
     storage as any,
     fcm as any,
     { get: jest.fn(), put: jest.fn(), delete: jest.fn(), exists: jest.fn(), list: jest.fn() } as any,
+    welcomeOffer as any,
   );
 
   const completeProfile = {
@@ -75,6 +77,35 @@ describe('AdminService captain review', () => {
       screen: 'CAPTAIN_REVIEW',
       status: 'ACTIVE',
     });
+  });
+
+  it('requests the welcome bonus on a first-time approval', async () => {
+    prisma.captainProfile.findUnique.mockResolvedValue({ ...completeProfile });
+    prisma.captainProfile.update.mockImplementation(async ({ data }: any) => ({ userId: 'u1', ...data }));
+
+    await service.reviewCaptain('u1', CaptainStatus.ACTIVE);
+
+    expect(welcomeOffer.ensureGrant).toHaveBeenCalledWith('u1');
+  });
+
+  it('never re-grants when a suspended captain is reactivated', async () => {
+    prisma.captainProfile.findUnique.mockResolvedValue({ ...completeProfile, status: CaptainStatus.SUSPENDED });
+    prisma.captainProfile.update.mockImplementation(async ({ data }: any) => ({ userId: 'u1', ...data }));
+
+    await service.reviewCaptain('u1', CaptainStatus.ACTIVE);
+
+    expect(welcomeOffer.ensureGrant).not.toHaveBeenCalled();
+  });
+
+  it('keeps the approval committed when the welcome grant throws', async () => {
+    prisma.captainProfile.findUnique.mockResolvedValue({ ...completeProfile });
+    prisma.captainProfile.update.mockImplementation(async ({ data }: any) => ({ userId: 'u1', ...data }));
+    welcomeOffer.ensureGrant.mockRejectedValueOnce(new Error('wallet down'));
+
+    await expect(service.reviewCaptain('u1', CaptainStatus.ACTIVE)).resolves.toMatchObject({
+      status: CaptainStatus.ACTIVE,
+    });
+    expect(prisma.captainProfile.update).toHaveBeenCalled();
   });
 
   it('blocks approval while a required document is missing', async () => {

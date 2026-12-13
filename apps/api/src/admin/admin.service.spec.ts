@@ -23,6 +23,7 @@ describe('AdminService', () => {
     captainAdvance: { findUnique: jest.fn(), create: jest.fn(), update: jest.fn(), aggregate: jest.fn() },
     commissionRefundCase: { create: jest.fn(), findUnique: jest.fn(), findMany: jest.fn(), update: jest.fn(), updateMany: jest.fn() },
     pricingSettings: { upsert: jest.fn() },
+    welcomeBonusGrant: { findUnique: jest.fn().mockResolvedValue(null) },
     advanceRequest: { updateMany: jest.fn(), findUnique: jest.fn(), update: jest.fn() },
   };
   const prisma = {
@@ -49,6 +50,7 @@ describe('AdminService', () => {
   const storage = { get: jest.fn(), list: jest.fn() };
   const proofStorage = { get: jest.fn(), put: jest.fn(), delete: jest.fn(), exists: jest.fn(), list: jest.fn() };
   const fcm = { notifyUser: jest.fn().mockResolvedValue(undefined) };
+  const welcomeOffer = { ensureGrant: jest.fn().mockResolvedValue({ granted: false, reason: 'disabled' }) };
   const service = new AdminService(
     prisma as unknown as PrismaService,
     notifications as unknown as NotificationsService,
@@ -58,11 +60,14 @@ describe('AdminService', () => {
     storage as any,
     fcm as any,
     proofStorage as any,
+    welcomeOffer as any,
   );
 
   beforeEach(() => {
     jest.clearAllMocks();
     prisma.$transaction.mockImplementation(async (callback: any) => callback(tx));
+    tx.pricingSettings.upsert.mockResolvedValue({ commissionPercent: 10, commissionRefundDelayHours: 24 });
+    tx.welcomeBonusGrant.findUnique.mockResolvedValue(null);
     storage.get.mockResolvedValue({
       stream: 'stream',
       contentType: 'image/jpeg',
@@ -181,11 +186,10 @@ describe('AdminService', () => {
 
   const assignedOrder = {
     id: 'o1', reference: 'WS-1', clientId: 'c1', captainId: 'capA',
-    status: 'ACCEPTED', commission: 20, deliveredAt: null, completedAt: null,
+    status: 'ACCEPTED', commission: 20, price: 200, deliveredAt: null, completedAt: null,
   };
 
-  it('reassigns a captain: debits the new holder, refunds the previous one', async () => {
-    tx.order.findUnique.mockResolvedValue({ ...assignedOrder });
+  it('reassigns a captain: debits the new holder, refunds the previous one', async () => {    tx.order.findUnique.mockResolvedValue({ ...assignedOrder });
     tx.captainProfile.findUnique.mockResolvedValue({ status: 'ACTIVE' });
     tx.wallet.updateMany.mockResolvedValue({ count: 1 });
     tx.order.update.mockImplementation(async ({ data }: any) => ({ ...assignedOrder, ...data }));
@@ -201,6 +205,32 @@ describe('AdminService', () => {
       where: { id: 'o1' },
       data: expect.objectContaining({ captain: { connect: { id: 'capB' } }, status: 'ACCEPTED' }),
     });
+  });
+
+  it('applies the promo rate when reassigning to an eligible captain', async () => {
+    tx.order.findUnique.mockResolvedValue({ ...assignedOrder });
+    tx.captainProfile.findUnique.mockResolvedValue({ status: 'ACTIVE' });
+    tx.wallet.updateMany.mockResolvedValue({ count: 1 });
+    tx.order.update.mockImplementation(async ({ data }: any) => ({ ...assignedOrder, ...data }));
+    tx.pricingSettings.upsert.mockResolvedValue({ commissionPercent: 10 });
+    tx.welcomeBonusGrant.findUnique.mockResolvedValueOnce({
+      id: 'g1',
+      promoEndsAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+      promoCommissionPercent: 5,
+    });
+
+    await service.updateOrder('o1', { captainId: 'capB' });
+
+    expect(tx.wallet.updateMany.mock.calls[0][0].data.balance.decrement.toString()).toBe('10');
+    const update = tx.order.update.mock.calls[0][0].data;
+    expect(update.commission.toString()).toBe('10');
+    expect(update.commissionPercentApplied.toString()).toBe('5');
+    expect(update.welcomeOfferGrantId).toBe('g1');
+    // The previous holder is refunded exactly what the order stored.
+    const refund = tx.walletTransaction.create.mock.calls.find(
+      (call) => call[0].data.type === 'COMMISSION_REFUND',
+    );
+    expect(refund?.[0].data.amount.toString()).toBe('20');
   });
 
   it('refunds exactly once when reassigning and cancelling in one call', async () => {

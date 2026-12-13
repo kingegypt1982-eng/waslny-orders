@@ -19,6 +19,7 @@ describe('OrdersService wallet rules', () => {
     purchaseInvoice: { findUnique: jest.fn(), create: jest.fn(), updateMany: jest.fn() },
     captainProfile: { findUnique: jest.fn(), update: jest.fn() },
     pricingSettings: { upsert: jest.fn() },
+    welcomeBonusGrant: { findUnique: jest.fn() },
     wallet: { updateMany: jest.fn(), update: jest.fn() },
     walletTransaction: { create: jest.fn(), findFirst: jest.fn() },
     user: { findUnique: jest.fn() },
@@ -34,6 +35,7 @@ describe('OrdersService wallet rules', () => {
     pricingSettings: { upsert: jest.fn() },
     captainProfile: { findUnique: jest.fn(), update: jest.fn() },
     wallet: { findUnique: jest.fn() },
+    welcomeBonusGrant: { findUnique: jest.fn() },
     user: { findUnique: jest.fn() },
     commissionRefundCase: { create: jest.fn(), findUnique: jest.fn(), findMany: jest.fn(), update: jest.fn(), updateMany: jest.fn() },
   };
@@ -69,7 +71,9 @@ describe('OrdersService wallet rules', () => {
     jest.clearAllMocks();
     delete process.env.PUBLIC_API_URL;
     prisma.$transaction.mockImplementation(async (callback: any) => callback(tx));
-    tx.pricingSettings.upsert.mockResolvedValue({ minimumWalletBalance: 0 });
+    tx.pricingSettings.upsert.mockResolvedValue({ minimumWalletBalance: 0, commissionPercent: 10 });
+    tx.welcomeBonusGrant.findUnique.mockResolvedValue(null);
+    prisma.welcomeBonusGrant.findUnique.mockResolvedValue(null);
     prisma.pricingSettings.upsert.mockResolvedValue({ basePrice: 30, pricePerKm: 8, commissionPercent: 10, minimumWalletBalance: 0, disabledCategories: [], minRadiusKm: 2, maxRadiusKm: 15 });
     prisma.user.findUnique.mockResolvedValue({ phone: '+201000000000' });
     tx.user.findUnique.mockResolvedValue({ phone: '+201000000000' });
@@ -84,11 +88,12 @@ describe('OrdersService wallet rules', () => {
     status: 'ACCEPTED',
     category: ShipmentCategory.PURCHASES,
     commission: 15,
+    price: 150,
   };
 
   it('reserves commission atomically when a captain accepts', async () => {
     tx.order.findUnique
-      .mockResolvedValueOnce({ id: 'o1', status: 'SEARCHING_CAPTAIN', captainId: null, commission: 15 })
+      .mockResolvedValueOnce({ id: 'o1', status: 'SEARCHING_CAPTAIN', captainId: null, commission: 15, price: 150 })
       .mockResolvedValueOnce({ ...acceptedOrder, status: 'ACCEPTED' });
     tx.captainProfile.findUnique.mockResolvedValue({ status: 'ACTIVE' });
     tx.wallet.updateMany.mockResolvedValue({ count: 1 });
@@ -111,7 +116,7 @@ describe('OrdersService wallet rules', () => {
   });
 
   it('rejects acceptance with insufficient wallet balance', async () => {
-    tx.order.findUnique.mockResolvedValue({ id: 'o1', status: 'SEARCHING_CAPTAIN', captainId: null, commission: 50 });
+    tx.order.findUnique.mockResolvedValue({ id: 'o1', status: 'SEARCHING_CAPTAIN', captainId: null, commission: 50, price: 500 });
     tx.captainProfile.findUnique.mockResolvedValue({ status: 'ACTIVE' });
     tx.wallet.updateMany.mockResolvedValue({ count: 0 });
 
@@ -602,7 +607,7 @@ describe('OrdersService wallet rules', () => {
   });
 
   it('rejects acceptance when the captain phone is missing', async () => {
-    tx.order.findUnique.mockResolvedValue({ id: 'o1', status: 'SEARCHING_CAPTAIN', captainId: null, commission: 15 });
+    tx.order.findUnique.mockResolvedValue({ id: 'o1', status: 'SEARCHING_CAPTAIN', captainId: null, commission: 15, price: 150 });
     tx.captainProfile.findUnique.mockResolvedValue({ status: 'ACTIVE' });
     tx.user.findUnique.mockResolvedValueOnce({ phone: '  ' });
     await expect(service.accept('o1', 'cap1')).rejects.toMatchObject({
@@ -614,7 +619,7 @@ describe('OrdersService wallet rules', () => {
 
   it('records an event when a captain accepts', async () => {
     tx.order.findUnique
-      .mockResolvedValueOnce({ id: 'o1', status: 'SEARCHING_CAPTAIN', captainId: null, commission: 15 })
+      .mockResolvedValueOnce({ id: 'o1', status: 'SEARCHING_CAPTAIN', captainId: null, commission: 15, price: 150 })
       .mockResolvedValueOnce({ ...acceptedOrder, status: 'ACCEPTED' });
     tx.captainProfile.findUnique.mockResolvedValue({ status: 'ACTIVE' });
     tx.wallet.updateMany.mockResolvedValue({ count: 1 });
@@ -1677,6 +1682,162 @@ describe('OrdersService wallet rules', () => {
       });
       expect(select.client.select.email).toBeUndefined();
       expect(select.client.select.wallet).toBeUndefined();
+    });
+  });
+
+  describe('welcome offer promo commission', () => {
+    const future = () => new Date(Date.now() + 10 * 24 * 60 * 60 * 1000);
+    const past = () => new Date(Date.now() - 24 * 60 * 60 * 1000);
+
+    it('shows the promo commission in the available feed for an eligible captain', async () => {
+      prisma.captainProfile.findUnique.mockResolvedValue({ status: 'ACTIVE', isOnline: true, serviceRadiusKm: 10 });
+      prisma.captainProfile.update.mockResolvedValue({});
+      prisma.order.findMany.mockResolvedValue([
+        { id: 'near', pickupLatitude: 30.05, pickupLongitude: 31.24, price: 200, commission: 20 },
+      ]);
+      prisma.welcomeBonusGrant.findUnique.mockResolvedValue({
+        id: 'g1',
+        promoEndsAt: future(),
+        promoCommissionPercent: 5,
+      });
+
+      const result = await service.available('cap1', 30.0444, 31.2357);
+
+      expect(result[0].commission).toBe(10);
+    });
+
+    it('keeps the normal commission in the feed once the promo window ends', async () => {
+      prisma.captainProfile.findUnique.mockResolvedValue({ status: 'ACTIVE', isOnline: true, serviceRadiusKm: 10 });
+      prisma.captainProfile.update.mockResolvedValue({});
+      prisma.order.findMany.mockResolvedValue([
+        { id: 'near', pickupLatitude: 30.05, pickupLongitude: 31.24, price: 200, commission: 20 },
+      ]);
+      prisma.welcomeBonusGrant.findUnique.mockResolvedValue({
+        id: 'g1',
+        promoEndsAt: past(),
+        promoCommissionPercent: 5,
+      });
+
+      const result = await service.available('cap1', 30.0444, 31.2357);
+
+      expect(result[0].commission).toBe(20);
+    });
+
+    it('reserves the promo commission and records the applied percent at acceptance', async () => {
+      tx.order.findUnique.mockResolvedValue({
+        id: 'o1',
+        status: 'SEARCHING_CAPTAIN',
+        captainId: null,
+        commission: 20,
+        price: 200,
+      });
+      tx.captainProfile.findUnique.mockResolvedValue({ status: 'ACTIVE' });
+      tx.wallet.updateMany.mockResolvedValue({ count: 1 });
+      tx.order.updateMany.mockResolvedValue({ count: 1 });
+      tx.welcomeBonusGrant.findUnique.mockResolvedValue({
+        id: 'g1',
+        promoEndsAt: future(),
+        promoCommissionPercent: 5,
+      });
+
+      await service.accept('o1', 'cap1');
+
+      const update = tx.order.updateMany.mock.calls[0][0].data;
+      expect(update.commission.toString()).toBe('10');
+      expect(update.commissionPercentApplied.toString()).toBe('5');
+      expect(update.welcomeOfferGrantId).toBe('g1');
+      expect(tx.wallet.updateMany.mock.calls[0][0].data.balance.decrement.toString()).toBe('10');
+      expect(
+        tx.walletTransaction.create.mock.calls[0][0].data.amount.toString(),
+      ).toBe('-10');
+    });
+
+    it('uses the normal commission when the promo window has ended', async () => {
+      tx.order.findUnique.mockResolvedValue({
+        id: 'o1',
+        status: 'SEARCHING_CAPTAIN',
+        captainId: null,
+        commission: 20,
+        price: 200,
+      });
+      tx.captainProfile.findUnique.mockResolvedValue({ status: 'ACTIVE' });
+      tx.wallet.updateMany.mockResolvedValue({ count: 1 });
+      tx.order.updateMany.mockResolvedValue({ count: 1 });
+      tx.welcomeBonusGrant.findUnique.mockResolvedValue({
+        id: 'g1',
+        promoEndsAt: past(),
+        promoCommissionPercent: 5,
+      });
+
+      await service.accept('o1', 'cap1');
+
+      const update = tx.order.updateMany.mock.calls[0][0].data;
+      expect(update.commission.toString()).toBe('20');
+      expect(update.commissionPercentApplied.toString()).toBe('10');
+      expect(update.welcomeOfferGrantId).toBeNull();
+    });
+
+    it('uses the normal commission when the captain has no grant', async () => {
+      tx.order.findUnique.mockResolvedValue({
+        id: 'o1',
+        status: 'SEARCHING_CAPTAIN',
+        captainId: null,
+        commission: 20,
+        price: 200,
+      });
+      tx.captainProfile.findUnique.mockResolvedValue({ status: 'ACTIVE' });
+      tx.wallet.updateMany.mockResolvedValue({ count: 1 });
+      tx.order.updateMany.mockResolvedValue({ count: 1 });
+      tx.welcomeBonusGrant.findUnique.mockResolvedValue(null);
+
+      await service.accept('o1', 'cap1');
+
+      const update = tx.order.updateMany.mock.calls[0][0].data;
+      expect(update.commission.toString()).toBe('20');
+      expect(update.commissionPercentApplied.toString()).toBe('10');
+      expect(update.welcomeOfferGrantId).toBeNull();
+    });
+
+    it('refunds the promo amount stored on the order on captain release', async () => {
+      tx.order.findUnique.mockResolvedValue({
+        ...acceptedOrder,
+        commission: 10,
+        price: 200,
+      });
+      tx.pricingSettings.upsert.mockResolvedValue({
+        captainReleaseRefundDelayed: false,
+        commissionRefundDelayHours: 24,
+      });
+      tx.order.update.mockResolvedValue({ ...acceptedOrder, captainId: null, status: 'SEARCHING_CAPTAIN' });
+
+      await service.release('o1', 'cap1');
+
+      const walletUpdate = tx.wallet.update.mock.calls[0][0];
+      expect(walletUpdate.data.balance.increment.toString()).toBe('10');
+      const refund = tx.walletTransaction.create.mock.calls[0][0].data;
+      expect(refund.type).toBe('COMMISSION_REFUND');
+      expect(refund.amount.toString()).toBe('10');
+    });
+
+    it('stores the promo amount in a delayed refund case when no commission row exists', async () => {
+      tx.order.findUnique.mockResolvedValue({
+        ...acceptedOrder,
+        commission: 10,
+        price: 200,
+      });
+      tx.pricingSettings.upsert.mockResolvedValue({
+        captainReleaseRefundDelayed: true,
+        commissionRefundDelayHours: 12,
+      });
+      tx.order.update.mockResolvedValue({ ...acceptedOrder, captainId: null, status: 'SEARCHING_CAPTAIN' });
+      tx.commissionRefundCase.findUnique.mockResolvedValue(null);
+      tx.walletTransaction.findFirst.mockResolvedValue(null);
+      tx.commissionRefundCase.create.mockResolvedValue({ id: 'crc1' });
+
+      await service.release('o1', 'cap1');
+
+      const created = tx.commissionRefundCase.create.mock.calls[0][0].data;
+      expect(created.amount.toString()).toBe('10');
     });
   });
 });
