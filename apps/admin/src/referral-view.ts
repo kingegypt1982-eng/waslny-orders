@@ -2,19 +2,14 @@ export type ReferralSettings = {
   id: string
   enabled: boolean
   rewardAmount: string | number
+  referralsPerReward: number
   qualifyingTrips: number
   maxRewardsPerCaptain: number | null
   activatedAt: string | null
   updatedAt: string | null
 }
 
-export type ReferralRewardRow = {
-  id: string
-  amount: string | number
-  status: 'PENDING' | 'PAID' | 'CAPPED'
-  createdAt: string
-  paidAt: string | null
-}
+export type ReferralRewardStatus = 'PENDING' | 'PAID' | 'CAPPED'
 
 export type ReferralRow = {
   id: string
@@ -26,7 +21,6 @@ export type ReferralRow = {
   voidReason?: string | null
   referrer?: { id: string; name: string; email: string } | null
   referredCaptain?: { id: string; name: string; email: string } | null
-  reward?: ReferralRewardRow | null
 }
 
 export type ReferralOverview = {
@@ -54,7 +48,7 @@ export const referralMoney = (value: unknown) => `${Number(value ?? 0).toFixed(2
 export const referralDate = (value: string | null | undefined) =>
   value ? new Date(value).toLocaleDateString('ar-EG', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'
 
-export const referralStatusLabel = (status: ReferralRow['status'] | ReferralRewardRow['status']) => {
+export const referralStatusLabel = (status: ReferralRow['status'] | ReferralRewardStatus) => {
   switch (status) {
     case 'PENDING':
       return 'قيد الانتظار'

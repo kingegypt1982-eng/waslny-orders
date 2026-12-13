@@ -41,13 +41,15 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 type FormState = {
   enabled: boolean
   rewardAmount: string
+  referralsPerReward: string
   qualifyingTrips: string
   maxRewardsPerCaptain: string
 }
 
 const toForm = (overview?: ReferralOverview): FormState => ({
   enabled: Boolean(overview?.settings.enabled),
-  rewardAmount: String(overview?.settings.rewardAmount ?? 100),
+  rewardAmount: String(overview?.settings.rewardAmount ?? 50),
+  referralsPerReward: String(overview?.settings.referralsPerReward ?? 10),
   qualifyingTrips: String(overview?.settings.qualifyingTrips ?? 3),
   maxRewardsPerCaptain:
     overview?.settings.maxRewardsPerCaptain == null ? '' : String(overview.settings.maxRewardsPerCaptain),
@@ -96,6 +98,7 @@ export default function ReferralsPage() {
     save.mutate({
       enabled: form.enabled,
       rewardAmount: Number(form.rewardAmount),
+      referralsPerReward: Number(form.referralsPerReward),
       qualifyingTrips: Number(form.qualifyingTrips),
       maxRewardsPerCaptain: form.maxRewardsPerCaptain.trim() === '' ? null : Number(form.maxRewardsPerCaptain),
     })
@@ -110,7 +113,7 @@ export default function ReferralsPage() {
         <div>
           <div className="eyebrow">CAPTAIN REFERRALS</div>
           <h1>إحالة الكباتن</h1>
-          <p>كل كابتن لديه كود ثابت. عند إكمال الكابتن المُحال عدد الرحلات المطلوب تُصرف مكافأة للمُحيل.</p>
+          <p>كل كابتن لديه كود ثابت. عند إكمال الكابتن المُحال عدد الرحلات المطلوب يصبح مؤهّلاً، وكل عدد محدد من الإحالات المؤهّلة يمنح المُحيل دفعة مكافأة.</p>
         </div>
       </div>
 
@@ -176,6 +179,17 @@ export default function ReferralsPage() {
                   />
                 </label>
                 <label>
+                  عدد الإحالات لكل دفعة مكافأة
+                  <input
+                    aria-label="عدد الإحالات لكل دفعة مكافأة"
+                    type="number"
+                    min={1}
+                    max={1000}
+                    value={form.referralsPerReward}
+                    onChange={(event) => update({ referralsPerReward: event.target.value })}
+                  />
+                </label>
+                <label>
                   عدد الرحلات المطلوب
                   <input
                     aria-label="عدد الرحلات المطلوب"
@@ -201,7 +215,7 @@ export default function ReferralsPage() {
                 <span>الحالة الحالية</span>
                 <strong>
                   {settings?.enabled
-                    ? `مفعّل — ${referralMoney(settings.rewardAmount)} بعد ${settings.qualifyingTrips} رحلات`
+                    ? `مفعّل — ${referralMoney(settings.rewardAmount)} لكل ${settings.referralsPerReward} إحالة مؤهّلة (بعد ${settings.qualifyingTrips} رحلات)`
                     : 'متوقف'}
                 </strong>
               </div>
@@ -255,17 +269,15 @@ export default function ReferralsPage() {
           <div className="table-scroll">
             <table>
               <thead>
-                <tr><th>المُحيل</th><th>المُحال</th><th>الحالة</th><th>المكافأة</th><th>التاريخ</th></tr>
+                <tr><th>المُحيل</th><th>المُحال</th><th>الكود</th><th>الحالة</th><th>التاريخ</th></tr>
               </thead>
               <tbody>
                 {overview.data.recent.map((referral) => (
                   <tr key={referral.id}>
                     <td>{referral.referrer?.name ?? '—'}</td>
                     <td>{referral.referredCaptain?.name ?? '—'}</td>
+                    <td>{referral.referralCode}</td>
                     <td>{referralStatusLabel(referral.status)}</td>
-                    <td className="amount">
-                      {referral.reward ? `${referralMoney(referral.reward.amount)} · ${referralStatusLabel(referral.reward.status)}` : '—'}
-                    </td>
                     <td>{referralDate(referral.createdAt)}</td>
                   </tr>
                 ))}

@@ -7,7 +7,8 @@ const overview: ReferralOverview = {
   settings: {
     id: 'default',
     enabled: true,
-    rewardAmount: '100.00',
+    rewardAmount: '50.00',
+    referralsPerReward: 10,
     qualifyingTrips: 3,
     maxRewardsPerCaptain: 5,
     activatedAt: '2026-12-01T00:00:00Z',
@@ -31,7 +32,6 @@ const overview: ReferralOverview = {
       qualifiedAt: '2026-12-12T00:00:00Z',
       referrer: { id: 'cap1', name: 'أحمد', email: 'a@x.com' },
       referredCaptain: { id: 'cap2', name: 'محمود', email: 'm@x.com' },
-      reward: { id: 'w1', amount: '100.00', status: 'PAID', createdAt: '2026-12-12T00:00:00Z', paidAt: '2026-12-12T00:00:00Z' },
     },
   ],
   topReferrers: [],
@@ -48,6 +48,7 @@ describe('ReferralsCard', () => {
     expect(card.textContent).toContain('6')
     expect(card.textContent).toContain('600.00 جنيه')
     expect(card.textContent).toContain('النظام مفعّل')
+    expect(card.textContent).toContain('لكل 10 إحالة')
     expect(card.textContent).toContain('سقف 5 مكافآت')
     expect(card.textContent).toContain('محمود')
   })

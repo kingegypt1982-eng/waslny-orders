@@ -52,7 +52,8 @@ export default function ReferralsCard({ data, error, onRetry }: Props) {
               {settings?.enabled ? 'النظام مفعّل' : 'النظام متوقف'}
             </span>
             <span>
-              المكافأة {referralMoney(settings?.rewardAmount)} · بعد {Number(settings?.qualifyingTrips ?? 0)} رحلات
+              المكافأة {referralMoney(settings?.rewardAmount)} لكل {Number(settings?.referralsPerReward ?? 0)} إحالة
+              مؤهّلة · بعد {Number(settings?.qualifyingTrips ?? 0)} رحلات
               {settings?.maxRewardsPerCaptain == null
                 ? ' · بلا سقف'
                 : ` · سقف ${Number(settings.maxRewardsPerCaptain)} مكافآت`}
@@ -65,9 +66,11 @@ export default function ReferralsCard({ data, error, onRetry }: Props) {
                 <li key={referral.id}>
                   <span>{referral.referredCaptain?.name ?? 'كابتن'}</span>
                   <b>
-                    {referral.reward
-                      ? `${referralMoney(referral.reward.amount)} · ${referral.reward.status}`
-                      : referral.status}
+                    {referral.status === 'QUALIFIED'
+                      ? 'مؤهّلة'
+                      : referral.status === 'VOID'
+                        ? 'ملغاة'
+                        : 'قيد الانتظار'}
                   </b>
                 </li>
               ))}

@@ -8,7 +8,8 @@ const overview: ReferralOverview = {
   settings: {
     id: 'default',
     enabled: false,
-    rewardAmount: '100.00',
+    rewardAmount: '50.00',
+    referralsPerReward: 10,
     qualifyingTrips: 3,
     maxRewardsPerCaptain: 5,
     activatedAt: null,
@@ -32,7 +33,6 @@ const overview: ReferralOverview = {
       qualifiedAt: '2026-12-12T00:00:00Z',
       referrer: { id: 'cap1', name: 'أحمد', email: 'a@x.com' },
       referredCaptain: { id: 'cap2', name: 'محمود', email: 'm@x.com' },
-      reward: { id: 'w1', amount: '100.00', status: 'PAID', createdAt: '2026-12-12T00:00:00Z', paidAt: '2026-12-12T00:00:00Z' },
     },
   ],
   topReferrers: [
@@ -88,9 +88,11 @@ describe('ReferralsPage', () => {
     renderPage()
     const trips = (await screen.findByLabelText('عدد الرحلات المطلوب')) as HTMLInputElement
     await waitFor(() => expect(trips.value).toBe('3'))
+    const perReward = screen.getByLabelText('عدد الإحالات لكل دفعة مكافأة') as HTMLInputElement
     const cap = screen.getByLabelText('سقف المكافآت لكل كابتن') as HTMLInputElement
 
     fireEvent.change(trips, { target: { value: '4' } })
+    fireEvent.change(perReward, { target: { value: '12' } })
     fireEvent.change(cap, { target: { value: '' } })
     fireEvent.click(screen.getByRole('button', { name: /حفظ الإعدادات/ }))
 
@@ -101,7 +103,8 @@ describe('ReferralsPage', () => {
       expect(patch).toBeTruthy()
       expect(JSON.parse((patch![1] as RequestInit).body as string)).toMatchObject({
         enabled: false,
-        rewardAmount: 100,
+        rewardAmount: 50,
+        referralsPerReward: 12,
         qualifyingTrips: 4,
         maxRewardsPerCaptain: null,
       })
