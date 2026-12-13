@@ -17,6 +17,9 @@ import AppDownloadsCard, { type AppDownloadStats } from './AppDownloadsCard'
 import WelcomeOfferCard from './WelcomeOfferCard'
 import WelcomeOfferPage from './WelcomeOfferPage'
 import type { WelcomeOfferOverview } from './welcome-offer-view'
+import ReferralsCard from './ReferralsCard'
+import ReferralsPage from './ReferralsPage'
+import type { ReferralOverview } from './referral-view'
 import { API_BASE_URL } from './api-config'
 import {
   buildPricingPayload,
@@ -82,6 +85,7 @@ const navigation: { label: string; to: string; icon: typeof Users; stat?: 'openO
   { label: 'Commission refunds', to: '/commission-refunds', icon: Undo2 },
   { label: 'App update', to: '/app-update', icon: Smartphone },
   { label: 'Welcome offer', to: '/welcome-offer', icon: Gift },
+  { label: 'Referrals', to: '/referrals', icon: UserPlus },
   { label: 'SOS alerts', to: '/sos', icon: AlertTriangle },
   { label: 'Support', to: '/support', icon: LifeBuoy },
   { label: 'Registration leads', to: '/site-leads', icon: UserPlus },
@@ -223,6 +227,7 @@ function Overview() {
   const orders = useData<Order[]>('orders', '/admin/orders')
   const downloads = useData<AppDownloadStats>('app-downloads', '/admin/app-update/downloads')
   const welcomeOffer = useData<WelcomeOfferOverview>('welcome-offer', '/admin/welcome-offer')
+  const referrals = useData<ReferralOverview>('referrals', '/admin/referrals')
   const data = dashboard.data
   const rows = orders.data ?? []
   const today = TODAY_LABEL
@@ -232,6 +237,7 @@ function Overview() {
     <section className="metric-grid"><Metric label="Gross delivery value" value={money(data?.revenue ?? 0)} icon={CircleDollarSign} /><Metric label="Orders in progress" value={String(data?.openOrders ?? 0)} icon={ClipboardList} tone="blue" /><Metric label="Active captains" value={String(data?.captains ?? 0)} icon={Bike} tone="orange" /><Metric label="Registered clients" value={String(data?.clients ?? 0)} icon={Users} tone="rose" /></section>
     <AppDownloadsCard data={downloads.data} error={downloads.error} onRetry={downloads.refetch} />
     <WelcomeOfferCard data={welcomeOffer.data} error={welcomeOffer.error} onRetry={welcomeOffer.refetch} />
+    <ReferralsCard data={referrals.data} error={referrals.error} onRetry={referrals.refetch} />
     <section className="overview-grid"><article className="panel activity-panel"><div className="panel-heading"><div><div className="panel-kicker">PERFORMANCE</div><h2>Delivery activity</h2></div></div><RevenueChart data={data?.weeklyRevenue} /></article>
       <article className="panel attention-panel"><div className="panel-heading"><div><div className="panel-kicker">NEEDS ATTENTION</div><h2>On your radar</h2></div><span className="attention-count">{data?.pendingCaptains ?? 0}</span></div><div className="attention-list"><Link to="/captains" className="attention-item"><span className="attention-icon attention-amber"><ShieldCheck size={17} /></span><span><strong>Captain applications</strong><small>{data?.pendingCaptains ?? 0} waiting for review</small></span><ArrowRight size={16} /></Link></div><div className="attention-footer"><span><i /> Pending applications show up here from live data</span></div></article></section>
     <section className="panel table-panel"><div className="panel-heading table-heading"><div><div className="panel-kicker">LIVE OPERATIONS</div><h2>Recent orders</h2></div><Link to="/orders" className="text-link">View all orders <ArrowRight size={15} /></Link></div>{orders.error ? null : rows.length === 0 ? <div className="empty-inline">{orders.isPending ? 'Loading…' : 'No orders yet.'}</div> : <OrdersTable rows={rows.slice(0, 5)} />}</section><div className="dashboard-foot"><span><i /> {dashboard.isPending ? 'Loading…' : dashboard.error ? 'Stats unavailable' : 'Updated just now'}</span><span>Delivery commission earned <strong>{money(data?.commission ?? 0)}</strong> this month</span></div>
@@ -724,7 +730,7 @@ export function WalletsPage() {
       <div className="panel-heading table-heading"><div><div className="panel-kicker">WALLET LEDGER</div><h2>Recent transactions</h2></div>
         <select className="table-select" aria-label="Filter transactions by type" value={txType} onChange={(e) => setTxType(e.target.value)}>
           <option value="">All types</option>
-          {['TOP_UP','ORDER_COMMISSION','COMMISSION_REFUND','ADJUSTMENT','ADVANCE','ADVANCE_RECOVERY'].map((t) => <option key={t} value={t}>{t.replaceAll('_',' ')}</option>)}
+          {['TOP_UP','ORDER_COMMISSION','COMMISSION_REFUND','ADJUSTMENT','ADVANCE','ADVANCE_RECOVERY','WELCOME_BONUS','REFERRAL_BONUS'].map((t) => <option key={t} value={t}>{t.replaceAll('_',' ')}</option>)}
         </select>
       </div>
       <div className="table-scroll"><table><thead><tr><th>CAPTAIN</th><th>TYPE</th><th>DETAIL</th><th>DATE</th><th>AMOUNT</th></tr></thead><tbody>{transactions.map((transaction) => <tr key={transaction.id}><td>{transaction.captain}</td><td>{transaction.type.replaceAll('_', ' ')}</td><td>{transaction.note ?? '—'}</td><td>{new Date(transaction.createdAt).toLocaleString()}</td><td className="amount">{money(transaction.amount)}</td></tr>)}</tbody></table></div>
@@ -868,5 +874,5 @@ function CommissionRefundsPage() {
 }
 
 export default function Dashboard() {
-  return <Routes><Route path="/login" element={<AuthPage />} /><Route element={<AdminAccessGate />}><Route element={<Frame />}><Route index element={<Overview />} /><Route path="orders" element={<OrdersPage />} /><Route path="captains" element={<CaptainsPage />} /><Route path="captains-map" element={<Suspense fallback={<div className="panel captains-route-loading">جارٍ تحميل الخريطة…</div>}><CaptainsMapPage /></Suspense>} /><Route path="captains/:userId" element={<CaptainReviewPage />} /><Route path="clients" element={<ClientsPage />} /><Route path="wallets" element={<WalletsPage />} /><Route path="topups" element={<TopUpsPage />} /><Route path="advance-requests" element={<AdvanceRequestsPage />} /><Route path="commission-refunds" element={<CommissionRefundsPage />} /><Route path="app-update" element={<AppUpdatePage />} /><Route path="welcome-offer" element={<WelcomeOfferPage />} /><Route path="sos" element={<SosPage />} /><Route path="support" element={<SupportPage />} /><Route path="site-leads" element={<SiteLeadsPage />} /><Route path="site-settings" element={<SiteSettingsPage />} /><Route path="reports" element={<ReportsPage />} /><Route path="pricing" element={<PricingPage />} /><Route path="settings" element={<SettingsPage />} /><Route path="*" element={<Navigate to="/login" replace />} /></Route></Route></Routes>
+  return <Routes><Route path="/login" element={<AuthPage />} /><Route element={<AdminAccessGate />}><Route element={<Frame />}><Route index element={<Overview />} /><Route path="orders" element={<OrdersPage />} /><Route path="captains" element={<CaptainsPage />} /><Route path="captains-map" element={<Suspense fallback={<div className="panel captains-route-loading">جارٍ تحميل الخريطة…</div>}><CaptainsMapPage /></Suspense>} /><Route path="captains/:userId" element={<CaptainReviewPage />} /><Route path="clients" element={<ClientsPage />} /><Route path="wallets" element={<WalletsPage />} /><Route path="topups" element={<TopUpsPage />} /><Route path="advance-requests" element={<AdvanceRequestsPage />} /><Route path="commission-refunds" element={<CommissionRefundsPage />} /><Route path="app-update" element={<AppUpdatePage />} /><Route path="welcome-offer" element={<WelcomeOfferPage />} /><Route path="referrals" element={<ReferralsPage />} /><Route path="sos" element={<SosPage />} /><Route path="support" element={<SupportPage />} /><Route path="site-leads" element={<SiteLeadsPage />} /><Route path="site-settings" element={<SiteSettingsPage />} /><Route path="reports" element={<ReportsPage />} /><Route path="pricing" element={<PricingPage />} /><Route path="settings" element={<SettingsPage />} /><Route path="*" element={<Navigate to="/login" replace />} /></Route></Route></Routes>
 }
