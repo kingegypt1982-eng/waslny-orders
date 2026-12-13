@@ -68,6 +68,19 @@ enum WalletTransactionType {
   ADVANCE
   ADVANCE_RECOVERY
   WELCOME_BONUS
+  REFERRAL_BONUS
+}
+
+enum ReferralStatus {
+  PENDING
+  QUALIFIED
+  VOID
+}
+
+enum ReferralRewardStatus {
+  PENDING
+  PAID
+  CAPPED
 }
 
 enum CaptainAdvanceKind {
@@ -184,6 +197,8 @@ model User {
   closedAdvances         CaptainAdvance[]        @relation("CaptainAdvanceClosedBy")
   advanceRequests        AdvanceRequest[]        @relation("AdvanceRequestCaptain")
   welcomeBonusGrant      WelcomeBonusGrant?
+  referralsMade          CaptainReferral[]       @relation("ReferralReferrer")
+  referralReceived       CaptainReferral?        @relation("ReferralReferredCaptain")
   sentMessages           ChatMessage[]           @relation("Sender")
   receivedMessages       ChatMessage[]           @relation("Receiver")
   deviceTokens           DeviceToken[]
@@ -220,6 +235,13 @@ model CaptainProfile {
   governorate               String?
   rating                    Float         @default(0)
   totalTrips                Int           @default(0)
+  /// Stable public referral code (WSL + 6 chars). Generated at sign-up and
+  /// lazily for captains that existed before the referral feature launched.
+  referralCode              String?       @unique
+  /// Number of referral rewards already paid. The settings cap is enforced by
+  /// a guarded increment on this counter, so concurrent completions cannot
+  /// overshoot `maxRewardsPerCaptain`.
+  referralRewardsPaid       Int           @default(0)
   isOnline                  Boolean       @default(false)
   serviceRadiusKm           Float         @default(10)
   lastLat                   Float?
@@ -763,6 +785,60 @@ model WelcomeBonusGrant {
 
   @@index([promoEndsAt])
   @@index([grantedAt])
+}
+
+/// Singleton row (id = 'default') with the captain referral programme settings.
+/// The API reads defaults without creating the row; the admin PATCH upserts it.
+model ReferralSettings {
+  id                    String    @id @default("default")
+  enabled               Boolean   @default(false)
+  rewardAmount          Decimal   @default(100) @db.Decimal(12, 2)
+  qualifyingTrips       Int       @default(3)
+  /// NULL means no cap on the number of rewards a single referrer can earn.
+  maxRewardsPerCaptain  Int?      @default(5)
+  activatedAt           DateTime?
+  updatedAt             DateTime  @updatedAt
+}
+
+/// One row per invited captain. The unique referredCaptainId guarantees a
+/// captain can be referred at most once, regardless of retries or races.
+model CaptainReferral {
+  id                String         @id @default(cuid())
+  referrerId        String
+  referredCaptainId String         @unique
+  /// Snapshot of the code used at sign-up, kept for audit even if settings
+  /// change later.
+  referralCode      String
+  status            ReferralStatus @default(PENDING)
+  createdAt         DateTime       @default(now())
+  qualifiedAt       DateTime?
+  voidedAt          DateTime?
+  voidReason        String?
+  referrer          User           @relation("ReferralReferrer", fields: [referrerId], references: [id], onDelete: Cascade)
+  referredCaptain   User           @relation("ReferralReferredCaptain", fields: [referredCaptainId], references: [id], onDelete: Cascade)
+  reward            CaptainReferralReward?
+
+  @@index([referrerId, status])
+  @@index([status, createdAt])
+}
+
+/// The reward owed to a referrer once their invitee qualifies. `amount` is a
+/// snapshot at qualification time. A disabled programme leaves the row PENDING
+/// and it is paid on the first later qualification after re-enabling.
+model CaptainReferralReward {
+  id                  String               @id @default(cuid())
+  referralId          String               @unique
+  referrerId          String
+  referredCaptainId   String
+  amount              Decimal              @db.Decimal(12, 2)
+  status              ReferralRewardStatus @default(PENDING)
+  createdAt           DateTime             @default(now())
+  paidAt              DateTime?
+  walletTransactionId String?              @unique
+  referral            CaptainReferral      @relation(fields: [referralId], references: [id], onDelete: Cascade)
+
+  @@index([referrerId, status])
+  @@index([status, createdAt])
 }
 
 model PaymentIntent {
