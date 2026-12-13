@@ -122,3 +122,31 @@
 .download-error { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; padding: 10px 12px; color: #8a3d1f; background: #fdf3ee; border: 1px solid #f2c9b8; border-radius: 6px; font-size: 11px; }
 @media (max-width:850px) { .download-splits { grid-template-columns: 1fr; } }
 @media (max-width:560px) { .download-grid { grid-template-columns: 1fr; }.download-stat { flex-direction: row; align-items: baseline; justify-content: space-between; } }
+
+/* Welcome offer (captain acquisition) */
+.welcome-card { margin-bottom: 16px; padding: 18px 19px 16px; }
+.welcome-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 10px; margin-top: 14px; }
+.welcome-stat { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; background: #f8faf8; border: 1px solid #edf0ed; border-radius: 6px; }
+.welcome-stat span { color: #8b968e; font-size: 10px; font-weight: 600; }
+.welcome-stat strong { color: #2c3b33; font: 700 20px/1.15 Manrope,sans-serif; }
+.welcome-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 13px; color: #7f8b83; font-size: 10px; }
+.welcome-state { display: inline-flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 4px; font-size: 9px; font-weight: 700; }
+.welcome-state.on { color: #2f7357; background: #eaf4ed; }
+.welcome-state.off { color: #8d6752; background: #f7efe8; }
+.welcome-ends { display: grid; gap: 7px; margin: 12px 0 0; padding: 0; list-style: none; }
+.welcome-ends li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-top: 7px; border-top: 1px solid #f0f2ef; color: #5f6d64; font-size: 10px; }
+.welcome-ends b { color: #9a7a54; font-weight: 600; }
+.welcome-empty { margin: 12px 0 0; color: #98a19a; font-size: 10px; }
+.welcome-metrics { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 14px; margin-bottom: 16px; }
+.welcome-metric { display: flex; flex-direction: column; gap: 7px; padding: 17px 19px; }
+.welcome-metric>span { color: #8b968e; font-size: 10px; font-weight: 600; }
+.welcome-metric>strong { color: #2c3b33; font: 700 24px/1.1 Manrope,sans-serif; }
+.welcome-metric small { color: #98a19a; font-size: 9px; }
+.welcome-layout { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1.15fr); gap: 14px; margin-bottom: 16px; }
+.welcome-promo-panel { overflow: hidden; }
+.welcome-candidates { overflow: hidden; }
+.welcome-candidates .settings-copy { margin: 0; padding: 0 18px 14px; }
+.search-field { display: inline-flex; align-items: center; gap: 7px; padding: 0 10px; color: #93a098; background: #fff; border: 1px solid #e7ece7; border-radius: 5px; }
+.search-field input { min-height: 32px; padding: 0; color: #445149; background: transparent; border: 0; outline: 0; font-size: 10px; }
+@media (max-width:850px) { .welcome-grid { grid-template-columns: 1fr; }.welcome-layout { grid-template-columns: 1fr; } }
+@media (max-width:560px) { .welcome-metrics { grid-template-columns: 1fr; }.welcome-stat, .welcome-metric { padding: 12px; } }
