@@ -199,6 +199,7 @@ model User {
   welcomeBonusGrant      WelcomeBonusGrant?
   referralsMade          CaptainReferral[]       @relation("ReferralReferrer")
   referralReceived       CaptainReferral?        @relation("ReferralReferredCaptain")
+  referralRewards        CaptainReferralReward[]
   sentMessages           ChatMessage[]           @relation("Sender")
   receivedMessages       ChatMessage[]           @relation("Receiver")
   deviceTokens           DeviceToken[]
@@ -837,6 +838,7 @@ model CaptainReferralReward {
   createdAt           DateTime             @default(now())
   paidAt              DateTime?
   walletTransactionId String?              @unique
+  referrer            User                 @relation(fields: [referrerId], references: [id], onDelete: Cascade)
 
   @@unique([referrerId, batchNumber])
   @@index([referrerId, status])

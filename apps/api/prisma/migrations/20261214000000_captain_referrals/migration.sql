@@ -68,3 +68,5 @@ ALTER TABLE "CaptainReferral" ADD CONSTRAINT "CaptainReferral_referrerId_fkey"
   FOREIGN KEY ("referrerId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 ALTER TABLE "CaptainReferral" ADD CONSTRAINT "CaptainReferral_referredCaptainId_fkey"
   FOREIGN KEY ("referredCaptainId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+ALTER TABLE "CaptainReferralReward" ADD CONSTRAINT "CaptainReferralReward_referrerId_fkey"
+  FOREIGN KEY ("referrerId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
