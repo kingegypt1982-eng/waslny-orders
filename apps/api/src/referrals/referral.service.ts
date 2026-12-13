@@ -16,7 +16,8 @@ export const REFERRAL_BONUS_NOTE = 'مكافأة إحالة كابتن';
 
 export const REFERRAL_DEFAULTS = {
   enabled: false,
-  rewardAmount: 100,
+  rewardAmount: 50,
+  referralsPerReward: 10,
   qualifyingTrips: 3,
   maxRewardsPerCaptain: 5 as number | null,
 } as const;
@@ -24,6 +25,7 @@ export const REFERRAL_DEFAULTS = {
 export interface ReferralConfig {
   enabled: boolean;
   rewardAmount: Prisma.Decimal;
+  referralsPerReward: number;
   qualifyingTrips: number;
   maxRewardsPerCaptain: number | null;
 }
@@ -32,6 +34,7 @@ export interface ReferralSettingsView {
   id: string;
   enabled: boolean;
   rewardAmount: Prisma.Decimal;
+  referralsPerReward: number;
   qualifyingTrips: number;
   maxRewardsPerCaptain: number | null;
   activatedAt: Date | null;
@@ -56,14 +59,6 @@ export interface ReferralCodeOwner {
   referrerId: string;
   code: string;
 }
-
-const rewardSelect = {
-  id: true,
-  amount: true,
-  status: true,
-  createdAt: true,
-  paidAt: true,
-} as const;
 
 /** Stable uppercase code: WSL + 6 unambiguous characters. */
 export function generateReferralCode(): string {
@@ -110,7 +105,7 @@ function isUniqueViolation(error: unknown): boolean {
  * `qualify` never opens its own transaction: it receives the transaction that
  * completed the order so the trip count, referral status and wallet credit all
  * commit or roll back together. Disabling the programme only defers the payout:
- * a qualified referral keeps a PENDING reward which is paid by the next
+ * qualified referrals keep their PENDING batches which are paid by the next
  * qualifying completion after the programme is enabled again.
  */
 @Injectable()
@@ -128,6 +123,7 @@ export class ReferralService {
     return {
       enabled: settings?.enabled ?? REFERRAL_DEFAULTS.enabled,
       rewardAmount: settings?.rewardAmount ?? new Prisma.Decimal(REFERRAL_DEFAULTS.rewardAmount),
+      referralsPerReward: settings?.referralsPerReward ?? REFERRAL_DEFAULTS.referralsPerReward,
       qualifyingTrips: settings?.qualifyingTrips ?? REFERRAL_DEFAULTS.qualifyingTrips,
       maxRewardsPerCaptain:
         settings === null ? REFERRAL_DEFAULTS.maxRewardsPerCaptain : settings.maxRewardsPerCaptain,
@@ -307,19 +303,13 @@ export class ReferralService {
             data: { status: ReferralStatus.QUALIFIED, qualifiedAt: now },
           });
           if (qualified.count) {
-            try {
-              await tx.captainReferralReward.create({
-                data: {
-                  referralId: referral.id,
-                  referrerId: referral.referrerId,
-                  referredCaptainId: input.referredCaptainId,
-                  amount: config.rewardAmount,
-                  status: ReferralRewardStatus.PENDING,
-                },
-              });
-            } catch (error) {
-              if (!isUniqueViolation(error)) throw error;
-            }
+            const qualifiedCount = await tx.captainReferral.count({
+              where: {
+                referrerId: referral.referrerId,
+                status: ReferralStatus.QUALIFIED,
+              },
+            });
+            await this.ensureBatches(tx, referral.referrerId, qualifiedCount, config);
             outcome = {
               status: 'qualified',
               referralId: referral.id,
@@ -349,10 +339,49 @@ export class ReferralService {
     return {
       enabled: settings?.enabled ?? REFERRAL_DEFAULTS.enabled,
       rewardAmount: settings?.rewardAmount ?? new Prisma.Decimal(REFERRAL_DEFAULTS.rewardAmount),
+      referralsPerReward: settings?.referralsPerReward ?? REFERRAL_DEFAULTS.referralsPerReward,
       qualifyingTrips: settings?.qualifyingTrips ?? REFERRAL_DEFAULTS.qualifyingTrips,
       maxRewardsPerCaptain:
         settings === null ? REFERRAL_DEFAULTS.maxRewardsPerCaptain : settings.maxRewardsPerCaptain,
     };
+  }
+
+  /**
+   * Creates one PENDING batch per full group of `referralsPerReward` qualified
+   * referrals, skipping batches that already exist and stopping at the cap. It
+   * runs in the same transaction as the qualification that triggered it. The
+   * unique (referrerId, batchNumber) constraint makes concurrent calculations
+   * safe: the loser of a race sees a P2002 and moves on.
+   */
+  private async ensureBatches(
+    tx: Prisma.TransactionClient,
+    referrerId: string,
+    qualifiedCount: number,
+    config: ReferralConfig,
+  ): Promise<void> {
+    const due = Math.floor(qualifiedCount / config.referralsPerReward);
+    const target =
+      config.maxRewardsPerCaptain === null
+        ? due
+        : Math.min(due, config.maxRewardsPerCaptain);
+    if (target <= 0) return;
+
+    const existing = await tx.captainReferralReward.count({ where: { referrerId } });
+    for (let batchNumber = existing + 1; batchNumber <= target; batchNumber += 1) {
+      try {
+        await tx.captainReferralReward.create({
+          data: {
+            referrerId,
+            batchNumber,
+            amount: config.rewardAmount,
+            referralsPerReward: config.referralsPerReward,
+            status: ReferralRewardStatus.PENDING,
+          },
+        });
+      } catch (error) {
+        if (!isUniqueViolation(error)) throw error;
+      }
+    }
   }
 
   private voidReason(referral: {
@@ -379,10 +408,10 @@ export class ReferralService {
   }
 
   /**
-   * Pays every reward that is still PENDING. Each row is claimed with a
-   * status-guarded updateMany before the wallet is touched, so two concurrent
-   * completions can never credit the same reward twice. The per-referrer cap is
-   * enforced by an atomic increment on CaptainProfile.referralRewardsPaid.
+   * Pays up to 50 PENDING batches. Each row is claimed with a status-guarded
+   * updateMany before the wallet is touched, so two concurrent completions can
+   * never credit the same batch twice. The per-referrer cap is also enforced by
+   * an atomic increment on CaptainProfile.referralRewardsPaid.
    */
   private async payPendingRewards(
     tx: Prisma.TransactionClient,
@@ -392,10 +421,9 @@ export class ReferralService {
     const pending = await tx.captainReferralReward.findMany({
       where: { status: ReferralRewardStatus.PENDING },
       orderBy: { createdAt: 'asc' },
-      take: 200,
+      take: 50,
       select: {
         id: true,
-        referralId: true,
         referrerId: true,
         amount: true,
       },
@@ -417,17 +445,10 @@ export class ReferralService {
         },
       });
       if (!referrer || referrer.suspendedAt || referrer.captain?.status !== 'ACTIVE') {
+        // The referrer is no longer eligible; keep the batch recorded but unpaid.
         await tx.captainReferralReward.updateMany({
           where: { id: reward.id },
           data: { status: ReferralRewardStatus.CAPPED, paidAt: null },
-        });
-        await tx.captainReferral.updateMany({
-          where: { id: reward.referralId, status: ReferralStatus.QUALIFIED },
-          data: {
-            status: ReferralStatus.VOID,
-            voidedAt: now,
-            voidReason: 'REFERRER_INACTIVE',
-          },
         });
         continue;
       }
@@ -514,21 +535,28 @@ export class ReferralService {
             createdAt: true,
             qualifiedAt: true,
             referredCaptain: { select: { name: true } },
-            reward: { select: rewardSelect },
           },
         }),
       ]);
+
+    const dueBatches = Math.floor(qualifiedCount / config.referralsPerReward);
+    const capReached =
+      config.maxRewardsPerCaptain !== null && dueBatches >= config.maxRewardsPerCaptain;
+    const remainder = qualifiedCount % config.referralsPerReward;
+    const nextRewardIn = capReached ? 0 : config.referralsPerReward - remainder;
 
     return {
       code,
       enabled: config.enabled,
       rewardAmount: Number(config.rewardAmount),
+      referralsPerReward: config.referralsPerReward,
       qualifyingTrips: config.qualifyingTrips,
       maxRewardsPerCaptain: config.maxRewardsPerCaptain,
       invitedCount,
       qualifiedCount,
       paidRewards,
       pendingRewards,
+      nextRewardIn,
       totalEarned: Number(earned._sum.amount ?? 0),
       recent,
     };
@@ -564,7 +592,6 @@ export class ReferralService {
             voidReason: true,
             referrer: { select: { id: true, name: true, email: true } },
             referredCaptain: { select: { id: true, name: true, email: true } },
-            reward: { select: rewardSelect },
           },
         }),
         this.prisma.captainReferralReward.groupBy({
@@ -591,6 +618,7 @@ export class ReferralService {
         id: settings?.id ?? 'default',
         enabled: config.enabled,
         rewardAmount: config.rewardAmount,
+        referralsPerReward: config.referralsPerReward,
         qualifyingTrips: config.qualifyingTrips,
         maxRewardsPerCaptain: config.maxRewardsPerCaptain,
         activatedAt: settings?.activatedAt ?? null,

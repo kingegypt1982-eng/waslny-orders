@@ -5,7 +5,7 @@ import * as bcrypt from 'bcrypt';
 import { createHash, randomBytes } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { AdminNotificationsService } from '../admin-notifications/admin-notifications.service';
-import { AdminNotificationType } from '@prisma/client';
+import { AdminNotificationType, Prisma } from '@prisma/client';
 import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { GoogleLoginDto } from './dto/google-login.dto';
 import { LoginDto } from './dto/login.dto';
@@ -19,6 +19,14 @@ export interface GoogleProfile {
   sub: string;
   email: string;
   name: string;
+}
+
+/** True only for a P2002 on the referralCode column, never for email conflicts. */
+function isReferralCodeCollision(error: unknown): boolean {
+  if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') return false;
+  const target = error.meta?.target;
+  const fields = Array.isArray(target) ? target.join(',') : String(target ?? '');
+  return fields.toLowerCase().includes('referralcode');
 }
 
 @Injectable()
@@ -41,23 +49,29 @@ export class AuthService {
       input.role === 'CAPTAIN' && input.referralCode && this.referrals
         ? await this.referrals.resolveReferrer(input.referralCode, input.phone)
         : null;
-    const user = await this.prisma.user.create({
-      data: {
-        email: input.email.toLowerCase(), name: input.name, phone: input.phone,
-        passwordHash: await bcrypt.hash(input.password, 12), role: input.role,
-        wallet: { create: {} },
-        ...(input.role === 'CAPTAIN' ? {
-          captain: { create: {
-            nationalIdDocument: input.nationalIdDocument ?? 'PENDING_UPLOAD',
-            licenseDocument: input.licenseDocument ?? 'PENDING_UPLOAD',
-            vehicleDocument: input.vehicleDocument ?? 'PENDING_UPLOAD',
-            vehicleType: input.vehicleType!, vehiclePlate: input.vehiclePlate!,
-            referralCode: generateReferralCode(),
-          } },
-        } : {}),
-      },
-      select: { id: true, email: true, name: true, role: true },
-    });
+    const passwordHash = await bcrypt.hash(input.password, 12);
+    const createUser = (referralCode?: string) =>
+      this.prisma.user.create({
+        data: {
+          email: input.email.toLowerCase(), name: input.name, phone: input.phone,
+          passwordHash, role: input.role,
+          wallet: { create: {} },
+          ...(input.role === 'CAPTAIN' ? {
+            captain: { create: {
+              nationalIdDocument: input.nationalIdDocument ?? 'PENDING_UPLOAD',
+              licenseDocument: input.licenseDocument ?? 'PENDING_UPLOAD',
+              vehicleDocument: input.vehicleDocument ?? 'PENDING_UPLOAD',
+              vehicleType: input.vehicleType!, vehiclePlate: input.vehiclePlate!,
+              referralCode: referralCode!,
+            } },
+          } : {}),
+        },
+        select: { id: true, email: true, name: true, role: true },
+      });
+    const user =
+      input.role === 'CAPTAIN'
+        ? await this.createWithReferralCode((code) => createUser(code))
+        : await createUser();
     if (referral) {
       await this.referrals?.registerReferral({
         referrerId: referral.referrerId,
@@ -80,6 +94,23 @@ export class AuthService {
         { role: account.role, userId: account.id },
       )
       .catch(() => undefined);
+  }
+
+  /**
+   * Creates the account, retrying with a fresh code only when the unique
+   * referralCode constraint collides. Email/phone conflicts are rethrown
+   * untouched so they keep their original meaning.
+   */
+  private async createWithReferralCode<T>(create: (code: string) => Promise<T>): Promise<T> {
+    for (let attempt = 1; attempt <= 5; attempt += 1) {
+      try {
+        return await create(generateReferralCode());
+      } catch (error) {
+        if (attempt < 5 && isReferralCodeCollision(error)) continue;
+        throw error;
+      }
+    }
+    throw new InternalServerErrorException('Could not allocate a unique referral code');
   }
 
   async login(input: LoginDto) {
@@ -155,23 +186,28 @@ export class AuthService {
         input.role === 'CAPTAIN' && input.referralCode && this.referrals
           ? await this.referrals.resolveReferrer(input.referralCode, null)
           : null;
-      account = await this.prisma.user.create({
-        data: {
-          email, name: google.name, phone: null, passwordHash: null, googleId: google.sub, role: input.role,
-          wallet: { create: {} },
-          ...(input.role === 'CAPTAIN' ? {
-            captain: { create: {
-              nationalIdDocument: 'PENDING_UPLOAD',
-              licenseDocument: 'PENDING_UPLOAD',
-              vehicleDocument: 'PENDING_UPLOAD',
-              vehicleType: input.vehicleType ?? null,
-              vehiclePlate: input.vehiclePlate ?? null,
-              referralCode: generateReferralCode(),
-            } },
-          } : {}),
-        },
-        select: { id: true, email: true, name: true, role: true },
-      });
+      const createAccount = (referralCode?: string) =>
+        this.prisma.user.create({
+          data: {
+            email, name: google.name, phone: null, passwordHash: null, googleId: google.sub, role: input.role,
+            wallet: { create: {} },
+            ...(input.role === 'CAPTAIN' ? {
+              captain: { create: {
+                nationalIdDocument: 'PENDING_UPLOAD',
+                licenseDocument: 'PENDING_UPLOAD',
+                vehicleDocument: 'PENDING_UPLOAD',
+                vehicleType: input.vehicleType ?? null,
+                vehiclePlate: input.vehiclePlate ?? null,
+                referralCode: referralCode!,
+              } },
+            } : {}),
+          },
+          select: { id: true, email: true, name: true, role: true },
+        });
+      account =
+        input.role === 'CAPTAIN'
+          ? await this.createWithReferralCode((code) => createAccount(code))
+          : await createAccount();
       if (referral) {
         await this.referrals?.registerReferral({
           referrerId: referral.referrerId,

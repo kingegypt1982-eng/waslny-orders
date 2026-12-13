@@ -1,5 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
+import { Prisma } from '@prisma/client';
 import { AuthService } from '../auth/auth.service';
 import { PrismaService } from '../prisma/prisma.service';
 import {
@@ -53,7 +54,12 @@ describe('AuthService captain referral sign-up', () => {
     referrals as unknown as ReferralService,
   );
 
-  beforeEach(() => jest.clearAllMocks());
+  beforeEach(() => {
+    jest.resetAllMocks();
+    jwt.signAsync.mockResolvedValue('signed-token');
+    adminNotifications.create.mockResolvedValue(undefined);
+    referrals.registerReferral.mockResolvedValue(undefined);
+  });
 
   it('links a new captain to the referrer and generates a unique own code', async () => {
     prisma.user.findUnique.mockResolvedValue(null);
@@ -84,6 +90,62 @@ describe('AuthService captain referral sign-up', () => {
       referredCaptainId: 'new-cap',
       code: 'WSLABCDEF',
     });
+  });
+
+  it('retries with a fresh code when only the referralCode constraint collides', async () => {
+    prisma.user.findUnique.mockResolvedValue(null);
+    const codes: string[] = [];
+    prisma.user.create
+      .mockImplementationOnce(async ({ data }: any) => {
+        codes.push(data.captain.create.referralCode);
+        throw new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+          code: 'P2002',
+          clientVersion: 'test',
+          meta: { target: 'CaptainProfile_referralCode_key' },
+        });
+      })
+      .mockImplementationOnce(async ({ data }: any) => {
+        codes.push(data.captain.create.referralCode);
+        return { id: 'new-cap', email: data.email, name: data.name, role: data.role };
+      });
+
+    await service.register({
+      email: 'retry@captain.com',
+      password: 'Secret123',
+      name: 'Retry Captain',
+      phone: '01000000001',
+      role: 'CAPTAIN',
+      vehicleType: 'MOTORCYCLE',
+      vehiclePlate: 'ABC-123',
+    });
+
+    expect(prisma.user.create).toHaveBeenCalledTimes(2);
+    expect(codes).toHaveLength(2);
+    expect(codes[0]).toMatch(/^WSL[A-Z2-9]{6}$/);
+    expect(codes[1]).toMatch(/^WSL[A-Z2-9]{6}$/);
+  });
+
+  it('does not retry a unique collision that is not the referral code', async () => {
+    prisma.user.findUnique.mockResolvedValue(null);
+    const emailError = new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+      code: 'P2002',
+      clientVersion: 'test',
+      meta: { target: 'User_email_key' },
+    });
+    prisma.user.create.mockRejectedValueOnce(emailError);
+
+    await expect(
+      service.register({
+        email: 'duplicate@captain.com',
+        password: 'Secret123',
+        name: 'Duplicate Captain',
+        phone: '01000000002',
+        role: 'CAPTAIN',
+        vehicleType: 'MOTORCYCLE',
+        vehiclePlate: 'ABC-124',
+      }),
+    ).rejects.toBe(emailError);
+    expect(prisma.user.create).toHaveBeenCalledTimes(1);
   });
 
   it('does not resolve a referrer when no code was supplied or for clients', async () => {
