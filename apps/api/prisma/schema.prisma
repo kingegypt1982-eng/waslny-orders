@@ -792,9 +792,11 @@ model WelcomeBonusGrant {
 model ReferralSettings {
   id                    String    @id @default("default")
   enabled               Boolean   @default(false)
-  rewardAmount          Decimal   @default(100) @db.Decimal(12, 2)
+  rewardAmount          Decimal   @default(50) @db.Decimal(12, 2)
+  /// Number of qualified referrals that earn one reward batch.
+  referralsPerReward    Int       @default(10)
   qualifyingTrips       Int       @default(3)
-  /// NULL means no cap on the number of rewards a single referrer can earn.
+  /// NULL means no cap on the number of reward batches a single referrer can earn.
   maxRewardsPerCaptain  Int?      @default(5)
   activatedAt           DateTime?
   updatedAt             DateTime  @updatedAt
@@ -816,27 +818,27 @@ model CaptainReferral {
   voidReason        String?
   referrer          User           @relation("ReferralReferrer", fields: [referrerId], references: [id], onDelete: Cascade)
   referredCaptain   User           @relation("ReferralReferredCaptain", fields: [referredCaptainId], references: [id], onDelete: Cascade)
-  reward            CaptainReferralReward?
 
   @@index([referrerId, status])
   @@index([status, createdAt])
 }
 
-/// The reward owed to a referrer once their invitee qualifies. `amount` is a
-/// snapshot at qualification time. A disabled programme leaves the row PENDING
-/// and it is paid on the first later qualification after re-enabling.
+/// One reward batch per `referralsPerReward` qualified referrals. `amount` and
+/// `referralsPerReward` are snapshots at the time the batch was created. A
+/// disabled programme leaves batches PENDING; the next qualification after
+/// re-enabling pays them.
 model CaptainReferralReward {
   id                  String               @id @default(cuid())
-  referralId          String               @unique
   referrerId          String
-  referredCaptainId   String
+  batchNumber         Int
   amount              Decimal              @db.Decimal(12, 2)
+  referralsPerReward  Int
   status              ReferralRewardStatus @default(PENDING)
   createdAt           DateTime             @default(now())
   paidAt              DateTime?
   walletTransactionId String?              @unique
-  referral            CaptainReferral      @relation(fields: [referralId], references: [id], onDelete: Cascade)
 
+  @@unique([referrerId, batchNumber])
   @@index([referrerId, status])
   @@index([status, createdAt])
 }

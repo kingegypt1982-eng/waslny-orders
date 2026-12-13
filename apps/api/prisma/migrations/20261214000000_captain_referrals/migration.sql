@@ -17,7 +17,8 @@ CREATE UNIQUE INDEX "CaptainProfile_referralCode_key" ON "CaptainProfile"("refer
 CREATE TABLE "ReferralSettings" (
     "id" TEXT NOT NULL DEFAULT 'default',
     "enabled" BOOLEAN NOT NULL DEFAULT false,
-    "rewardAmount" DECIMAL(12,2) NOT NULL DEFAULT 100,
+    "rewardAmount" DECIMAL(12,2) NOT NULL DEFAULT 50,
+    "referralsPerReward" INTEGER NOT NULL DEFAULT 10,
     "qualifyingTrips" INTEGER NOT NULL DEFAULT 3,
     "maxRewardsPerCaptain" INTEGER DEFAULT 5,
     "activatedAt" TIMESTAMP(3),
@@ -46,10 +47,10 @@ CREATE INDEX "CaptainReferral_status_createdAt_idx" ON "CaptainReferral"("status
 
 CREATE TABLE "CaptainReferralReward" (
     "id" TEXT NOT NULL,
-    "referralId" TEXT NOT NULL,
     "referrerId" TEXT NOT NULL,
-    "referredCaptainId" TEXT NOT NULL,
+    "batchNumber" INTEGER NOT NULL,
     "amount" DECIMAL(12,2) NOT NULL,
+    "referralsPerReward" INTEGER NOT NULL,
     "status" "ReferralRewardStatus" NOT NULL DEFAULT 'PENDING',
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "paidAt" TIMESTAMP(3),
@@ -58,7 +59,7 @@ CREATE TABLE "CaptainReferralReward" (
     CONSTRAINT "CaptainReferralReward_pkey" PRIMARY KEY ("id")
 );
 
-CREATE UNIQUE INDEX "CaptainReferralReward_referralId_key" ON "CaptainReferralReward"("referralId");
+CREATE UNIQUE INDEX "CaptainReferralReward_referrerId_batchNumber_key" ON "CaptainReferralReward"("referrerId", "batchNumber");
 CREATE UNIQUE INDEX "CaptainReferralReward_walletTransactionId_key" ON "CaptainReferralReward"("walletTransactionId");
 CREATE INDEX "CaptainReferralReward_referrerId_status_idx" ON "CaptainReferralReward"("referrerId", "status");
 CREATE INDEX "CaptainReferralReward_status_createdAt_idx" ON "CaptainReferralReward"("status", "createdAt");
@@ -67,5 +68,3 @@ ALTER TABLE "CaptainReferral" ADD CONSTRAINT "CaptainReferral_referrerId_fkey"
   FOREIGN KEY ("referrerId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 ALTER TABLE "CaptainReferral" ADD CONSTRAINT "CaptainReferral_referredCaptainId_fkey"
   FOREIGN KEY ("referredCaptainId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
-ALTER TABLE "CaptainReferralReward" ADD CONSTRAINT "CaptainReferralReward_referralId_fkey"
-  FOREIGN KEY ("referralId") REFERENCES "CaptainReferral"("id") ON DELETE CASCADE ON UPDATE CASCADE;
