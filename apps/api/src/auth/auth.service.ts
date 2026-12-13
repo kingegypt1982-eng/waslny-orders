@@ -99,7 +99,9 @@ export class AuthService {
   /**
    * Creates the account, retrying with a fresh code only when the unique
    * referralCode constraint collides. Email/phone conflicts are rethrown
-   * untouched so they keep their original meaning.
+   * untouched so they keep their original meaning. The create runs as a single
+   * top-level statement (registration is not wrapped in an interactive
+   * `$transaction`), so catching P2002 here cannot abort a transaction.
    */
   private async createWithReferralCode<T>(create: (code: string) => Promise<T>): Promise<T> {
     for (let attempt = 1; attempt <= 5; attempt += 1) {

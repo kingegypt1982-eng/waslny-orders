@@ -1,4 +1,4 @@
-import { Prisma } from '@prisma/client';
+import { CaptainStatus, Prisma } from '@prisma/client';
 import { ReferralService } from './referral.service';
 
 type Row = Record<string, any>;
@@ -138,14 +138,6 @@ function createFakeDb() {
     },
     captainReferralReward: {
       create: async ({ data }: any) => {
-        if (
-          state.rewards.some(
-            (reward) =>
-              reward.referrerId === data.referrerId && reward.batchNumber === data.batchNumber,
-          )
-        ) {
-          throw uniqueViolation(['referrerId', 'batchNumber']);
-        }
         const row = {
           id: nextId('reward'),
           createdAt: new Date(),
@@ -156,9 +148,44 @@ function createFakeDb() {
         state.rewards.push(row);
         return row;
       },
+      createMany: async ({ data, skipDuplicates }: any) => {
+        let count = 0;
+        for (const item of data) {
+          const duplicate = state.rewards.some(
+            (reward) =>
+              reward.referrerId === item.referrerId && reward.batchNumber === item.batchNumber,
+          );
+          if (duplicate) {
+            if (skipDuplicates) continue;
+            throw uniqueViolation(['referrerId', 'batchNumber']);
+          }
+          state.rewards.push({
+            id: nextId('reward'),
+            createdAt: new Date(),
+            paidAt: null,
+            walletTransactionId: null,
+            ...item,
+          });
+          count += 1;
+        }
+        return { count };
+      },
       findMany: async ({ where, take }: any = {}) => {
+        const relation = where?.referrer;
+        const base: Row = { ...(where ?? {}) };
+        delete base.referrer;
         const rows = state.rewards
-          .filter((row) => matches(row, where))
+          .filter((row) => {
+            if (!matches(row, base)) return false;
+            if (!relation) return true;
+            const user = state.users.get(row.referrerId);
+            if (!user) return false;
+            if (relation.suspendedAt === null && user.suspendedAt != null) return false;
+            if (relation.captain?.status && user.captain?.status !== relation.captain.status) {
+              return false;
+            }
+            return true;
+          })
           .sort((a, b) => Number(a.createdAt) - Number(b.createdAt));
         return typeof take === 'number' ? rows.slice(0, take) : rows;
       },
@@ -228,7 +255,7 @@ function addCaptain(
     phone: options.phone ?? `0100000${String(state.users.size).padStart(4, '0')}`,
     suspendedAt: options.suspendedAt ?? null,
     captain: {
-      status: options.status ?? 'ACTIVE',
+      status: options.status ?? CaptainStatus.ACTIVE,
       nationalIdHash: options.nationalIdHash ?? null,
     },
   });
@@ -417,6 +444,67 @@ describe('ReferralService.qualify', () => {
     expect(state.transactions).toHaveLength(1);
   });
 
+  it('pays a batch for a referrer with the approved CaptainStatus.ACTIVE value', async () => {
+    const { prisma, state } = createFakeDb();
+    state.settings = settings();
+    const service = new ReferralService(prisma as any);
+    addCaptain(state, 'referrer', { status: CaptainStatus.ACTIVE });
+
+    await qualifyInvitees(prisma, state, service, 10);
+
+    expect(state.rewards).toHaveLength(1);
+    expect(state.rewards[0].status).toBe('PAID');
+    expect(state.wallets.get('referrer')).toBe(50);
+    expect(state.transactions).toHaveLength(1);
+  });
+
+  it('keeps a suspended referrer batch PENDING and pays it after reactivation', async () => {
+    const { prisma, state } = createFakeDb();
+    state.settings = settings({ enabled: false });
+    const service = new ReferralService(prisma as any);
+    addCaptain(state, 'referrer', { status: CaptainStatus.ACTIVE });
+    const names = await qualifyInvitees(prisma, state, service, 10);
+
+    expect(state.rewards).toHaveLength(1);
+    expect(state.rewards[0].status).toBe('PENDING');
+
+    state.settings!.enabled = true;
+    state.users.get('referrer')!.suspendedAt = new Date();
+    await service.qualify(prisma as any, { referredCaptainId: names[0], totalTrips: 4 });
+
+    expect(state.rewards[0].status).toBe('PENDING');
+    expect(state.wallets.get('referrer')).toBeUndefined();
+
+    state.users.get('referrer')!.suspendedAt = null;
+    const paid = await service.qualify(prisma as any, {
+      referredCaptainId: names[0],
+      totalTrips: 4,
+    });
+
+    expect(paid.paidRewardIds).toHaveLength(1);
+    expect(state.rewards[0].status).toBe('PAID');
+    expect(state.wallets.get('referrer')).toBe(50);
+    expect(state.transactions).toHaveLength(1);
+  });
+
+  it('does not fail when concurrent calculations insert the same batch number', async () => {
+    const { prisma, state } = createFakeDb();
+    state.settings = settings();
+    const service = new ReferralService(prisma as any);
+    addCaptain(state, 'referrer');
+    const config = await service.config();
+    // Force both calls to believe no batch exists so both attempt batch 1.
+    (prisma.captainReferralReward as any).count = async () => 0;
+
+    await Promise.all([
+      (service as any).ensureBatches(prisma, 'referrer', 10, config),
+      (service as any).ensureBatches(prisma, 'referrer', 10, config),
+    ]);
+
+    expect(state.rewards).toHaveLength(1);
+    expect(state.rewards[0]).toMatchObject({ batchNumber: 1, status: 'PENDING' });
+  });
+
   it('does not duplicate the batch or the payout when a completion repeats', async () => {
     const { prisma, state } = createFakeDb();
     state.settings = settings();
@@ -462,7 +550,7 @@ describe('ReferralService.qualify', () => {
     const { prisma, state } = createFakeDb();
     state.settings = settings();
     const service = new ReferralService(prisma as any);
-    addCaptain(state, 'referrer', { status: 'SUSPENDED' });
+    addCaptain(state, 'referrer', { status: CaptainStatus.SUSPENDED });
     addCaptain(state, 'invitee');
     addReferral(state, 'referrer', 'invitee');
 

@@ -4,7 +4,7 @@ import {
   Injectable,
   Logger,
 } from '@nestjs/common';
-import { Prisma, ReferralRewardStatus, ReferralStatus } from '@prisma/client';
+import { CaptainStatus, Prisma, ReferralRewardStatus, ReferralStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { UpdateReferralSettingsDto } from './dto/update-referral-settings.dto';
 
@@ -349,9 +349,10 @@ export class ReferralService {
   /**
    * Creates one PENDING batch per full group of `referralsPerReward` qualified
    * referrals, skipping batches that already exist and stopping at the cap. It
-   * runs in the same transaction as the qualification that triggered it. The
-   * unique (referrerId, batchNumber) constraint makes concurrent calculations
-   * safe: the loser of a race sees a P2002 and moves on.
+   * runs in the same transaction as the qualification that triggered it, so it
+   * must not rely on catching a unique-violation: on PostgreSQL any failed
+   * statement aborts the whole interactive transaction. `createMany` with
+   * `skipDuplicates` keeps concurrent calculations safe without raising.
    */
   private async ensureBatches(
     tx: Prisma.TransactionClient,
@@ -367,21 +368,18 @@ export class ReferralService {
     if (target <= 0) return;
 
     const existing = await tx.captainReferralReward.count({ where: { referrerId } });
+    const data: Prisma.CaptainReferralRewardCreateManyInput[] = [];
     for (let batchNumber = existing + 1; batchNumber <= target; batchNumber += 1) {
-      try {
-        await tx.captainReferralReward.create({
-          data: {
-            referrerId,
-            batchNumber,
-            amount: config.rewardAmount,
-            referralsPerReward: config.referralsPerReward,
-            status: ReferralRewardStatus.PENDING,
-          },
-        });
-      } catch (error) {
-        if (!isUniqueViolation(error)) throw error;
-      }
+      data.push({
+        referrerId,
+        batchNumber,
+        amount: config.rewardAmount,
+        referralsPerReward: config.referralsPerReward,
+        status: ReferralRewardStatus.PENDING,
+      });
     }
+    if (!data.length) return;
+    await tx.captainReferralReward.createMany({ data, skipDuplicates: true });
   }
 
   private voidReason(referral: {
@@ -393,7 +391,7 @@ export class ReferralService {
     } | null;
   }): string | null {
     const referrer = referral.referrer;
-    if (!referrer || referrer.suspendedAt || referrer.captain?.status !== 'ACTIVE') {
+    if (!referrer || referrer.suspendedAt || referrer.captain?.status !== CaptainStatus.ACTIVE) {
       return 'REFERRER_INACTIVE';
     }
     if (samePhone(referrer.phone, referral.referredCaptain?.phone)) {
@@ -408,10 +406,14 @@ export class ReferralService {
   }
 
   /**
-   * Pays up to 50 PENDING batches. Each row is claimed with a status-guarded
+   * Pays up to 50 PENDING batches for currently eligible referrers only
+   * (unsuspended + approved captain), so ineligible batches cannot consume the
+   * page and starve the rest. Each row is claimed with a status-guarded
    * updateMany before the wallet is touched, so two concurrent completions can
    * never credit the same batch twice. The per-referrer cap is also enforced by
-   * an atomic increment on CaptainProfile.referralRewardsPaid.
+   * an atomic increment on CaptainProfile.referralRewardsPaid. An ineligible
+   * referrer keeps the batch PENDING and it is paid once they become eligible
+   * again; CAPPED is reserved for the cap.
    */
   private async payPendingRewards(
     tx: Prisma.TransactionClient,
@@ -419,7 +421,13 @@ export class ReferralService {
     now: Date,
   ): Promise<string[]> {
     const pending = await tx.captainReferralReward.findMany({
-      where: { status: ReferralRewardStatus.PENDING },
+      where: {
+        status: ReferralRewardStatus.PENDING,
+        referrer: {
+          suspendedAt: null,
+          captain: { status: CaptainStatus.ACTIVE },
+        },
+      },
       orderBy: { createdAt: 'asc' },
       take: 50,
       select: {
@@ -437,6 +445,8 @@ export class ReferralService {
       });
       if (!claimed.count) continue;
 
+      // Defensive re-check: the referrer may have been suspended between the
+      // filter above and this claim. Revert to PENDING so it is retried later.
       const referrer = await tx.user.findUnique({
         where: { id: reward.referrerId },
         select: {
@@ -444,11 +454,10 @@ export class ReferralService {
           captain: { select: { status: true } },
         },
       });
-      if (!referrer || referrer.suspendedAt || referrer.captain?.status !== 'ACTIVE') {
-        // The referrer is no longer eligible; keep the batch recorded but unpaid.
+      if (!referrer || referrer.suspendedAt || referrer.captain?.status !== CaptainStatus.ACTIVE) {
         await tx.captainReferralReward.updateMany({
           where: { id: reward.id },
-          data: { status: ReferralRewardStatus.CAPPED, paidAt: null },
+          data: { status: ReferralRewardStatus.PENDING, paidAt: null },
         });
         continue;
       }
