@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, Optional, UnprocessableEntityException } from '@nestjs/common';
 import { CaptainStatus, EventActor, NotificationType, OrderStatus, PolicyAcknowledgementType, Prisma, ProofType, PurchaseInvoiceStatus, ShipmentCategory, UserRole, WalletTransactionType, CommissionRefundStatus, CommissionRefundSource, CommissionRefundCase } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.module';
@@ -8,6 +8,7 @@ import { PoliciesService } from '../policies/policies.service';
 import { POLICY_VERSION } from '../policies/policy-content.v1';
 import { ChatService } from '../firebase/chat.service';
 import { FcmService } from '../firebase/fcm.service';
+import { ReferralService } from '../referrals/referral.service';
 import { CreateOrderDto } from './dto/create-order.dto';
 import { SubmitInvoiceDto } from './dto/submit-invoice.dto';
 import { RespondInvoiceDto } from './dto/respond-invoice.dto';
@@ -119,6 +120,7 @@ export class OrdersService {
     private readonly fcm: FcmService,
     private readonly storage: StorageService,
     private readonly proofStorage: OrderProofStorageService,
+    @Optional() private readonly referrals?: ReferralService,
   ) {}
 
   /** Best-effort notification: never breaks the order flow. */
@@ -1260,10 +1262,18 @@ export class OrdersService {
       // The commission reserved at acceptance is now final: no wallet movement,
       // the held amount becomes company revenue. Count the trip for the captain.
       if (completed?.captainId) {
-        await tx.captainProfile.update({
+        const updatedCaptain = await tx.captainProfile.update({
           where: { userId: completed.captainId },
           data: { totalTrips: { increment: 1 } },
         });
+        // Referral qualification runs in the same transaction as the trip count
+        // so a completed order and any referral reward commit together.
+        if (this.referrals) {
+          await this.referrals.qualify(tx, {
+            referredCaptainId: completed.captainId,
+            totalTrips: updatedCaptain?.totalTrips ?? 0,
+          });
+        }
       }
       await this.orderEvents.record(tx, {
         orderId,
@@ -1330,10 +1340,16 @@ export class OrdersService {
         // Same accounting as a client confirmation: no wallet movement, the
         // held commission stays with the company, and the trip is counted.
         if (completedOrder?.captainId) {
-          await tx.captainProfile.update({
+          const updatedCaptain = await tx.captainProfile.update({
             where: { userId: completedOrder.captainId },
             data: { totalTrips: { increment: 1 } },
           });
+          if (this.referrals) {
+            await this.referrals.qualify(tx, {
+              referredCaptainId: completedOrder.captainId,
+              totalTrips: updatedCaptain?.totalTrips ?? 0,
+            });
+          }
         }
         await this.orderEvents.record(tx, {
           orderId: id,

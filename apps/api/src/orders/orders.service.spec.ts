@@ -442,6 +442,25 @@ describe('OrdersService wallet rules', () => {
     });
   });
 
+  it('qualifies the captain referral inside the completion transaction', async () => {
+    const referrals = {
+      qualify: jest.fn().mockResolvedValue({ status: 'qualified', paidRewardIds: [] }),
+    };
+    (service as any).referrals = referrals;
+    tx.order.updateMany.mockResolvedValue({ count: 1 });
+    tx.order.findUnique.mockResolvedValue({ ...acceptedOrder, status: 'COMPLETED' });
+    tx.captainProfile.update.mockResolvedValue({ totalTrips: 3 });
+
+    await service.complete('o1', 'client1');
+
+    expect(referrals.qualify).toHaveBeenCalledWith(tx, {
+      referredCaptainId: 'cap1',
+      totalTrips: 3,
+    });
+
+    delete (service as any).referrals;
+  });
+
   it('only completes delivered orders', async () => {
     tx.order.updateMany.mockResolvedValue({ count: 0 });
 

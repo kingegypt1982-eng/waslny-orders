@@ -51,6 +51,7 @@ describe('AdminService', () => {
   const proofStorage = { get: jest.fn(), put: jest.fn(), delete: jest.fn(), exists: jest.fn(), list: jest.fn() };
   const fcm = { notifyUser: jest.fn().mockResolvedValue(undefined) };
   const welcomeOffer = { ensureGrant: jest.fn().mockResolvedValue({ granted: false, reason: 'disabled' }) };
+  const referrals = { qualify: jest.fn().mockResolvedValue({ status: 'skipped', paidRewardIds: [] }) };
   const service = new AdminService(
     prisma as unknown as PrismaService,
     notifications as unknown as NotificationsService,
@@ -61,6 +62,7 @@ describe('AdminService', () => {
     fcm as any,
     proofStorage as any,
     welcomeOffer as any,
+    referrals as any,
   );
 
   beforeEach(() => {
@@ -189,7 +191,7 @@ describe('AdminService', () => {
     status: 'ACCEPTED', commission: 20, price: 200, deliveredAt: null, completedAt: null,
   };
 
-  it('counts the trip when an admin completes an order', async () => {
+  it('counts the trip and qualifies the referral when an admin completes an order', async () => {
     tx.order.findUnique.mockResolvedValue({ ...assignedOrder, status: 'DELIVERED' });
     tx.order.update.mockImplementation(async ({ data }: any) => ({ ...assignedOrder, ...data }));
     tx.captainProfile.update.mockResolvedValue({ totalTrips: 3 });
@@ -199,6 +201,10 @@ describe('AdminService', () => {
     expect(tx.captainProfile.update).toHaveBeenCalledWith({
       where: { userId: 'capA' },
       data: { totalTrips: { increment: 1 } },
+    });
+    expect(referrals.qualify).toHaveBeenCalledWith(tx, {
+      referredCaptainId: 'capA',
+      totalTrips: 3,
     });
   });
 

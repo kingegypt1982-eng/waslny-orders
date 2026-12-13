@@ -12,6 +12,8 @@ import { LoginDto } from './dto/login.dto';
 import { RegisterDto } from './dto/register.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
 import { SetPasswordDto } from './dto/set-password.dto';
+import { Optional } from '@nestjs/common';
+import { generateReferralCode, ReferralService } from '../referrals/referral.service';
 
 export interface GoogleProfile {
   sub: string;
@@ -25,6 +27,7 @@ export class AuthService {
     private readonly prisma: PrismaService,
     private readonly jwt: JwtService,
     private readonly adminNotifications: AdminNotificationsService,
+    @Optional() private readonly referrals?: ReferralService,
   ) {}
 
   async register(input: RegisterDto) {
@@ -34,6 +37,10 @@ export class AuthService {
     if (await this.prisma.user.findUnique({ where: { email: input.email.toLowerCase() } })) {
       throw new ConflictException('Email is already registered');
     }
+    const referral =
+      input.role === 'CAPTAIN' && input.referralCode && this.referrals
+        ? await this.referrals.resolveReferrer(input.referralCode, input.phone)
+        : null;
     const user = await this.prisma.user.create({
       data: {
         email: input.email.toLowerCase(), name: input.name, phone: input.phone,
@@ -45,11 +52,19 @@ export class AuthService {
             licenseDocument: input.licenseDocument ?? 'PENDING_UPLOAD',
             vehicleDocument: input.vehicleDocument ?? 'PENDING_UPLOAD',
             vehicleType: input.vehicleType!, vehiclePlate: input.vehiclePlate!,
+            referralCode: generateReferralCode(),
           } },
         } : {}),
       },
       select: { id: true, email: true, name: true, role: true },
     });
+    if (referral) {
+      await this.referrals?.registerReferral({
+        referrerId: referral.referrerId,
+        referredCaptainId: user.id,
+        code: referral.code,
+      });
+    }
     this.notifyNewAccount(user);
     return this.session(user);
   }
@@ -136,6 +151,10 @@ export class AuthService {
         });
       }
       // No phone yet (completed later); captain vehicle stays NULL until completed.
+      const referral =
+        input.role === 'CAPTAIN' && input.referralCode && this.referrals
+          ? await this.referrals.resolveReferrer(input.referralCode, null)
+          : null;
       account = await this.prisma.user.create({
         data: {
           email, name: google.name, phone: null, passwordHash: null, googleId: google.sub, role: input.role,
@@ -147,11 +166,19 @@ export class AuthService {
               vehicleDocument: 'PENDING_UPLOAD',
               vehicleType: input.vehicleType ?? null,
               vehiclePlate: input.vehiclePlate ?? null,
+              referralCode: generateReferralCode(),
             } },
           } : {}),
         },
         select: { id: true, email: true, name: true, role: true },
       });
+      if (referral) {
+        await this.referrals?.registerReferral({
+          referrerId: referral.referrerId,
+          referredCaptainId: account.id,
+          code: referral.code,
+        });
+      }
       this.notifyNewAccount(account);
     }
     const missing = await this.profileMissing(account.id, account.role);

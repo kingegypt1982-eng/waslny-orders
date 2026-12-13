@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, Optional, UnprocessableEntityException } from '@nestjs/common';
 import { CaptainAdvanceKind, CaptainAdvanceStatus, AdvanceRequestStatus, CaptainStatus, EventActor, NotificationType, OrderStatus, PolicyAcknowledgementType, Prisma, TopUpStatus, UserRole, WalletTransactionType, CommissionRefundStatus, CommissionRefundSource } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -27,6 +27,7 @@ import { NationalIdCryptoService } from '../captains/national-id-crypto.service'
 import { StorageService } from '../storage/storage.service';
 import { OrderProofStorageService } from '../storage/order-proof-storage.service';
 import { PROOF_FILE_UNAVAILABLE_MESSAGE } from '../storage/object-storage';
+import { ReferralService } from '../referrals/referral.service';
 import { belongsToCaptain, documentField, isDocumentType, storedDocumentKey } from '../storage/document-types';
 import {
   describeDocuments,
@@ -70,6 +71,7 @@ export class AdminService {
     private readonly fcm: FcmService,
     private readonly proofStorage: OrderProofStorageService,
     private readonly welcomeOffer: WelcomeOfferService,
+    @Optional() private readonly referrals?: ReferralService,
   ) {}
 
   async dashboard() {
@@ -785,12 +787,18 @@ export class AdminService {
       const updated = await tx.order.update({ where: { id: orderId }, data });
 
       // Admin completion follows the same accounting as the client/system
-      // paths: a completed trip is counted for the captain.
+      // paths: a completed trip is counted and can qualify a referral.
       if (nextStatus === OrderStatus.COMPLETED && currentStatus !== OrderStatus.COMPLETED && newCaptainId) {
-        await tx.captainProfile.update({
+        const updatedCaptain = await tx.captainProfile.update({
           where: { userId: newCaptainId },
           data: { totalTrips: { increment: 1 } },
         });
+        if (this.referrals) {
+          await this.referrals.qualify(tx, {
+            referredCaptainId: newCaptainId,
+            totalTrips: updatedCaptain?.totalTrips ?? 0,
+          });
+        }
       }
 
       if (nextStatus !== order.status || captainChanged) {

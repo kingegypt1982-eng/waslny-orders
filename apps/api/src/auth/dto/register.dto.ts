@@ -11,4 +11,6 @@ export class RegisterDto {
   @IsOptional() @IsString() vehicleDocument?: string;
   @IsOptional() @IsString() vehicleType?: string;
   @IsOptional() @IsString() vehiclePlate?: string;
+  /** Referral code of the captain who invited this captain (captain sign-up only). */
+  @IsOptional() @IsString() referralCode?: string;
 }

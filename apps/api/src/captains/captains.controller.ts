@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Logger, Param, Patch, Post, Res, StreamableFile, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Logger, Optional, Param, Patch, Post, Res, StreamableFile, UseGuards } from '@nestjs/common';
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
@@ -22,6 +22,7 @@ import { netEarnings, periodStarts, tierProgress } from './captain-achievements'
 import { normalizeVehicleMake, normalizeVehicleModel } from './vehicle-catalog';
 import { DEFAULT_MAX_RADIUS_KM, DEFAULT_MIN_RADIUS_KM } from '../orders/orders.constants';
 import { FcmService } from '../firebase/fcm.service';
+import { ReferralService } from '../referrals/referral.service';
 import { StorageService } from '../storage/storage.service';
 import { detectDocumentContent } from '../storage/document-content';
 import {
@@ -70,6 +71,7 @@ export class CaptainsController {
     private readonly crypto: NationalIdCryptoService,
     private readonly fcm: FcmService,
     private readonly storage: StorageService,
+    @Optional() private readonly referrals?: ReferralService,
   ) {}
 
   @Get('me') async profile(@CurrentUser() user: { id: string }) {
@@ -108,11 +110,15 @@ export class CaptainsController {
     // A single bucket listing backs every document type; failures fall back to
     // the database view so the profile endpoint keeps working during an outage.
     const documentStates = await resolveDocumentStates(this.storage, user.id, profile);
+    const referral = this.referrals
+      ? await this.referrals.captainSummary(user.id)
+      : undefined;
     return {
       ...safe,
       missing,
       documentStates,
       documentReviews: documentReviewsForCaptain((profile as any).documentReview),
+      ...(referral ? { referral } : {}),
       radiusBand: {
         min: Number(settings?.minRadiusKm ?? DEFAULT_MIN_RADIUS_KM),
         max: Number(settings?.maxRadiusKm ?? DEFAULT_MAX_RADIUS_KM),
@@ -504,6 +510,9 @@ export class CaptainsController {
       ...wallet,
       minimumWalletBalance: pricing?.minimumWalletBalance ?? 0,
       advanceDebt: Number(openAdvances._sum.remainingAmount ?? 0),
+      ...(this.referrals
+        ? { referral: await this.referrals.captainSummary(user.id) }
+        : {}),
     };
   }
 }

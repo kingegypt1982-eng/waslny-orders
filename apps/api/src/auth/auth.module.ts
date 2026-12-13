@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { JwtModule } from '@nestjs/jwt';
 import { PassportModule } from '@nestjs/passport';
+import { ReferralModule } from '../referrals/referral.module';
 import { AuthController } from './auth.controller';
 import { ProfileController } from './profile.controller';
 import { AuthService } from './auth.service';
@@ -12,6 +13,7 @@ import { RolesGuard } from './roles.guard';
 @Module({
   imports: [
     PassportModule,
+    ReferralModule,
     JwtModule.registerAsync({
       // No fallback: resolved after ConfigModule loads .env, and main.ts
       // refuses to boot when JWT_SECRET is missing.

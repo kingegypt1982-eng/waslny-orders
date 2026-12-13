@@ -6,4 +6,6 @@ export class GoogleLoginDto {
   @IsOptional() @IsBoolean() termsAccepted?: boolean;
   @IsOptional() @IsString() vehicleType?: string;
   @IsOptional() @IsString() vehiclePlate?: string;
+  /** Referral code of the captain who invited this captain (captain sign-up only). */
+  @IsOptional() @IsString() referralCode?: string;
 }
