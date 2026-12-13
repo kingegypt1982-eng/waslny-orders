@@ -67,6 +67,7 @@ enum WalletTransactionType {
   ADJUSTMENT
   ADVANCE
   ADVANCE_RECOVERY
+  WELCOME_BONUS
 }
 
 enum CaptainAdvanceKind {
@@ -182,6 +183,7 @@ model User {
   createdAdvances        CaptainAdvance[]        @relation("CaptainAdvanceAdmin")
   closedAdvances         CaptainAdvance[]        @relation("CaptainAdvanceClosedBy")
   advanceRequests        AdvanceRequest[]        @relation("AdvanceRequestCaptain")
+  welcomeBonusGrant      WelcomeBonusGrant?
   sentMessages           ChatMessage[]           @relation("Sender")
   receivedMessages       ChatMessage[]           @relation("Receiver")
   deviceTokens           DeviceToken[]
@@ -587,6 +589,11 @@ model Order {
   distanceKm             Decimal                 @db.Decimal(9, 2)
   price                  Decimal                 @db.Decimal(12, 2)
   commission             Decimal                 @db.Decimal(5, 2)
+  /// Percent actually applied to this order: the normal rate or the welcome
+  /// offer's promo rate when the accepting captain had an active grant.
+  commissionPercentApplied Decimal?              @db.Decimal(5, 2)
+  /// Grant that supplied the promo rate, kept for audit only.
+  welcomeOfferGrantId    String?
   createdAt              DateTime                @default(now())
   updatedAt              DateTime                @updatedAt
   acceptedAt             DateTime?
@@ -724,6 +731,38 @@ model PricingSettings {
   commissionRefundDelayHours  Int                @default(24)
   captainReleaseRefundDelayed Boolean            @default(false)
   updatedAt                   DateTime           @updatedAt
+}
+
+/// Singleton row (id = 'default') with the public welcome offer. Disabled by
+/// default; only an ADMIN can enable it. `grantedCount` is the atomic claim
+/// counter that hard-caps the number of grants under concurrency.
+model WelcomeOfferSettings {
+  id                     String   @id @default("default")
+  enabled                Boolean  @default(false)
+  captainLimit           Int      @default(50)
+  bonusAmount            Decimal  @default(100) @db.Decimal(12, 2)
+  promoCommissionPercent Decimal  @default(5) @db.Decimal(5, 2)
+  durationDays           Int      @default(30)
+  grantedCount           Int      @default(0)
+  activatedAt            DateTime?
+  updatedAt              DateTime @updatedAt
+}
+
+/// One row per captain, ever. The unique captainId is what makes the bonus
+/// idempotent even after a captain is suspended and approved again. Values are
+/// snapshotted at grant time so later admin edits never change a live offer.
+model WelcomeBonusGrant {
+  id                     String   @id @default(cuid())
+  captainId              String   @unique
+  bonusAmount            Decimal  @db.Decimal(12, 2)
+  promoCommissionPercent Decimal  @db.Decimal(5, 2)
+  grantedAt              DateTime @default(now())
+  promoEndsAt            DateTime
+  grantedByAdminId       String?
+  captain                User     @relation(fields: [captainId], references: [id], onDelete: Cascade)
+
+  @@index([promoEndsAt])
+  @@index([grantedAt])
 }
 
 model PaymentIntent {
