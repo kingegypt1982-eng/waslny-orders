@@ -38,13 +38,13 @@ const detail: SupportDetail = {
   ],
 }
 
-function renderPage() {
+function renderPage(path = '/support') {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={[path]}>
         <SupportPage />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -130,5 +130,64 @@ describe('SupportPage', () => {
     fireEvent.click(screen.getByRole('button', { name: /Send reply/ }))
     expect(await screen.findByText('Write a reply first.')).toBeTruthy()
     expect(postCalls(fetchMock).some((call) => String(call[0]).includes('/reply'))).toBe(false)
+  })
+
+  it('opens the ticket named in the ?ticket= deep link', async () => {
+    const second = {
+      ...detail,
+      id: 't2',
+      subject: 'Second ticket',
+      messages: [
+        {
+          id: 'm3',
+          body: 'Deep linked conversation.',
+          isAdmin: false,
+          createdAt: '2026-12-04T09:00:00.000Z',
+          sender: { id: 'u1', name: 'Client One', role: 'CLIENT' },
+        },
+      ],
+    }
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.includes('/admin/support/tickets?')) return ok({ items: [row()], nextCursor: null })
+      if (url.endsWith('/admin/support/tickets/t2')) return ok(second)
+      return ok(detail)
+    })
+
+    renderPage('/support?ticket=t2')
+
+    expect(await screen.findByText('Deep linked conversation.')).toBeTruthy()
+    expect(screen.getAllByText('Second ticket').length).toBeGreaterThan(0)
+    expect(
+      getCalls(fetchMock).some((call) => String(call[0]).endsWith('/admin/support/tickets/t2')),
+    ).toBe(true)
+  })
+
+  it('marks admin-started tickets and links their order', async () => {
+    const adminRow = row({
+      initiatedByAdmin: true,
+      orderId: 'o1',
+      order: { id: 'o1', reference: 'ORD-1001', status: 'PICKED_UP' },
+    })
+    const adminDetail = {
+      ...detail,
+      initiatedByAdmin: true,
+      createdByAdminId: 'admin-1',
+      orderId: 'o1',
+      order: { id: 'o1', reference: 'ORD-1001', status: 'PICKED_UP' },
+    }
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.includes('/admin/support/tickets?')) {
+        return ok({ items: [adminRow], nextCursor: null })
+      }
+      return ok(adminDetail)
+    })
+
+    renderPage()
+
+    expect((await screen.findAllByText('بدأها الأدمن')).length).toBeGreaterThan(0)
+    const orderLink = (await screen.findByRole('link', {
+      name: /الطلب ORD-1001/,
+    })) as HTMLAnchorElement
+    expect(orderLink.getAttribute('href')).toBe('/orders?orderId=o1')
   })
 })

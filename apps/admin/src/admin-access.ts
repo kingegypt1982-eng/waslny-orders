@@ -131,12 +131,17 @@ export const ADMIN_ERROR_MESSAGES: Record<string, string> = {
   ADMIN_SELF_DEMOTE: 'لا يمكنك إزالة ملكية حسابك بنفسك.',
   ADMIN_SELF_SUSPEND: 'لا يمكنك تعليق حسابك بنفسك.',
   LAST_OWNER: 'لا يمكن إلغاء أو تعطيل آخر مالك للنظام.',
+  INVALID_ORDER: 'هذا الطلب غير موجود أو لا يخص المستخدم المحدد.',
+  INVALID_TARGET_USER: 'يمكن إنشاء تذكرة دعم للعملاء أو المندوبين فقط.',
+  USER_NOT_FOUND: 'المستخدم المطلوب غير موجود.',
+  RATE_LIMITED: 'عدد المحاولات كبير. انتظر قليلاً ثم حاول مرة أخرى.',
   VALIDATION: 'راجع البيانات المدخلة وحاول مرة أخرى.',
   UNAUTHENTICATED: 'انتهت الجلسة. سجّل الدخول من جديد.',
 }
 
 export function adminErrorText(code?: string | null, status?: number): string {
   if (code && ADMIN_ERROR_MESSAGES[code]) return ADMIN_ERROR_MESSAGES[code]
+  if (status === 429) return ADMIN_ERROR_MESSAGES.RATE_LIMITED
   if (status === 403) return ADMIN_ERROR_MESSAGES.ADMIN_FORBIDDEN
   if (status === 401) return ADMIN_ERROR_MESSAGES.UNAUTHENTICATED
   return 'تعذر تنفيذ الإجراء. حاول مرة أخرى.'

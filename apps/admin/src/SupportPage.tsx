@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useLocation } from 'react-router-dom'
+import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { Check, RefreshCw, Search, Send, Undo2, X } from 'lucide-react'
 import { API_BASE_URL } from './api-config'
 import { useCanEdit } from './useAdminAccess'
@@ -60,10 +60,12 @@ export default function SupportPage() {
   const cache = useQueryClient()
   const canEdit = useCanEdit('SUPPORT')
   const location = useLocation()
+  const [searchParams] = useSearchParams()
+  const ticketParam = searchParams.get('ticket')
   const highlight = (location.state as { highlight?: string } | null)?.highlight
   const [filter, setFilter] = useState<SupportFilter>('ALL')
   const [search, setSearch] = useState('')
-  const [selectedId, setSelectedId] = useState(highlight ?? '')
+  const [selectedId, setSelectedId] = useState(ticketParam ?? highlight ?? '')
   const [reply, setReply] = useState('')
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
@@ -82,7 +84,10 @@ export default function SupportPage() {
   })
 
   const items = list.data?.items ?? []
-  const selected = items.find((row) => row.id === selectedId) ?? null
+
+  useEffect(() => {
+    if (ticketParam) setSelectedId(ticketParam)
+  }, [ticketParam])
 
   useEffect(() => {
     if (selectedId || items.length === 0) return
@@ -212,8 +217,11 @@ export default function SupportPage() {
               >
                 <span className="support-ticket-top">
                   <strong>{row.subject}</strong>
-                  <span className={`status status-${row.status.toLowerCase()}`}>
-                    <i /> {supportStatusLabel(row.status)}
+                  <span className="support-ticket-tags">
+                    {row.initiatedByAdmin && <span className="admin-badge">بدأها الأدمن</span>}
+                    <span className={`status status-${row.status.toLowerCase()}`}>
+                      <i /> {supportStatusLabel(row.status)}
+                    </span>
                   </span>
                 </span>
                 <span className="support-ticket-meta">
@@ -246,12 +254,27 @@ export default function SupportPage() {
                     <small>
                       {detail.data.user?.name ?? 'Unknown user'}
                       {detail.data.user?.email ? ` · ${detail.data.user.email}` : ''}
-                      {selected?.order ? ` · Order ${selected.order.reference}` : ''}
+                      {detail.data.order ? (
+                        <>
+                          {' · '}
+                          <Link
+                            className="text-link"
+                            to={`/orders?orderId=${detail.data.order.id}`}
+                          >
+                            الطلب {detail.data.order.reference}
+                          </Link>
+                        </>
+                      ) : null}
                     </small>
                   </div>
-                  <span className={`status status-${detail.data.status.toLowerCase()}`}>
-                    <i /> {supportStatusLabel(detail.data.status)}
-                  </span>
+                  <div className="support-conversation-tags">
+                    {(detail.data.initiatedByAdmin || detail.data.createdByAdminId) && (
+                      <span className="admin-badge">بدأها الأدمن</span>
+                    )}
+                    <span className={`status status-${detail.data.status.toLowerCase()}`}>
+                      <i /> {supportStatusLabel(detail.data.status)}
+                    </span>
+                  </div>
                 </div>
 
                 <div className="support-messages">

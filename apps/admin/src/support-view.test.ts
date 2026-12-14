@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   buildSupportPath,
   supportCategoryLabel,
+  supportRoleLabel,
   supportStatusLabel,
   supportTime,
 } from './support-view'
@@ -24,6 +25,13 @@ describe('support view helpers', () => {
     expect(supportCategoryLabel('WALLET')).toBe('Wallet')
     expect(supportCategoryLabel('SUGGESTION')).toBe('Suggestion')
     expect(supportCategoryLabel('OTHER')).toBe('Other')
+  })
+
+  it('labels the ticket user roles shown in ticket lists', () => {
+    expect(supportRoleLabel('CLIENT')).toBe('عميل')
+    expect(supportRoleLabel('CAPTAIN')).toBe('كابتن')
+    expect(supportRoleLabel('ADMIN')).toBe('إدارة')
+    expect(supportRoleLabel(null)).toBe('—')
   })
 
   it('formats relative times', () => {

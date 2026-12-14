@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { CaptainReviewPage, CaptainsPage } from './Dashboard'
+import { renderWithAccess } from './test-access'
 
 const baseCaptain = {
   id: 'profile-1',
@@ -167,5 +168,77 @@ describe('CaptainsPage document badge', () => {
     )
 
     expect(await screen.findByText('Document re-uploaded')).toBeTruthy()
+  })
+})
+
+describe('CaptainReviewPage support panel', () => {
+  const activeCaptain = {
+    ...baseCaptain,
+    status: 'ACTIVE',
+    documentStates: uploadedStates,
+    documentReviews: {},
+  }
+
+  const ticket = {
+    id: 't-captain',
+    subject: 'Payout question',
+    category: 'WALLET',
+    status: 'OPEN',
+    orderId: null,
+    lastActivityAt: '2026-12-14T08:00:00.000Z',
+    createdAt: '2026-12-13T08:00:00.000Z',
+    initiatedByAdmin: false,
+    user: { id: 'u1', name: 'Captain One', email: 'cap@example.com', role: 'CAPTAIN' },
+    order: null,
+    messages: [],
+    _count: { messages: 1 },
+  }
+
+  const handler = (url: string) => {
+    if (url.endsWith('/admin/captains/u1')) return activeCaptain
+    if (url.includes('/admin/support/tickets?')) return { items: [ticket], nextCursor: null }
+    return { items: [], nextCursor: null }
+  }
+
+  function renderCaptain(sections: Array<{ section: 'CAPTAINS' | 'SUPPORT'; level: 'VIEW' | 'EDIT' }>) {
+    return renderWithAccess(
+      <Routes>
+        <Route path="/captains/:userId" element={<CaptainReviewPage />} />
+      </Routes>,
+      { path: '/captains/u1', sections, handler },
+    )
+  }
+
+  it('lets SUPPORT/EDIT message the captain and lists latest tickets', async () => {
+    const { fetchMock } = renderCaptain([
+      { section: 'CAPTAINS', level: 'VIEW' },
+      { section: 'SUPPORT', level: 'EDIT' },
+    ])
+
+    expect(await screen.findByRole('heading', { name: 'Captain One' })).toBeTruthy()
+    expect(screen.getByText('آخر التذاكر')).toBeTruthy()
+    expect(screen.getByRole('button', { name: /إرسال رسالة/ })).toBeTruthy()
+    expect(await screen.findByText('Payout question')).toBeTruthy()
+    const link = screen.getByRole('link', { name: 'فتح التذكرة' }) as HTMLAnchorElement
+    expect(link.getAttribute('href')).toBe('/support?ticket=t-captain')
+
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(
+          ([url, init]) =>
+            String(url).includes('/admin/support/tickets?') &&
+            String(url).includes('userId=u1') &&
+            !(init as RequestInit | undefined)?.method,
+        ),
+      ).toBe(true),
+    )
+  })
+
+  it('does not show support actions to CAPTAINS-only admins', async () => {
+    renderCaptain([{ section: 'CAPTAINS', level: 'VIEW' }])
+
+    expect(await screen.findByRole('heading', { name: 'Captain One' })).toBeTruthy()
+    expect(screen.queryByText('آخر التذاكر')).toBeNull()
+    expect(screen.queryByRole('button', { name: /إرسال رسالة/ })).toBeNull()
   })
 })

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  ADMIN_ERROR_MESSAGES,
   adminErrorText,
   canAccessSection,
   canEditSection,
@@ -48,5 +49,13 @@ describe('admin section access model', () => {
     expect(adminErrorText('SOMETHING_ELSE', 403)).toContain('ليست لديك صلاحية')
     expect(adminErrorText(undefined, 401)).toContain('انتهت الجلسة')
     expect(adminErrorText()).toContain('تعذر تنفيذ الإجراء')
+  })
+
+  it('maps support-ticket creation errors and rate limits to Arabic copy', () => {
+    expect(adminErrorText('INVALID_ORDER')).toBe(ADMIN_ERROR_MESSAGES.INVALID_ORDER)
+    expect(adminErrorText('INVALID_TARGET_USER')).toContain('للعملاء')
+    expect(adminErrorText('USER_NOT_FOUND')).toContain('المستخدم')
+    expect(adminErrorText(undefined, 429)).toBe(ADMIN_ERROR_MESSAGES.RATE_LIMITED)
+    expect(adminErrorText('THROTTLED', 429)).toBe(ADMIN_ERROR_MESSAGES.RATE_LIMITED)
   })
 })

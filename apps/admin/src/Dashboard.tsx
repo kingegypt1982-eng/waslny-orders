@@ -1,5 +1,5 @@
-import { lazy, Suspense, useEffect, useState } from 'react'
-import { Link, NavLink, Navigate, Outlet, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom'
+import { Fragment, lazy, Suspense, useEffect, useState } from 'react'
+import { Link, NavLink, Navigate, Outlet, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Activity, AlertTriangle, ArrowRight, ArrowUpRight, Bike, Boxes, Check, ChevronDown, CircleDollarSign, ClipboardList, Download, Eye, Gift, Globe2, HandCoins, LayoutDashboard, LifeBuoy, MapPinned, Menu, MoreHorizontal, Search, Settings2, ShieldCheck, Smartphone, Undo2, UserPlus, Users, WalletCards, X } from 'lucide-react'
 import './dashboard.css'
@@ -10,6 +10,9 @@ import AdvanceRequestsPage from './AdvanceRequestsPage'
 import AppUpdatePage from './AppUpdatePage'
 import SosPage from './SosPage'
 import SupportPage from './SupportPage'
+import OrderDetails from './OrderDetails'
+import ContactActions from './ContactActions'
+import TicketList from './TicketList'
 import SiteSettingsPage from './SiteSettingsPage'
 import SiteLeadsPage from './SiteLeadsPage'
 import NotificationsBell from './NotificationsBell'
@@ -45,7 +48,7 @@ import {
 const CaptainsMapPage = lazy(() => import('./CaptainsMapPage'))
 
 type PricingRecord = Record<string, unknown>
-type Order = { id: string; reference: string; status: string; pickupLabel: string; deliveryLabel: string; price: number; createdAt: string; client?: { name: string }; captain?: { id?: string; name: string } | null }
+type Order = { id: string; reference: string; status: string; pickupLabel: string; deliveryLabel: string; price: number; createdAt: string; client?: { id: string; name: string; email?: string; phone?: string | null }; captain?: { id?: string; name: string; phone?: string | null } | null }
 type DocumentReview = {
   status: 'REQUESTED' | 'SUBMITTED' | 'APPROVED'
   reason?: string | null
@@ -247,11 +250,14 @@ function Overview() {
     <div className="dashboard-foot"><span><i /> {dashboard.isPending ? 'Loading…' : dashboard.error ? 'Stats unavailable' : 'Updated just now'}</span>{canFinance && <span>Delivery commission earned <strong>{money(data?.commission ?? 0)}</strong> this month</span>}</div>
   </>
 }
-function OrdersPage() {
+export function OrdersPage() {
   const cache = useQueryClient()
   const { canEdit } = useAdminAccess()
+  const [searchParams] = useSearchParams()
+  const orderParam = searchParams.get('orderId') ?? ''
   const [search, setSearch] = useState('')
   const [actionError, setActionError] = useState('')
+  const [manualDetailsId, setManualDetailsId] = useState<string | null>(null)
   const orders = useData<Order[]>('orders', '/admin/orders')
   const captains = useData<Captain[]>('captains', '/admin/captains')
   const data = orders.data ?? []
@@ -259,7 +265,10 @@ function OrdersPage() {
   const filtered = data.filter((row) => `${row.reference} ${row.pickupLabel} ${row.deliveryLabel} ${row.client?.name ?? ''}`.toLowerCase().includes(search.toLowerCase()))
   const editable = canEdit('OPERATIONS')
   const statuses = ['PENDING', 'SEARCHING_CAPTAIN', 'ACCEPTED', 'ARRIVED_AT_PICKUP', 'PICKED_UP', 'ON_THE_WAY', 'DELIVERED', 'COMPLETED', 'CANCELLED']
-  return <><Heading eyebrow="DELIVERY OPERATIONS" title="Orders" description="Track every shipment from pickup request to completion." action={<button className="button button-outline" onClick={() => window.print()}><Download size={15} /> Export orders</button>} /><QueryError error={orders.error} retry={orders.refetch} /><QueryError error={actionError ? { message: actionError } : null} retry={() => setActionError('')} /><section className="panel table-panel"><Toolbar value={search} setValue={setSearch} placeholder="Search by order, place, or client" /><div className="table-scroll"><table><thead><tr><th>ORDER</th><th>ROUTE</th><th>CLIENT</th><th>VALUE</th><th>STATUS</th><th>CAPTAIN</th></tr></thead><tbody>{filtered.map((row) => <tr key={row.id}><td><strong className="mono">{row.reference}</strong></td><td><div className="route-cell"><span>{row.pickupLabel}</span><span>{row.deliveryLabel}</span></div></td><td>{row.client?.name ?? '—'}</td><td className="amount">{money(row.price)}</td><td><select aria-label={`Change ${row.reference} status`} className="table-select" value={row.status} disabled={!editable || update.isPending} onChange={(event) => update.mutate({ id: row.id, changes: { status: event.target.value } })}>{statuses.map((status) => <option key={status} value={status}>{status.replaceAll('_', ' ')}</option>)}</select></td><td><select aria-label={`Assign ${row.reference} captain`} className="table-select captain-select" value={row.captain?.id ?? ''} disabled={!editable || update.isPending} onChange={(event) => update.mutate({ id: row.id, changes: { captainId: event.target.value } })}><option value="">Unassigned</option>{(captains.data ?? []).filter((captain) => captain.status === 'ACTIVE').map((captain) => <option key={captain.user.id} value={captain.user.id}>{captain.user.name}</option>)}</select></td></tr>)}</tbody></table></div>{!orders.error && filtered.length === 0 && <div className="empty-inline">{orders.isPending ? 'Loading…' : 'No orders match this search.'}</div>}</section></>
+  // The support page links here with ?orderId=<id>, so the matching order opens
+  // its contacts and ticket history right away without an extra render.
+  const detailsId = manualDetailsId ?? orderParam
+  return <><Heading eyebrow="DELIVERY OPERATIONS" title="Orders" description="Track every shipment from pickup request to completion." action={<button className="button button-outline" onClick={() => window.print()}><Download size={15} /> Export orders</button>} /><QueryError error={orders.error} retry={orders.refetch} /><QueryError error={actionError ? { message: actionError } : null} retry={() => setActionError('')} /><section className="panel table-panel"><Toolbar value={search} setValue={setSearch} placeholder="Search by order, place, or client" /><div className="table-scroll"><table><thead><tr><th>ORDER</th><th>ROUTE</th><th>CLIENT</th><th>VALUE</th><th>STATUS</th><th>CAPTAIN</th><th>ACTIONS</th></tr></thead><tbody>{filtered.map((row) => <Fragment key={row.id}><tr><td><strong className="mono">{row.reference}</strong></td><td><div className="route-cell"><span>{row.pickupLabel}</span><span>{row.deliveryLabel}</span></div></td><td>{row.client?.name ?? '—'}</td><td className="amount">{money(row.price)}</td><td><select aria-label={`Change ${row.reference} status`} className="table-select" value={row.status} disabled={!editable || update.isPending} onChange={(event) => update.mutate({ id: row.id, changes: { status: event.target.value } })}>{statuses.map((status) => <option key={status} value={status}>{status.replaceAll('_', ' ')}</option>)}</select></td><td><select aria-label={`Assign ${row.reference} captain`} className="table-select captain-select" value={row.captain?.id ?? ''} disabled={!editable || update.isPending} onChange={(event) => update.mutate({ id: row.id, changes: { captainId: event.target.value } })}><option value="">Unassigned</option>{(captains.data ?? []).filter((captain) => captain.status === 'ACTIVE').map((captain) => <option key={captain.user.id} value={captain.user.id}>{captain.user.name}</option>)}</select></td><td><button className="text-action" aria-label={`تفاصيل الطلب ${row.reference}`} aria-expanded={detailsId === row.id} onClick={() => setManualDetailsId(detailsId === row.id ? '' : row.id)}><Eye size={14} /> {detailsId === row.id ? 'إخفاء' : 'تفاصيل'}</button></td></tr>{detailsId === row.id && <tr className="order-detail-row"><td colSpan={7}><OrderDetails order={row} /></td></tr>}</Fragment>)}</tbody></table></div>{!orders.error && filtered.length === 0 && <div className="empty-inline">{orders.isPending ? 'Loading…' : 'No orders match this search.'}</div>}</section></>
 }
 function useAuthBlobUrl(userId: string, docType: string, uploaded: boolean) {
   const [url, setUrl] = useState<string | null>(null)
@@ -326,7 +335,7 @@ function DetailItem({ label, value }: { label: string; value?: string | null }) 
 export function CaptainReviewPage() {
   const { userId = '' } = useParams()
   const cache = useQueryClient()
-  const { canEdit } = useAdminAccess()
+  const { canEdit, canAccess } = useAdminAccess()
   const tokenPresent = Boolean(localStorage.getItem('wasalny-admin-token'))
   const canManage = canEdit('CAPTAINS')
   useEffect(() => { if (!tokenPresent) handleUnauthorized() }, [tokenPresent])
@@ -445,6 +454,21 @@ export function CaptainReviewPage() {
         </div>
       </section>
     </div>
+    {canAccess('SUPPORT') && (
+      <section className="panel settings-panel captain-support-panel">
+        <div className="panel-heading">
+          <div>
+            <div className="panel-kicker">SUPPORT</div>
+            <h2>آخر التذاكر</h2>
+          </div>
+          <ContactActions
+            messageLabel="إرسال رسالة"
+            target={{ userId: captain.user.id, name: captain.user.name, phone: captain.user.phone }}
+          />
+        </div>
+        <TicketList userId={captain.user.id} emptyText="لا توجد تذاكر لهذا الكابتن." />
+      </section>
+    )}
     {rejectOpen && <div className="modal-scrim" role="dialog" aria-modal="true">
       <div className="modal-card">
         <div className="panel-heading"><div><div className="panel-kicker">REJECT APPLICATION</div><h2>Why is this application rejected?</h2></div><button className="icon-button" aria-label="Close" onClick={() => setRejectOpen(false)}><X size={16} /></button></div>
@@ -493,17 +517,19 @@ export function CaptainsPage() {
       <td><Link className="text-link" to={`/captains/${row.user.id}`}><Eye size={14} /> Review</Link></td>
     </tr>)}</tbody></table></div>{!captains.error && filtered.length === 0 && <div className="empty-inline">{captains.isPending ? 'Loading…' : 'No captains match this filter.'}</div>}</section></>
 }
-function ClientsPage() {
+export function ClientsPage() {
   const cache = useQueryClient()
   const location = useLocation()
+  const { canAccess } = useAdminAccess()
   const highlight = (location.state as { highlight?: string } | null)?.highlight
   const clients = useData<Client[]>('clients', '/admin/clients')
   const [actionError, setActionError] = useState('')
+  const [ticketsId, setTicketsId] = useState('')
   const suspension = useMutation({ mutationFn: ({ id, suspended }: { id: string; suspended: boolean }) => api(`/admin/users/${id}/suspension`, { method: 'PATCH', body: JSON.stringify({ suspended }) }), onSuccess: () => { setActionError(''); cache.invalidateQueries({ queryKey: ['clients'] }) }, onError: (error) => setActionError(error.message) })
   const [search, setSearch] = useState('')
   const editable = Boolean(localStorage.getItem('wasalny-admin-token'))
   const rows = (clients.data ?? []).filter((row) => `${row.name} ${row.email}`.toLowerCase().includes(search.toLowerCase()))
-  return <><Heading eyebrow="CUSTOMER DIRECTORY" title="Clients" description="Manage shipment senders and their account activity." /><QueryError error={clients.error} retry={clients.refetch} /><QueryError error={actionError ? { message: actionError } : null} retry={() => setActionError('')} /><section className="panel table-panel"><Toolbar value={search} setValue={setSearch} placeholder="Search clients" /><div className="table-scroll"><table><thead><tr><th>CLIENT</th><th>PHONE</th><th>ORDERS</th><th>ACCOUNT</th><th>ACTIONS</th></tr></thead><tbody>{rows.map((row) => <tr key={row.id} className={row.id === highlight ? 'highlight-row' : undefined}><td><div className="person-cell"><span className="person-avatar client-avatar">{row.name.slice(0, 2).toUpperCase()}</span><span><strong>{row.name}</strong><small>{row.email}</small></span></div></td><td>{row.phone ?? '—'}</td><td>{row._count?.clientOrders ?? 0}</td><td><Status value={row.suspendedAt ? 'SUSPENDED' : 'ACTIVE'} /></td><td><button className="text-action" disabled={!editable || suspension.isPending} onClick={() => suspension.mutate({ id: row.id, suspended: !row.suspendedAt })}>{row.suspendedAt ? 'Restore' : 'Suspend'}</button></td></tr>)}</tbody></table></div>{!clients.error && rows.length === 0 && <div className="empty-inline">{clients.isPending ? 'Loading…' : 'No clients match this search.'}</div>}</section></>
+  return <><Heading eyebrow="CUSTOMER DIRECTORY" title="Clients" description="Manage shipment senders and their account activity." /><QueryError error={clients.error} retry={clients.refetch} /><QueryError error={actionError ? { message: actionError } : null} retry={() => setActionError('')} /><section className="panel table-panel"><Toolbar value={search} setValue={setSearch} placeholder="Search clients" /><div className="table-scroll"><table><thead><tr><th>CLIENT</th><th>PHONE</th><th>ORDERS</th><th>ACCOUNT</th><th>ACTIONS</th></tr></thead><tbody>{rows.map((row) => <Fragment key={row.id}><tr className={row.id === highlight ? 'highlight-row' : undefined}><td><div className="person-cell"><span className="person-avatar client-avatar">{row.name.slice(0, 2).toUpperCase()}</span><span><strong>{row.name}</strong><small>{row.email}</small></span></div></td><td>{row.phone ?? '—'}</td><td>{row._count?.clientOrders ?? 0}</td><td><Status value={row.suspendedAt ? 'SUSPENDED' : 'ACTIVE'} /></td><td><div className="client-actions">{canAccess('SUPPORT') && <button type="button" className="text-action" aria-expanded={ticketsId === row.id} onClick={() => setTicketsId(ticketsId === row.id ? '' : row.id)}>آخر التذاكر</button>}<ContactActions target={{ userId: row.id, name: row.name, phone: row.phone }} messageLabel="إرسال رسالة" /><button className="text-action" disabled={!editable || suspension.isPending} onClick={() => suspension.mutate({ id: row.id, suspended: !row.suspendedAt })}>{row.suspendedAt ? 'Restore' : 'Suspend'}</button></div></td></tr>{ticketsId === row.id && <tr className="client-tickets-row"><td colSpan={5}><div className="client-tickets"><h4>آخر التذاكر</h4><TicketList userId={row.id} emptyText="لا توجد تذاكر لهذا العميل." /></div></td></tr>}</Fragment>)}</tbody></table></div>{!clients.error && rows.length === 0 && <div className="empty-inline">{clients.isPending ? 'Loading…' : 'No clients match this search.'}</div>}</section></>
 }
 export function PricingPage() {
   const cache = useQueryClient()

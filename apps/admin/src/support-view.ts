@@ -23,6 +23,10 @@ export type SupportRow = {
   orderId: string | null
   lastActivityAt: string
   createdAt: string
+  /** True when an admin opened the conversation instead of the user. */
+  initiatedByAdmin?: boolean
+  /** Raw marker returned by the admin detail endpoint. */
+  createdByAdminId?: string | null
   user?: { id: string; name: string; email: string; role: string } | null
   order?: { id: string; reference: string; status: string } | null
   messages?: Array<Pick<SupportMessage, 'body' | 'isAdmin' | 'createdAt'>>
@@ -77,6 +81,19 @@ export function supportCategoryLabel(category: string): string {
       return 'Other'
     default:
       return category
+  }
+}
+
+export function supportRoleLabel(role?: string | null): string {
+  switch (role) {
+    case 'CLIENT':
+      return 'عميل'
+    case 'CAPTAIN':
+      return 'كابتن'
+    case 'ADMIN':
+      return 'إدارة'
+    default:
+      return role ?? '—'
   }
 }
 

@@ -180,3 +180,39 @@
 .audit-load > span { display: inline-flex; align-items: center; gap: 6px; }
 @media (max-width: 560px) { .audit-filters { justify-content: flex-start; } .table-heading { flex-wrap: wrap; } }
 .login-notice { width: min(360px, 100%); margin: 16px 0 0; }
+
+/* --- Admin messaging + order contact cards --- */
+.contact-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.contact-button { min-height: 29px; padding: 0 9px; font-size: 10px; }
+.order-detail-row > td { padding: 0; background: #fbfcfb; }
+.order-details { padding: 16px 18px; display: flex; flex-direction: column; gap: 14px; }
+.order-people-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.person-card { padding: 13px 14px; background: #fff; border: 1px solid #e8ece7; border-radius: 7px; }
+.person-card-head { display: flex; align-items: center; gap: 9px; }
+.person-card-head strong { display: block; color: #35453b; font-size: 13px; }
+.person-card-phone { display: flex; justify-content: space-between; gap: 10px; margin-top: 10px; padding-top: 9px; border-top: 1px solid #f0f2ef; color: #93a097; font-size: 10px; }
+.person-card-phone strong { color: #44524a; }
+.person-card-empty { display: grid; place-items: center; color: #98a19a; font-size: 11px; }
+.order-tickets-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.order-tickets-head h4, .client-tickets h4 { margin: 3px 0 0; color: #35453b; font-size: 13px; }
+.ticket-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 7px; }
+.ticket-list-item { display: flex; align-items: center; gap: 10px; padding: 9px 11px; background: #fff; border: 1px solid #e8ece7; border-radius: 6px; }
+.ticket-list-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.ticket-list-main strong { color: #35453b; font-size: 11px; }
+.ticket-list-main small { color: #93a097; font-size: 9px; }
+.admin-badge { display: inline-flex; align-items: center; padding: 3px 6px; color: #8a5d1f; background: #fbf3e4; border: 1px solid #f0dfbf; border-radius: 4px; font-size: 8px; font-weight: 700; white-space: nowrap; }
+.support-ticket-tags, .support-conversation-tags { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.support-conversation-head .support-conversation-tags { flex-shrink: 0; }
+.client-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.client-tickets-row > td { padding: 0; background: #fbfcfb; }
+.client-tickets { padding: 12px 14px; }
+.client-tickets h4 { margin-bottom: 8px; }
+.captain-support-panel { margin-top: 14px; }
+.message-field { display: flex; flex-direction: column; gap: 5px; margin: 12px 0; color: #6d7a71; font-size: 10px; font-weight: 600; }
+.message-field > span { color: #536258; }
+.message-field .reason-input { margin-top: 0; }
+.message-counter { align-self: flex-end; color: #98a19a; font-size: 9px; font-weight: 500; }
+.message-error { color: #a33b2a; font-size: 9px; font-weight: 600; }
+.message-result { display: flex; flex-direction: column; gap: 14px; padding: 18px 0 4px; align-items: flex-start; }
+.message-result-title { color: #236849; font-size: 13px; }
+@media (max-width: 560px) { .order-people-grid { grid-template-columns: 1fr; } .ticket-list-item { align-items: flex-start; flex-wrap: wrap; } }
