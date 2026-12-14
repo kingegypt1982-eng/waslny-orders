@@ -1,4 +1,4 @@
-import { Fragment, lazy, Suspense, useEffect, useState } from 'react'
+import { Fragment, lazy, Suspense, useEffect, useRef, useState, type FocusEvent } from 'react'
 import { Link, NavLink, Navigate, Outlet, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Activity, AlertTriangle, ArrowRight, ArrowUpRight, Bike, Boxes, Check, ChevronDown, CircleDollarSign, ClipboardList, Download, Eye, Gift, Globe2, HandCoins, LayoutDashboard, LifeBuoy, MapPinned, Menu, MoreHorizontal, Search, Settings2, ShieldCheck, Smartphone, Undo2, UserPlus, Users, WalletCards, X } from 'lucide-react'
@@ -129,11 +129,12 @@ function QueryError({ error, retry }: { error: { message: string } | null | unde
   return <div className="error-banner" role="alert"><span><strong>Data not loaded:</strong> {error.message}</span>{retry && <button className="button button-outline" onClick={() => retry()}>Retry</button>}</div>
 }
 
-function Frame() {
+export function Frame() {
   const [menuOpen, setMenuOpen] = useState(false)
   const location = useLocation()
   const { canAccess } = useAdminAccess()
   const { data: stats } = useData<DashboardData>('dashboard', '/admin/dashboard')
+  const navScroll = useRef<HTMLDivElement>(null)
   const workspaceItems = navigation.filter((item) => canAccess(sectionForPath(item.to)))
   const manageItems = manageNavigation.filter((item) => canAccess(sectionForPath(item.to)))
   const section = location.pathname.startsWith('/captains-map')
@@ -141,11 +142,30 @@ function Frame() {
     : location.pathname.startsWith('/captains/')
       ? 'Captain review'
       : [...navigation, ...manageNavigation].find((item) => item.to === location.pathname)?.label ?? 'Overview'
+
+  // The menu scrolls on its own, so keep the current route in view.
+  useEffect(() => {
+    const active = navScroll.current?.querySelector<HTMLElement>('.nav-item.active')
+    active?.scrollIntoView({ block: 'nearest' })
+  }, [location.pathname, menuOpen])
+
+  // Tabbing through a long menu must not leave the focused link off-screen.
+  const revealFocusedNav = (event: FocusEvent<HTMLDivElement>) => {
+    const target = event.target as HTMLElement
+    if (target.classList.contains('nav-item')) {
+      target.scrollIntoView({ block: 'nearest' })
+    }
+  }
+
   return <div className="shell"><aside className={`sidebar ${menuOpen ? 'sidebar-open' : ''}`}>
-    <Link to="/" className="brand" onClick={() => setMenuOpen(false)}><span className="brand-mark"><Boxes size={19} /></span>wasalny<span className="brand-light">orders</span></Link>
-    <div className="workspace"><span className="workspace-avatar">W</span><span><strong>Wasalny Logistics</strong><small>Operations workspace</small></span><ChevronDown size={15} /></div>
-    {workspaceItems.length > 0 && <><span className="nav-caption">WORKSPACE</span><nav className="main-nav">{workspaceItems.map(({ label, to, icon: Icon, stat }) => { const badge = stat ? stats?.[stat] : undefined; return <NavLink key={to} to={to} end={to === '/'} onClick={() => setMenuOpen(false)} className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}><Icon size={18} /><span>{label}</span>{badge != null && badge > 0 && <b>{badge}</b>}</NavLink> })}</nav></>}
-    {manageItems.length > 0 && <><span className="nav-caption nav-caption-bottom">MANAGE</span><nav className="main-nav">{manageItems.map(({ label, to, icon: Icon }) => <NavLink key={to} to={to} onClick={() => setMenuOpen(false)} className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}><Icon size={18} /><span>{label}</span></NavLink>)}</nav></>}
+    <div className="sidebar-header">
+      <Link to="/" className="brand" onClick={() => setMenuOpen(false)}><span className="brand-mark"><Boxes size={19} /></span>wasalny<span className="brand-light">orders</span></Link>
+      <div className="workspace"><span className="workspace-avatar">W</span><span><strong>Wasalny Logistics</strong><small>Operations workspace</small></span><ChevronDown size={15} /></div>
+    </div>
+    <div className="sidebar-scroll" ref={navScroll} onFocus={revealFocusedNav}>
+      {workspaceItems.length > 0 && <><span className="nav-caption">WORKSPACE</span><nav className="main-nav">{workspaceItems.map(({ label, to, icon: Icon, stat }) => { const badge = stat ? stats?.[stat] : undefined; return <NavLink key={to} to={to} end={to === '/'} onClick={() => setMenuOpen(false)} className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}><Icon size={18} /><span>{label}</span>{badge != null && badge > 0 && <b>{badge}</b>}</NavLink> })}</nav></>}
+      {manageItems.length > 0 && <><span className="nav-caption nav-caption-bottom">MANAGE</span><nav className="main-nav">{manageItems.map(({ label, to, icon: Icon }) => <NavLink key={to} to={to} onClick={() => setMenuOpen(false)} className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}><Icon size={18} /><span>{label}</span></NavLink>)}</nav></>}
+    </div>
     <div className="sidebar-bottom"><div className="help-row"><span className="help-icon"><LifeBuoy size={17} /></span><span><strong>Need a hand?</strong><small>Visit the help center</small></span></div><div className="account-row"><span className="account-avatar">AM</span><span><strong>Admin Manager</strong><small>Administrator</small></span><MoreHorizontal size={18} /></div></div>
   </aside>{menuOpen && <button className="mobile-scrim" onClick={() => setMenuOpen(false)} aria-label="Close navigation" />}
     <main className="main-area"><header className="topbar"><div className="topbar-left"><button className="icon-button mobile-menu" onClick={() => setMenuOpen(true)} aria-label="Open navigation"><Menu size={19} /></button><span className="breadcrumb">Workspace <span>/</span> <strong>{section}</strong></span></div><div className="topbar-actions"><span className="live-indicator"><i /> All systems operational</span><NotificationsBell api={api} /><span className="topbar-divider" /><button className="top-user" aria-label="Administrator menu"><span className="account-avatar">AM</span><ChevronDown size={14} /></button></div></header><div className="page-content"><Outlet /></div></main>
