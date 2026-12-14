@@ -172,6 +172,11 @@ describe('WelcomeOfferService', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    jest.useFakeTimers().setSystemTime(now);
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
   });
 
   it('grants the bonus once, credits the wallet and writes a WELCOME_BONUS ledger row', async () => {

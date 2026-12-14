@@ -154,17 +154,19 @@ export class SupportService {
       input.category ??
       (orderId ? SupportTicketCategory.TRIP : SupportTicketCategory.OTHER);
 
-    // Reuse only a live conversation for the same order; a CLOSED ticket must
-    // stay closed so the user always gets a fresh, answerable thread.
-    const existing = await this.prisma.supportTicket.findFirst({
-      where: {
-        userId: target.id,
-        orderId,
-        status: { not: SupportTicketStatus.CLOSED },
-      },
-      orderBy: { lastActivityAt: 'desc' },
-      select: { id: true, subject: true },
-    });
+    // Reuse only a live conversation tied to an order; a CLOSED ticket must
+    // stay closed and a general (orderless) message always starts a new thread.
+    const existing = orderId
+      ? await this.prisma.supportTicket.findFirst({
+          where: {
+            userId: target.id,
+            orderId,
+            status: { not: SupportTicketStatus.CLOSED },
+          },
+          orderBy: { lastActivityAt: 'desc' },
+          select: { id: true, subject: true },
+        })
+      : null;
 
     if (existing) {
       const now = new Date();

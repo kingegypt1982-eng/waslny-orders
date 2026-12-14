@@ -424,6 +424,43 @@ describe('SupportService', () => {
     expect(tx.supportTicket.create).not.toHaveBeenCalled();
   });
 
+  it('starts a new ticket for an orderless admin message even with an open orderless thread', async () => {
+    const { service, prisma, tx } = setup();
+    prisma.user.findUnique.mockResolvedValue({
+      id: 'cap1',
+      name: 'Captain One',
+      role: 'CAPTAIN',
+    });
+    prisma.supportTicket.findFirst.mockResolvedValue({
+      id: 't-open',
+      subject: 'Old general question',
+    });
+
+    const result = await service.adminCreate('admin', {
+      userId: 'cap1',
+      subject: 'New notice',
+      message: 'A new message without an order.',
+    } as never);
+
+    expect(result).toEqual({
+      id: 't-new',
+      status: 'ANSWERED',
+      reused: false,
+    });
+    expect(prisma.supportTicket.findFirst).not.toHaveBeenCalled();
+    expect(tx.supportTicket.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          userId: 'cap1',
+          category: 'OTHER',
+          orderId: null,
+          createdByAdminId: 'admin',
+        }),
+      }),
+    );
+    expect(tx.supportMessage.create).not.toHaveBeenCalled();
+  });
+
   it('never reuses a CLOSED ticket for the same order', async () => {
     const { service, prisma, tx } = setup();
     prisma.user.findUnique.mockResolvedValue({
