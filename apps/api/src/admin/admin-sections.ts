@@ -56,7 +56,8 @@ export const ADMIN_SECTION_MAP: Record<string, AdminEndpointRule> = {
   'AdminController.refundCommissionRefundNow': { kind: 'section', section: 'FINANCE' },
   'AdminController.cancelCommissionRefund': { kind: 'section', section: 'FINANCE' },
 
-  // ── AdminSupportController (5) ────────────────────────────────────────────
+  // ── AdminSupportController (6) ────────────────────────────────────────────
+  'AdminSupportController.create': { kind: 'section', section: 'SUPPORT' },
   'AdminSupportController.list': { kind: 'section', section: 'SUPPORT' },
   'AdminSupportController.get': { kind: 'section', section: 'SUPPORT' },
   'AdminSupportController.reply': { kind: 'section', section: 'SUPPORT' },

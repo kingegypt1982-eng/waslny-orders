@@ -21,6 +21,9 @@ describe('Support ticket endpoints', () => {
     getMine: jest.fn().mockResolvedValue({ id: 't1', messages: [] }),
     reply: jest.fn().mockResolvedValue({ id: 'm1', body: 'Thanks' }),
     adminList: jest.fn().mockResolvedValue({ items: [], nextCursor: null }),
+    adminCreate: jest
+      .fn()
+      .mockResolvedValue({ id: 't1', status: 'ANSWERED', reused: false }),
     adminGet: jest.fn().mockResolvedValue({ id: 't1', messages: [] }),
     adminReply: jest.fn().mockResolvedValue({ id: 't1', status: 'ANSWERED' }),
     setStatus: jest.fn().mockResolvedValue({ id: 't1', status: 'CLOSED' }),
@@ -154,6 +157,47 @@ describe('Support ticket endpoints', () => {
       .send({ body: 'Hi' })
       .expect(403);
     expect(support.adminList).not.toHaveBeenCalled();
+  });
+
+  it('lets an admin open a support ticket for a user', async () => {
+    const token = await jwt.signAsync({ sub: 'admin', role: 'ADMIN' });
+    const body = {
+      userId: 'client',
+      orderId: 'o1',
+      category: 'TRIP',
+      subject: '  Order delay  ',
+      message: '  We are checking this order.  ',
+    };
+    await request(app.getHttpServer())
+      .post('/api/v1/admin/support/tickets')
+      .set('Authorization', `Bearer ${token}`)
+      .send(body)
+      .expect(201)
+      .expect((res) =>
+        expect(res.body).toEqual({
+          id: 't1',
+          status: 'ANSWERED',
+          reused: false,
+        }),
+      );
+
+    expect(support.adminCreate).toHaveBeenCalledWith('admin', {
+      userId: 'client',
+      orderId: 'o1',
+      category: 'TRIP',
+      subject: 'Order delay',
+      message: 'We are checking this order.',
+    });
+  });
+
+  it('validates the admin ticket body', async () => {
+    const token = await jwt.signAsync({ sub: 'admin', role: 'ADMIN' });
+    await request(app.getHttpServer())
+      .post('/api/v1/admin/support/tickets')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ userId: 'client', subject: 'ab', message: '' })
+      .expect(400);
+    expect(support.adminCreate).not.toHaveBeenCalled();
   });
 
   it('filters, replies, closes and reopens as an admin', async () => {

@@ -11,11 +11,13 @@ import {
   Prisma,
   SupportTicketCategory,
   SupportTicketStatus,
+  UserRole,
 } from '@prisma/client';
 import { AdminNotificationsService } from '../admin-notifications/admin-notifications.service';
 import { FirebaseService } from '../firebase/firebase.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { AdminCreateSupportTicketDto } from './dto/admin-create-support-ticket.dto';
 import { AdminSupportQueryDto } from './dto/admin-support-query.dto';
 import { CreateSupportTicketDto } from './dto/create-support-ticket.dto';
 import { SupportTicketsQueryDto } from './dto/support-tickets-query.dto';
@@ -63,7 +65,8 @@ export class SupportService {
     }
 
     const openTickets = await this.prisma.supportTicket.count({
-      where: { userId, status: { in: ACTIVE_STATUSES } },
+      // Admin-initiated tickets do not consume the user's own quota.
+      where: { userId, status: { in: ACTIVE_STATUSES }, createdByAdminId: null },
     });
     if (openTickets >= MAX_OPEN_TICKETS) {
       throw new ConflictException({
@@ -101,6 +104,130 @@ export class SupportService {
     );
 
     return this.getMineById(userId, ticket.id);
+  }
+
+  /**
+   * Opens (or continues) a support conversation on behalf of a user.
+   *
+   * Admin-initiated tickets do not count toward the user's five-ticket quota
+   * and are marked with `createdByAdminId`. When the same user already has a
+   * non-CLOSED ticket for the same order, the message is appended instead of
+   * creating a duplicate. Notification delivery is best-effort and runs only
+   * after the transaction commits.
+   */
+  async adminCreate(adminId: string, input: AdminCreateSupportTicketDto) {
+    const target = await this.prisma.user.findUnique({
+      where: { id: input.userId },
+      select: { id: true, name: true, role: true },
+    });
+    if (!target) {
+      throw new NotFoundException({
+        code: 'USER_NOT_FOUND',
+        message: 'المستخدم المطلوب غير موجود.',
+      });
+    }
+    if (target.role !== UserRole.CLIENT && target.role !== UserRole.CAPTAIN) {
+      throw new BadRequestException({
+        code: 'INVALID_TARGET_USER',
+        message: 'يمكن إنشاء تذكرة دعم للعملاء أو المندوبين فقط.',
+      });
+    }
+
+    const orderId = input.orderId?.trim() || null;
+    if (orderId) {
+      const order = await this.prisma.order.findUnique({
+        where: { id: orderId },
+        select: { clientId: true, captainId: true },
+      });
+      if (
+        !order ||
+        (order.clientId !== target.id && order.captainId !== target.id)
+      ) {
+        throw new BadRequestException({
+          code: 'INVALID_ORDER',
+          message: 'هذا الطلب غير موجود أو لا يخص المستخدم المحدد.',
+        });
+      }
+    }
+
+    const category =
+      input.category ??
+      (orderId ? SupportTicketCategory.TRIP : SupportTicketCategory.OTHER);
+
+    // Reuse only a live conversation for the same order; a CLOSED ticket must
+    // stay closed so the user always gets a fresh, answerable thread.
+    const existing = await this.prisma.supportTicket.findFirst({
+      where: {
+        userId: target.id,
+        orderId,
+        status: { not: SupportTicketStatus.CLOSED },
+      },
+      orderBy: { lastActivityAt: 'desc' },
+      select: { id: true, subject: true },
+    });
+
+    if (existing) {
+      const now = new Date();
+      const ticket = await this.prisma.$transaction(async (tx) => {
+        await tx.supportMessage.create({
+          data: {
+            ticketId: existing.id,
+            senderId: adminId,
+            isAdmin: true,
+            body: input.message,
+          },
+        });
+        return tx.supportTicket.update({
+          where: { id: existing.id },
+          data: { status: SupportTicketStatus.ANSWERED, lastActivityAt: now },
+          select: { id: true, status: true },
+        });
+      });
+
+      await this.notifyUserOfReply(
+        {
+          id: ticket.id,
+          userId: target.id,
+          subject: existing.subject,
+          user: { name: target.name },
+        },
+        input.message,
+        'رسالة من فريق الدعم',
+      );
+
+      return { id: ticket.id, status: ticket.status, reused: true };
+    }
+
+    const ticket = await this.prisma.$transaction((tx) =>
+      tx.supportTicket.create({
+        data: {
+          userId: target.id,
+          category,
+          subject: input.subject,
+          status: SupportTicketStatus.ANSWERED,
+          orderId,
+          createdByAdminId: adminId,
+          lastActivityAt: new Date(),
+          messages: {
+            create: { senderId: adminId, isAdmin: true, body: input.message },
+          },
+        },
+        select: { id: true, status: true },
+      }),
+    );
+
+    await this.notifyUserOfReply(
+      {
+        id: ticket.id,
+        userId: target.id,
+        subject: input.subject,
+        user: { name: target.name },
+      },
+      input.message,
+      'رسالة من فريق الدعم',
+    );
+
+    return { id: ticket.id, status: ticket.status, reused: false };
   }
 
   async listMine(userId: string, query: SupportTicketsQueryDto) {
@@ -190,6 +317,8 @@ export class SupportService {
     const search = query.search?.trim();
     const where: Prisma.SupportTicketWhereInput = {
       ...(query.status ? { status: query.status } : {}),
+      ...(query.orderId ? { orderId: query.orderId } : {}),
+      ...(query.userId ? { userId: query.userId } : {}),
       ...(search
         ? {
             OR: [
@@ -226,7 +355,13 @@ export class SupportService {
         _count: { select: { messages: true } },
       },
     });
-    return this.page(items, limit);
+    return this.page(
+      items.map((item) => ({
+        ...item,
+        initiatedByAdmin: item.createdByAdminId != null,
+      })),
+      limit,
+    );
   }
 
   async adminGet(ticketId: string) {
@@ -332,8 +467,8 @@ export class SupportService {
       user: { name: string };
     },
     reply: string,
+    title = 'رد جديد من فريق الدعم',
   ) {
-    const title = 'رد جديد من فريق الدعم';
     const preview =
       reply.length > 120 ? `${reply.slice(0, 117).trimEnd()}...` : reply;
     const body = `تذكرة "${ticket.subject}": ${preview}`;

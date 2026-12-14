@@ -113,8 +113,8 @@ describe('Admin endpoint permission coverage', () => {
   const routes = discover();
   const adminRoutes = routes.filter((route) => route.roles.includes('ADMIN'));
 
-  it('discovers admin-role routes across the whole application (69 original + 6 team)', () => {
-    expect(adminRoutes).toHaveLength(75);
+  it('discovers admin-role routes across the whole application (70 original + 6 team)', () => {
+    expect(adminRoutes).toHaveLength(76);
   });
 
   it('applies AdminPermissionGuard to every controller that allows ADMIN', () => {

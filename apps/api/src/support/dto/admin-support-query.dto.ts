@@ -21,6 +21,16 @@ export class AdminSupportQueryDto {
   search?: string;
 
   @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  orderId?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  userId?: string;
+
+  @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(1)

@@ -8,12 +8,14 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import { SupportTicketStatus } from '@prisma/client';
 import { CurrentUser, Roles } from '../auth/auth.decorators';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
 import { AdminSection } from '../admin/admin-access.decorators';
 import { AdminPermissionGuard } from '../admin/admin-permission.guard';
+import { AdminCreateSupportTicketDto } from './dto/admin-create-support-ticket.dto';
 import { AdminSupportQueryDto } from './dto/admin-support-query.dto';
 import { SupportReplyDto } from './dto/support-reply.dto';
 import { SupportService } from './support.service';
@@ -30,6 +32,16 @@ export class AdminSupportController {
   @AdminSection('SUPPORT')
   list(@Query() query: AdminSupportQueryDto) {
     return this.support.adminList(query);
+  }
+
+  @Post()
+  @AdminSection('SUPPORT')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  create(
+    @CurrentUser() user: { id: string },
+    @Body() body: AdminCreateSupportTicketDto,
+  ) {
+    return this.support.adminCreate(user.id, body);
   }
 
   @Get(':id')
