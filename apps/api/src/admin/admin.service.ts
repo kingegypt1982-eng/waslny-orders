@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, Optional, UnprocessableEntityException } from '@nestjs/common';
-import { CaptainAdvanceKind, CaptainAdvanceStatus, AdvanceRequestStatus, CaptainStatus, EventActor, NotificationType, OrderStatus, PolicyAcknowledgementType, Prisma, TopUpStatus, UserRole, WalletTransactionType, CommissionRefundStatus, CommissionRefundSource } from '@prisma/client';
+import { CaptainAdvanceKind, CaptainAdvanceStatus, AdvanceRequestStatus, CaptainStatus, EventActor, NotificationType, OrderStatus, PolicyAcknowledgementType, Prisma, TopUpStatus, UserRole, WalletTransactionType, CommissionRefundStatus, CommissionRefundSource, AdminSection } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { OrderEventsService } from '../order-events/order-events.service';
@@ -680,10 +680,69 @@ export class AdminService {
     return cleaned;
   }
 
-  async suspendUser(userId: string, suspended: boolean) {
+  /**
+   * Suspending a user is target-dependent:
+   * - ADMIN (implicit or explicit): owner only, and nobody may suspend self.
+   * - CAPTAIN: CAPTAINS/EDIT.
+   * - CLIENT: SUPPORT/EDIT.
+   * The permission check lives here (not only on the decorator) because the
+   * required section depends on the role of the target user.
+   */
+  async suspendUser(
+    userId: string,
+    suspended: boolean,
+    actor: { id: string; access: AdminAccessSnapshot },
+  ) {
+    const target = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, role: true },
+    });
+    if (!target) throw new NotFoundException('User not found');
+
+    if (target.id === actor.id && suspended) {
+      throw new BadRequestException({
+        code: 'ADMIN_SELF_SUSPEND',
+        message: 'لا يمكنك إيقاف حسابك بنفسك.',
+      });
+    }
+
+    if (target.role === UserRole.ADMIN) {
+      if (!actor.access.isOwner) {
+        throw new ForbiddenException({
+          code: 'ADMIN_TARGET_OWNER_ONLY',
+          message: 'إيقاف حساب مسؤول آخر متاح لمالك النظام فقط.',
+        });
+      }
+    } else if (target.role === UserRole.CAPTAIN) {
+      if (!actor.access.isOwner && !this.hasSectionEdit(actor.access, 'CAPTAINS')) {
+        throw new ForbiddenException({
+          code: 'ADMIN_SECTION_REQUIRED',
+          message: 'إيقاف الكباتن يتطلب صلاحية تعديل قسم الكباتن.',
+        });
+      }
+    } else if (target.role === UserRole.CLIENT) {
+      if (!actor.access.isOwner && !this.hasSectionEdit(actor.access, 'SUPPORT')) {
+        throw new ForbiddenException({
+          code: 'ADMIN_SECTION_REQUIRED',
+          message: 'إيقاف العملاء يتطلب صلاحية تعديل قسم الدعم.',
+        });
+      }
+    } else if (!actor.access.isOwner) {
+      throw new ForbiddenException({
+        code: 'ADMIN_TARGET_OWNER_ONLY',
+        message: 'هذا الحساب متاح لمالك النظام فقط.',
+      });
+    }
+
     const user = await this.prisma.user.update({ where: { id: userId }, data: { suspendedAt: suspended ? new Date() : null }, select: { id: true, name: true, suspendedAt: true } }).catch(() => null);
     if (!user) throw new NotFoundException('User not found');
     return user;
+  }
+
+  private hasSectionEdit(access: AdminAccessSnapshot, section: AdminSection) {
+    return access.sections.some(
+      (row) => row.section === section && row.level === 'EDIT',
+    );
   }
 
   /**

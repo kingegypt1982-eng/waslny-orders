@@ -15,7 +15,7 @@ import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { Roles } from '../auth/auth.decorators';
 import { RolesGuard } from '../auth/roles.guard';
-import { AdminSection } from '../admin/admin-access.decorators';
+import { AdminSection, AuditRead } from '../admin/admin-access.decorators';
 import { AdminPermissionGuard } from '../admin/admin-permission.guard';
 import { AdminSiteLeadsQueryDto } from './dto/admin-site-leads-query.dto';
 import { UpdateSiteLeadDto } from './dto/update-site-lead.dto';
@@ -50,6 +50,7 @@ export class AdminSiteController {
 
   @Get('leads/export')
   @AdminSection('CAPTAINS')
+  @AuditRead()
   @Header('Cache-Control', 'no-store')
   async exportLeads(@Query() query: AdminSiteLeadsQueryDto) {
     const csv = await this.leads.exportCsv(query);

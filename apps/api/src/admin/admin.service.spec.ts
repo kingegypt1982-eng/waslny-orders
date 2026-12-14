@@ -1,11 +1,13 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   NotFoundException,
   ServiceUnavailableException,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { Readable } from 'stream';
+import type { AdminSection } from '@prisma/client';
 import { NotificationsService } from '../notifications/notifications.service';
 import { OrderEventsService } from '../order-events/order-events.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -445,17 +447,21 @@ describe('AdminService', () => {
   });
 
     it('suspends and restores client accounts', async () => {
-
+    prisma.user.findUnique.mockResolvedValue({ id: 'c1', role: 'CLIENT' });
     prisma.user.update.mockResolvedValue({ id: 'c1', name: 'Client', suspendedAt: new Date() });
+    const owner = {
+      id: 'admin1',
+      access: { isOwner: true, implicitOwner: false, disabled: false, sections: [] },
+    };
 
-    await service.suspendUser('c1', true);
+    await service.suspendUser('c1', true, owner);
     expect(prisma.user.update).toHaveBeenCalledWith({
       where: { id: 'c1' },
       data: { suspendedAt: expect.any(Date) },
       select: expect.anything(),
     });
 
-    await service.suspendUser('c1', false);
+    await service.suspendUser('c1', false, owner);
     expect(prisma.user.update).toHaveBeenCalledWith({
       where: { id: 'c1' },
       data: { suspendedAt: null },
@@ -932,6 +938,108 @@ describe('AdminService', () => {
         completedTrips: 12,
         successfulTopUps: 3,
       });
+    });
+  });
+
+  describe('suspendUser', () => {
+    const access = (
+      isOwner: boolean,
+      sections: Array<{ section: AdminSection; level: 'VIEW' | 'EDIT' }> = [],
+    ) => ({ isOwner, implicitOwner: false, disabled: false, sections });
+
+    it('404s for a missing target', async () => {
+      prisma.user.findUnique.mockResolvedValue(null);
+
+      await expect(
+        service.suspendUser('missing', true, { id: 'a1', access: access(true) }),
+      ).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('denies a non-owner suspending any admin (implicit or explicit)', async () => {
+      prisma.user.findUnique.mockResolvedValue({ id: 'admin2', role: 'ADMIN' });
+
+      await expect(
+        service.suspendUser('admin2', true, {
+          id: 'a1',
+          access: access(false, [
+            { section: 'CAPTAINS', level: 'EDIT' },
+            { section: 'SUPPORT', level: 'EDIT' },
+          ]),
+        }),
+      ).rejects.toMatchObject({ response: { code: 'ADMIN_TARGET_OWNER_ONLY' } });
+      expect(prisma.user.update).not.toHaveBeenCalled();
+    });
+
+    it('lets the owner suspend another admin', async () => {
+      prisma.user.findUnique.mockResolvedValue({ id: 'admin2', role: 'ADMIN' });
+      prisma.user.update.mockResolvedValue({
+        id: 'admin2',
+        name: 'Admin Two',
+        suspendedAt: new Date(),
+      });
+
+      await service.suspendUser('admin2', true, { id: 'a1', access: access(true) });
+
+      expect(prisma.user.update).toHaveBeenCalledWith({
+        where: { id: 'admin2' },
+        data: { suspendedAt: expect.any(Date) },
+        select: { id: true, name: true, suspendedAt: true },
+      });
+    });
+
+    it('never lets an owner suspend themselves', async () => {
+      prisma.user.findUnique.mockResolvedValue({ id: 'owner', role: 'ADMIN' });
+
+      await expect(
+        service.suspendUser('owner', true, { id: 'owner', access: access(true) }),
+      ).rejects.toMatchObject({ response: { code: 'ADMIN_SELF_SUSPEND' } });
+      expect(prisma.user.update).not.toHaveBeenCalled();
+    });
+
+    it('requires CAPTAINS/EDIT for a captain target', async () => {
+      prisma.user.findUnique.mockResolvedValue({ id: 'cap', role: 'CAPTAIN' });
+      prisma.user.update.mockResolvedValue({ id: 'cap', name: 'Cap', suspendedAt: new Date() });
+
+      await service.suspendUser('cap', true, {
+        id: 'a1',
+        access: access(false, [{ section: 'CAPTAINS', level: 'EDIT' }]),
+      });
+      expect(prisma.user.update).toHaveBeenCalled();
+
+      prisma.user.update.mockClear();
+      await expect(
+        service.suspendUser('cap', true, {
+          id: 'a1',
+          access: access(false, [{ section: 'CAPTAINS', level: 'VIEW' }]),
+        }),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(
+        service.suspendUser('cap', true, {
+          id: 'a1',
+          access: access(false, [{ section: 'SUPPORT', level: 'EDIT' }]),
+        }),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(prisma.user.update).not.toHaveBeenCalled();
+    });
+
+    it('requires SUPPORT/EDIT for a client target', async () => {
+      prisma.user.findUnique.mockResolvedValue({ id: 'client', role: 'CLIENT' });
+      prisma.user.update.mockResolvedValue({ id: 'client', name: 'Client', suspendedAt: new Date() });
+
+      await service.suspendUser('client', true, {
+        id: 'a1',
+        access: access(false, [{ section: 'SUPPORT', level: 'EDIT' }]),
+      });
+      expect(prisma.user.update).toHaveBeenCalled();
+
+      prisma.user.update.mockClear();
+      await expect(
+        service.suspendUser('client', true, {
+          id: 'a1',
+          access: access(false, [{ section: 'CAPTAINS', level: 'EDIT' }]),
+        }),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(prisma.user.update).not.toHaveBeenCalled();
     });
   });
 });

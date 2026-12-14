@@ -65,7 +65,7 @@ describe('AdminTeamService', () => {
 
   describe('create', () => {
     it('rejects a duplicate email', async () => {
-      prisma.user.findUnique.mockResolvedValue({ id: 'existing' });
+      prisma.user.findUnique.mockResolvedValue({ id: 'existing', role: 'CLIENT' });
 
       await expect(
         service.create('a1', {
@@ -76,6 +76,52 @@ describe('AdminTeamService', () => {
         }),
       ).rejects.toBeInstanceOf(ConflictException);
       expect(prisma.user.create).not.toHaveBeenCalled();
+      expect(prisma.user.update).not.toHaveBeenCalled();
+    });
+
+    it('rejects a phone owned by an existing non-admin without promoting them', async () => {
+      prisma.user.findUnique.mockResolvedValueOnce(null);
+      prisma.user.findFirst.mockResolvedValueOnce({ id: 'captain1', role: 'CAPTAIN' });
+
+      await expect(
+        service.create('a1', {
+          name: 'New Admin',
+          email: 'fresh@example.com',
+          phone: ' 01012345678 ',
+          password: 'a-very-long-password',
+          sections: [],
+        }),
+      ).rejects.toMatchObject({ response: { code: 'ADMIN_PHONE_TAKEN' } });
+      expect(prisma.user.findFirst).toHaveBeenCalledWith({
+        where: { phone: '01012345678' },
+        select: { id: true, role: true },
+      });
+      expect(prisma.user.create).not.toHaveBeenCalled();
+      expect(prisma.user.update).not.toHaveBeenCalled();
+    });
+
+    it('allows a phone already held by another admin and stores the trimmed value', async () => {
+      prisma.user.findUnique
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(viewRow());
+      prisma.user.findFirst.mockResolvedValueOnce({ id: 'owner', role: 'ADMIN' });
+      prisma.user.create.mockResolvedValue({ id: 'u2' });
+
+      await service.create('a1', {
+        name: 'New Admin',
+        email: 'fresh@example.com',
+        phone: ' 01012345678 ',
+        password: 'a-very-long-password',
+        sections: [],
+      });
+
+      expect(prisma.user.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          email: 'fresh@example.com',
+          phone: '01012345678',
+        }),
+        select: { id: true },
+      });
     });
 
     it('hashes with bcrypt cost 12, creates a wallet and never returns the hash', async () => {
@@ -96,6 +142,10 @@ describe('AdminTeamService', () => {
       });
 
       expect(bcrypt.hash).toHaveBeenCalledWith('a-very-long-password', 12);
+      expect(prisma.user.findUnique).toHaveBeenNthCalledWith(1, {
+        where: { email: 'second@example.com' },
+        select: { id: true, role: true },
+      });
       expect(prisma.user.create).toHaveBeenCalledWith({
         data: expect.objectContaining({
           name: 'New Admin',

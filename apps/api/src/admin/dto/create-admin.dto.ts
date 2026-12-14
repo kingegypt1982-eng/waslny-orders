@@ -3,6 +3,8 @@ import {
   ArrayMaxSize,
   IsArray,
   IsEmail,
+  IsOptional,
+  IsPhoneNumber,
   IsString,
   Length,
   MaxLength,
@@ -19,6 +21,10 @@ export class CreateAdminDto {
   @IsEmail()
   @MaxLength(254)
   email: string;
+
+  @IsOptional()
+  @IsPhoneNumber('EG')
+  phone?: string;
 
   @IsString()
   @MinLength(12)

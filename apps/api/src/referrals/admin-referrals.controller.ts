@@ -9,7 +9,7 @@ import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { CurrentUser, Roles } from '../auth/auth.decorators';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
-import { AdminSection } from '../admin/admin-access.decorators';
+import { AdminSection, OwnerOnly } from '../admin/admin-access.decorators';
 import { AdminPermissionGuard } from '../admin/admin-permission.guard';
 import { UpdateReferralSettingsDto } from './dto/update-referral-settings.dto';
 import { ReferralService } from './referral.service';
@@ -29,7 +29,7 @@ export class AdminReferralsController {
   }
 
   @Patch('settings')
-  @AdminSection('GROWTH')
+  @OwnerOnly()
   updateSettings(
     @Body() body: UpdateReferralSettingsDto,
     @CurrentUser() _user: { id: string },

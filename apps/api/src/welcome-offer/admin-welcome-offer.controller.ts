@@ -14,7 +14,7 @@ import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { CurrentUser, Roles } from '../auth/auth.decorators';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
-import { AdminSection } from '../admin/admin-access.decorators';
+import { AdminSection, OwnerOnly } from '../admin/admin-access.decorators';
 import { AdminPermissionGuard } from '../admin/admin-permission.guard';
 import { UpdateWelcomeOfferSettingsDto } from './dto/update-welcome-offer-settings.dto';
 import { WelcomeOfferCandidatesQueryDto } from './dto/welcome-offer-candidates-query.dto';
@@ -35,7 +35,7 @@ export class AdminWelcomeOfferController {
   }
 
   @Patch('settings')
-  @AdminSection('GROWTH')
+  @OwnerOnly()
   updateSettings(@Body() body: UpdateWelcomeOfferSettingsDto) {
     return this.welcomeOffer.updateSettings(body);
   }
@@ -47,7 +47,7 @@ export class AdminWelcomeOfferController {
   }
 
   @Post('grants/:captainId')
-  @AdminSection('GROWTH')
+  @OwnerOnly()
   async grant(
     @Param('captainId') captainId: string,
     @CurrentUser() user: { id: string },

@@ -7,7 +7,7 @@ import { IsBoolean } from 'class-validator';
 import { CurrentUser, Roles } from '../auth/auth.decorators';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
-import { AdminSection, AdminAny, CurrentAdminAccess, OwnerOnly } from './admin-access.decorators';
+import { AdminSection, AdminAny, CurrentAdminAccess, OwnerOnly, AuditRead } from './admin-access.decorators';
 import { AdminPermissionGuard } from './admin-permission.guard';
 import type { AdminAccessSnapshot } from './admin-access.decorators';
 import { AdminOrderDto } from './dto/admin-order.dto';
@@ -64,12 +64,14 @@ export class AdminController {
   orderInvoice(@Param('id') id: string) { return this.admin.orderInvoice(id); }
   @Get('orders/:id/invoice/photo')
   @AdminSection('OPERATIONS')
+  @AuditRead()
   async orderInvoicePhoto(@Param('id') id: string, @Res({ passthrough: true }) res: Response) {
     const file = await this.admin.orderInvoicePhoto(id);
     return streamStoredObject(res, file);
   }
   @Get('orders/:id/chat')
   @AdminSection('OPERATIONS')
+  @AuditRead()
   orderChat(@Param('id') id: string) { return this.admin.getOrderChat(id); }
   @Get('acknowledgements')
   @AdminSection('OPERATIONS')
@@ -90,6 +92,7 @@ export class AdminController {
   captain(@Param('userId') userId: string) { return this.admin.captain(userId); }
   @Get('captains/:userId/documents/:type')
   @AdminSection('CAPTAINS')
+  @AuditRead()
   async captainDocument(
     @Param('userId') userId: string,
     @Param('type') type: string,
@@ -198,8 +201,15 @@ export class AdminController {
     return this.topUps.reconcileTopUpByAdmin(id, user.id);
   }
   @Patch('users/:userId/suspension')
-  @AdminSection('SUPPORT')
-  suspendUser(@Param('userId') id: string, @Body() body: SuspendDto) { return this.admin.suspendUser(id, body.suspended); }
+  @AdminAny()
+  suspendUser(
+    @CurrentUser() user: { id: string },
+    @CurrentAdminAccess() access: AdminAccessSnapshot,
+    @Param('userId') id: string,
+    @Body() body: SuspendDto,
+  ) {
+    return this.admin.suspendUser(id, body.suspended, { id: user.id, access });
+  }
   @Get('pricing')
   @OwnerOnly()
   pricing() { return this.admin.pricing(); }

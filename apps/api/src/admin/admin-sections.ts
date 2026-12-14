@@ -9,7 +9,7 @@ import type { AdminLevelName, AdminSectionName } from './admin-access.decorators
  * endpoint here and to its controller in the same change.
  */
 export type AdminEndpointRule =
-  | { kind: 'section'; section: AdminSectionName; level?: AdminLevelName }
+  | { kind: 'section'; section: AdminSectionName; level?: AdminLevelName; auditRead?: boolean }
   | { kind: 'owner' }
   | { kind: 'any' };
 
@@ -20,14 +20,14 @@ export const ADMIN_SECTION_MAP: Record<string, AdminEndpointRule> = {
   'AdminController.orderEvents': { kind: 'section', section: 'OPERATIONS' },
   'AdminController.orderProofs': { kind: 'section', section: 'OPERATIONS' },
   'AdminController.orderInvoice': { kind: 'section', section: 'OPERATIONS' },
-  'AdminController.orderInvoicePhoto': { kind: 'section', section: 'OPERATIONS' },
-  'AdminController.orderChat': { kind: 'section', section: 'OPERATIONS' },
+  'AdminController.orderInvoicePhoto': { kind: 'section', section: 'OPERATIONS', auditRead: true },
+  'AdminController.orderChat': { kind: 'section', section: 'OPERATIONS', auditRead: true },
   'AdminController.acknowledgements': { kind: 'section', section: 'OPERATIONS' },
   'AdminController.updateOrder': { kind: 'section', section: 'OPERATIONS' },
   'AdminController.captains': { kind: 'section', section: 'CAPTAINS' },
   'AdminController.captainsMap': { kind: 'section', section: 'OPERATIONS' },
   'AdminController.captain': { kind: 'section', section: 'CAPTAINS' },
-  'AdminController.captainDocument': { kind: 'section', section: 'CAPTAINS' },
+  'AdminController.captainDocument': { kind: 'section', section: 'CAPTAINS', auditRead: true },
   'AdminController.approve': { kind: 'section', section: 'CAPTAINS' },
   'AdminController.reject': { kind: 'section', section: 'CAPTAINS' },
   'AdminController.requestDocumentReupload': { kind: 'section', section: 'CAPTAINS' },
@@ -48,7 +48,8 @@ export const ADMIN_SECTION_MAP: Record<string, AdminEndpointRule> = {
   'AdminController.closeAdvance': { kind: 'section', section: 'FINANCE' },
   'AdminController.listTopUps': { kind: 'section', section: 'FINANCE' },
   'AdminController.reconcileTopUp': { kind: 'section', section: 'FINANCE' },
-  'AdminController.suspendUser': { kind: 'section', section: 'SUPPORT' },
+  // Target-dependent: the service resolves ADMIN/CAPTAIN/CLIENT permissions.
+  'AdminController.suspendUser': { kind: 'any' },
   'AdminController.pricing': { kind: 'owner' },
   'AdminController.savePricing': { kind: 'owner' },
   'AdminController.commissionRefunds': { kind: 'section', section: 'FINANCE' },
@@ -71,7 +72,7 @@ export const ADMIN_SECTION_MAP: Record<string, AdminEndpointRule> = {
 
   // ── AdminReferralsController (2) ──────────────────────────────────────────
   'AdminReferralsController.overview': { kind: 'section', section: 'GROWTH' },
-  'AdminReferralsController.updateSettings': { kind: 'section', section: 'GROWTH' },
+  'AdminReferralsController.updateSettings': { kind: 'owner' },
 
   // ── AdminRoutingController (1) ────────────────────────────────────────────
   // Provider diagnostics are not clearly owned by a business section.
@@ -80,7 +81,7 @@ export const ADMIN_SECTION_MAP: Record<string, AdminEndpointRule> = {
   // ── AdminSiteController (6) ───────────────────────────────────────────────
   'AdminSiteController.getSettings': { kind: 'section', section: 'GROWTH' },
   'AdminSiteController.saveSettings': { kind: 'section', section: 'GROWTH' },
-  'AdminSiteController.exportLeads': { kind: 'section', section: 'CAPTAINS' },
+  'AdminSiteController.exportLeads': { kind: 'section', section: 'CAPTAINS', auditRead: true },
   'AdminSiteController.listLeads': { kind: 'section', section: 'CAPTAINS' },
   'AdminSiteController.updateLead': { kind: 'section', section: 'CAPTAINS' },
   'AdminSiteController.deleteLead': { kind: 'section', section: 'CAPTAINS' },
@@ -96,9 +97,9 @@ export const ADMIN_SECTION_MAP: Record<string, AdminEndpointRule> = {
 
   // ── AdminWelcomeOfferController (4) ───────────────────────────────────────
   'AdminWelcomeOfferController.overview': { kind: 'section', section: 'GROWTH' },
-  'AdminWelcomeOfferController.updateSettings': { kind: 'section', section: 'GROWTH' },
+  'AdminWelcomeOfferController.updateSettings': { kind: 'owner' },
   'AdminWelcomeOfferController.candidates': { kind: 'section', section: 'GROWTH' },
-  'AdminWelcomeOfferController.grant': { kind: 'section', section: 'GROWTH' },
+  'AdminWelcomeOfferController.grant': { kind: 'owner' },
 
   // ── AdminTeamController (6, owner-only except /me) ────────────────────────
   'AdminTeamController.me': { kind: 'any' },

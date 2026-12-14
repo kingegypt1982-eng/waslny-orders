@@ -72,15 +72,30 @@ export class AdminTeamService {
 
   async create(actorId: string, input: CreateAdminDto) {
     const email = input.email.trim().toLowerCase();
+    const phone = input.phone?.trim();
     const existing = await this.prisma.user.findUnique({
       where: { email },
-      select: { id: true },
+      select: { id: true, role: true },
     });
     if (existing) {
       throw new ConflictException({
         code: 'ADMIN_EMAIL_TAKEN',
         message: 'هذا البريد الإلكتروني مستخدم بالفعل.',
       });
+    }
+
+    if (phone) {
+      const phoneOwner = await this.prisma.user.findFirst({
+        where: { phone },
+        select: { id: true, role: true },
+      });
+      // Never promote/re-use an existing non-admin account for an admin login.
+      if (phoneOwner && phoneOwner.role !== UserRole.ADMIN) {
+        throw new ConflictException({
+          code: 'ADMIN_PHONE_TAKEN',
+          message: 'رقم الهاتف مستخدم بالفعل لحساب غير إداري.',
+        });
+      }
     }
 
     const passwordHash = await bcrypt.hash(input.password, 12);
@@ -91,6 +106,7 @@ export class AdminTeamService {
         data: {
           name: input.name.trim(),
           email,
+          ...(phone ? { phone } : {}),
           passwordHash,
           role: UserRole.ADMIN,
           // Mirrors prisma/create-production-admin.ts: an admin gets a wallet.
