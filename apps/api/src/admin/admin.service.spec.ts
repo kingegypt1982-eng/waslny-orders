@@ -98,6 +98,70 @@ describe('AdminService', () => {
     });
   });
 
+  it('marks the dashboard FULL for an owner', async () => {
+    prisma.user.count.mockResolvedValue(10);
+    prisma.captainProfile.count.mockResolvedValueOnce(5).mockResolvedValueOnce(2);
+    prisma.order.count.mockResolvedValueOnce(7).mockResolvedValueOnce(100);
+    prisma.order.aggregate.mockResolvedValue({ _count: { id: 3 }, _sum: { price: 300, commission: 30 } });
+    prisma.order.findMany.mockResolvedValue([]);
+
+    const stats = await service.dashboard({
+      isOwner: true,
+      implicitOwner: false,
+      disabled: false,
+      sections: [],
+    });
+
+    expect(stats).toMatchObject({ scope: 'FULL', revenue: 300, totalOrders: 100 });
+  });
+
+  it('zeros the numbers outside a scoped admin sections', async () => {
+    prisma.user.count.mockResolvedValue(10);
+    prisma.captainProfile.count.mockResolvedValueOnce(5).mockResolvedValueOnce(2);
+    prisma.order.count.mockResolvedValueOnce(7).mockResolvedValueOnce(100);
+    prisma.order.aggregate.mockResolvedValue({ _count: { id: 3 }, _sum: { price: 300, commission: 30 } });
+    prisma.order.findMany.mockResolvedValue([]);
+
+    const stats = await service.dashboard({
+      isOwner: false,
+      implicitOwner: false,
+      disabled: false,
+      sections: [{ section: 'SUPPORT', level: 'VIEW' }],
+    });
+
+    expect(stats).toMatchObject({
+      scope: 'PARTIAL',
+      clients: 10,
+      captains: 0,
+      pendingCaptains: 0,
+      openOrders: 0,
+      totalOrders: 0,
+      completedOrders: 0,
+      revenue: 0,
+      commission: 0,
+      recentOrders: [],
+      weeklyRevenue: [],
+    });
+    expect(stats.access).toMatchObject({ isOwner: false, sections: [{ section: 'SUPPORT', level: 'VIEW' }] });
+  });
+
+  it('keeps operations counters for an operations-scoped admin', async () => {
+    prisma.user.count.mockResolvedValue(10);
+    prisma.captainProfile.count.mockResolvedValueOnce(5).mockResolvedValueOnce(2);
+    prisma.order.count.mockResolvedValueOnce(7).mockResolvedValueOnce(100);
+    prisma.order.aggregate.mockResolvedValue({ _count: { id: 3 }, _sum: { price: 300, commission: 30 } });
+    prisma.order.findMany.mockResolvedValue([]);
+
+    const stats = await service.dashboard({
+      isOwner: false,
+      implicitOwner: false,
+      disabled: false,
+      sections: [{ section: 'OPERATIONS', level: 'VIEW' }],
+    });
+
+    expect(stats).toMatchObject({ openOrders: 7, clients: 0, captains: 0, revenue: 0 });
+  });
+
   it('lists orders with status/date/captain/client filters', async () => {
     prisma.order.findMany.mockResolvedValue([]);
 

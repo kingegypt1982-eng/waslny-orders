@@ -5,6 +5,8 @@ import { Test } from '@nestjs/testing';
 import * as request from 'supertest';
 import { JwtStrategy } from '../auth/jwt.strategy';
 import { RolesGuard } from '../auth/roles.guard';
+import { AdminPermissionGuard } from '../admin/admin-permission.guard';
+import { adminAccessTestProvider } from '../admin/testing/admin-access.provider';
 import { PrismaService } from '../prisma/prisma.service';
 import { AdminRoutingController } from './admin-routing.controller';
 import { OrsRoutingProvider } from './ors-routing.provider';
@@ -31,6 +33,8 @@ describe('Routing endpoints', () => {
       providers: [
         JwtStrategy,
         RolesGuard,
+        AdminPermissionGuard,
+        adminAccessTestProvider,
         OrsRoutingProvider,
         StraightLineRoutingProvider,
         RoutingService,

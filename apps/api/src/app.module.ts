@@ -11,6 +11,7 @@ import { AuthModule } from './auth/auth.module';
 import { OrdersModule } from './orders/orders.module';
 import { CaptainsModule } from './captains/captains.module';
 import { AdminModule } from './admin/admin.module';
+import { AdminAccessModule } from './admin/admin-access.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { TopupsModule } from './topups/topups.module';
 import { PoliciesModule } from './policies/policies.module';
@@ -34,7 +35,7 @@ import { ReferralModule } from './referrals/referral.module';
       errorMessage: 'تم تجاوز عدد المحاولات المسموح. حاول مرة أخرى لاحقًا.',
       throttlers: [{ name: 'default', ttl: 60_000, limit: 100 }],
     }),
-    PrismaModule, RedisModule, StorageModule, AuthModule, OrdersModule, CaptainsModule, AdminModule, NotificationsModule, TopupsModule, PoliciesModule, FirebaseModule, AdminNotificationsModule, RoutingModule, WalletModule, AppUpdateModule, SosModule, SupportModule, SiteModule, WelcomeOfferModule, ReferralModule,
+    PrismaModule, RedisModule, StorageModule, AuthModule, OrdersModule, CaptainsModule, AdminAccessModule, AdminModule, NotificationsModule, TopupsModule, PoliciesModule, FirebaseModule, AdminNotificationsModule, RoutingModule, WalletModule, AppUpdateModule, SosModule, SupportModule, SiteModule, WelcomeOfferModule, ReferralModule,
   ],
   controllers: [AppController],
   providers: [AppService, { provide: APP_GUARD, useClass: ThrottlerGuard }],

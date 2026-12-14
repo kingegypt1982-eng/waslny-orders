@@ -8,6 +8,8 @@ import { AdminService } from '../admin/admin.service';
 import { AdminNotificationsService } from '../admin-notifications/admin-notifications.service';
 import { JwtStrategy } from '../auth/jwt.strategy';
 import { RolesGuard } from '../auth/roles.guard';
+import { AdminPermissionGuard } from '../admin/admin-permission.guard';
+import { adminAccessTestProvider } from '../admin/testing/admin-access.provider';
 import { FcmService } from '../firebase/fcm.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.module';
@@ -38,6 +40,8 @@ describe('Captain document endpoints authorization', () => {
       providers: [
         JwtStrategy,
         RolesGuard,
+        AdminPermissionGuard,
+        adminAccessTestProvider,
         {
           provide: PrismaService,
           useValue: {

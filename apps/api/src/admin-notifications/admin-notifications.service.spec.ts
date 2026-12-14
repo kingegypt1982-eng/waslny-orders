@@ -1,4 +1,4 @@
-import { AdminNotificationType } from '@prisma/client';
+import { AdminNotificationType, AdminSection } from '@prisma/client';
 import { AdminNotificationsService } from './admin-notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -73,5 +73,65 @@ describe('AdminNotificationsService', () => {
       expect.objectContaining({ take: 100 }),
     );
     expect(result.nextCursor).toBeNull();
+  });
+
+  describe('section filtering', () => {
+    it('limits a scoped admin to the notification types owned by their sections', async () => {
+      await service.list({ limit: 20 }, [AdminSection.SUPPORT]);
+
+      expect(prisma.adminNotification.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            type: {
+              in: [
+                AdminNotificationType.SUPPORT_TICKET,
+                AdminNotificationType.CLIENT_REGISTERED,
+              ],
+            },
+          },
+        }),
+      );
+    });
+
+    it('maps finance, operations, captains and growth types to their sections', async () => {
+      await service.list({ limit: 20 }, [
+        AdminSection.FINANCE,
+        AdminSection.OPERATIONS,
+        AdminSection.CAPTAINS,
+        AdminSection.GROWTH,
+      ]);
+
+      const where = prisma.adminNotification.findMany.mock.calls[0][0].where;
+      expect(where.type.in).toEqual([
+        AdminNotificationType.ADVANCE_REQUESTED,
+        AdminNotificationType.SOS_ALERT,
+        AdminNotificationType.CAPTAIN_REGISTERED,
+      ]);
+    });
+
+    it('does not filter by type for an owner (null) but filters everything for []', async () => {
+      await service.list({ limit: 20 }, null);
+      expect(prisma.adminNotification.findMany.mock.calls[0][0].where).not.toHaveProperty('type');
+
+      await service.list({ limit: 20 }, []);
+      expect(prisma.adminNotification.findMany.mock.calls[1][0].where).toEqual({
+        type: { in: [] },
+      });
+    });
+
+    it('applies the same filter when marking notifications read', async () => {
+      await service.markRead('n1', [AdminSection.FINANCE]);
+      await service.markAllRead([AdminSection.CAPTAINS]);
+
+      expect(prisma.adminNotification.updateMany.mock.calls[0][0].where).toEqual({
+        id: 'n1',
+        readAt: null,
+        type: { in: [AdminNotificationType.ADVANCE_REQUESTED] },
+      });
+      expect(prisma.adminNotification.updateMany.mock.calls[1][0].where).toEqual({
+        readAt: null,
+        type: { in: [AdminNotificationType.CAPTAIN_REGISTERED] },
+      });
+    });
   });
 });

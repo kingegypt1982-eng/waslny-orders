@@ -55,6 +55,7 @@ import {
   isPromoActive,
 } from '../welcome-offer/commission';
 import { WelcomeOfferService } from '../welcome-offer/welcome-offer.service';
+import type { AdminAccessSnapshot } from './admin-access.decorators';
 
 @Injectable()
 export class AdminService {
@@ -74,7 +75,7 @@ export class AdminService {
     @Optional() private readonly referrals?: ReferralService,
   ) {}
 
-  async dashboard() {
+  async dashboard(access?: AdminAccessSnapshot) {
     const sevenDaysAgo = new Date();
     sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 6);
     sevenDaysAgo.setHours(0, 0, 0, 0);
@@ -117,13 +118,75 @@ export class AdminService {
       }
     }
 
-    return {
+    return this.scopeDashboard({
       clients, captains, pendingCaptains, openOrders, totalOrders,
       completedOrders: completed._count.id,
       revenue: Number(completed._sum.price ?? 0),
       commission: Number(completed._sum.commission ?? 0),
       recentOrders,
       weeklyRevenue: Array.from(dayMap.values()),
+    }, access);
+  }
+
+  /**
+   * An owner gets the full dashboard. A section-scoped admin only gets the
+   * numbers owned by their sections; everything else is zeroed/emptied so the
+   * dashboard never leaks finance, clients or captain counts sideways.
+   */
+  private scopeDashboard<T extends {
+    clients: number;
+    captains: number;
+    pendingCaptains: number;
+    openOrders: number;
+    totalOrders: number;
+    completedOrders: number;
+    revenue: number;
+    commission: number;
+    recentOrders: unknown[];
+    weeklyRevenue: unknown[];
+  }>(full: T, access?: AdminAccessSnapshot) {
+    if (!access || access.isOwner) {
+      return {
+        ...full,
+        scope: 'FULL' as const,
+        access: access
+          ? { isOwner: true, implicitOwner: access.implicitOwner, sections: access.sections }
+          : undefined,
+      };
+    }
+
+    const has = (section: string) =>
+      access.sections.some((row) => row.section === section);
+    const scoped = { ...full };
+
+    if (!has('OPERATIONS')) {
+      scoped.openOrders = 0;
+      scoped.totalOrders = 0;
+      scoped.completedOrders = 0;
+      // Recent orders carry client/captain names: operations data only.
+      scoped.recentOrders = [];
+    }
+    if (!has('CAPTAINS')) {
+      scoped.captains = 0;
+      scoped.pendingCaptains = 0;
+    }
+    if (!has('SUPPORT')) {
+      scoped.clients = 0;
+    }
+    if (!has('FINANCE')) {
+      scoped.revenue = 0;
+      scoped.commission = 0;
+      scoped.weeklyRevenue = [];
+    }
+
+    return {
+      ...scoped,
+      scope: 'PARTIAL' as const,
+      access: {
+        isOwner: false,
+        implicitOwner: access.implicitOwner,
+        sections: access.sections,
+      },
     };
   }
 

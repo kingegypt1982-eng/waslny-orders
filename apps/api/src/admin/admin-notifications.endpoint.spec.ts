@@ -5,6 +5,8 @@ import { Test } from '@nestjs/testing';
 import * as request from 'supertest';
 import { JwtStrategy } from '../auth/jwt.strategy';
 import { RolesGuard } from '../auth/roles.guard';
+import { AdminPermissionGuard } from './admin-permission.guard';
+import { adminAccessTestProvider } from './testing/admin-access.provider';
 import { PrismaService } from '../prisma/prisma.service';
 import { AdminService } from './admin.service';
 import { AdminController } from './admin.controller';
@@ -31,6 +33,8 @@ describe('Admin notification endpoints (guards)', () => {
       providers: [
         JwtStrategy,
         RolesGuard,
+        AdminPermissionGuard,
+        adminAccessTestProvider,
         { provide: PrismaService, useValue: { user: { findUnique: jest.fn(async ({ where }: any) => users[where.id]) } } },
         { provide: AdminService, useValue: {} },
         { provide: AdminNotificationsService, useValue: notifications },

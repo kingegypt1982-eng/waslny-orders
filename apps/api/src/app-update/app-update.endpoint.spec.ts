@@ -5,6 +5,8 @@ import { Test } from '@nestjs/testing';
 import * as request from 'supertest';
 import { JwtStrategy } from '../auth/jwt.strategy';
 import { RolesGuard } from '../auth/roles.guard';
+import { AdminPermissionGuard } from '../admin/admin-permission.guard';
+import { adminAccessTestProvider } from '../admin/testing/admin-access.provider';
 import { PrismaService } from '../prisma/prisma.service';
 import { AdminAppUpdateController } from './admin-app-update.controller';
 import { AppUpdateController } from './app-update.controller';
@@ -48,6 +50,8 @@ describe('App update endpoints', () => {
       providers: [
         JwtStrategy,
         RolesGuard,
+        AdminPermissionGuard,
+        adminAccessTestProvider,
         { provide: PrismaService, useValue: { user: { findUnique: jest.fn(async ({ where }: any) => users[where.id]) } } },
         { provide: AppUpdateService, useValue: appUpdate },
       ],

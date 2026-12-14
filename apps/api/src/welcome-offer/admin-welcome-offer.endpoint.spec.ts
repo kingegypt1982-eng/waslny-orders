@@ -5,6 +5,8 @@ import { Test } from '@nestjs/testing';
 import * as request from 'supertest';
 import { JwtStrategy } from '../auth/jwt.strategy';
 import { RolesGuard } from '../auth/roles.guard';
+import { AdminPermissionGuard } from '../admin/admin-permission.guard';
+import { adminAccessTestProvider } from '../admin/testing/admin-access.provider';
 import { PrismaService } from '../prisma/prisma.service';
 import { AdminWelcomeOfferController } from './admin-welcome-offer.controller';
 import { WelcomeOfferService } from './welcome-offer.service';
@@ -46,6 +48,8 @@ describe('Admin welcome offer endpoints', () => {
       providers: [
         JwtStrategy,
         RolesGuard,
+        AdminPermissionGuard,
+        adminAccessTestProvider,
         { provide: PrismaService, useValue: { user: { findUnique: jest.fn(async ({ where }: any) => users[where.id]) } } },
         { provide: WelcomeOfferService, useValue: welcomeOffer },
       ],
