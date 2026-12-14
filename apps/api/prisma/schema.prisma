@@ -15,6 +15,27 @@ enum UserRole {
   ADMIN
 }
 
+/// A section of the admin workspace. Every admin endpoint is bound to one
+/// section (or explicitly owner-only / any-admin) in admin-sections.ts.
+enum AdminSection {
+  OPERATIONS
+  CAPTAINS
+  SUPPORT
+  FINANCE
+  GROWTH
+}
+
+enum AdminAccessLevel {
+  VIEW
+  EDIT
+}
+
+enum AdminAuditOutcome {
+  SUCCESS
+  DENIED
+  FAILED
+}
+
 enum CaptainStatus {
   PENDING
   ACTIVE
@@ -208,6 +229,7 @@ model User {
   resolvedSosAlerts      SosAlert[]              @relation("SosResolvedBy")
   supportTickets         SupportTicket[]
   supportMessages        SupportMessage[]
+  adminProfile           AdminProfile?
 }
 
 model CaptainProfile {
@@ -922,4 +944,56 @@ enum CommissionRefundSource {
   CLIENT_CANCEL
   ADMIN_CANCEL
   CAPTAIN_RELEASE
+}
+
+/// Explicit admin permissions. A User with role ADMIN and no AdminProfile is
+/// treated as a full owner for backwards compatibility; no row is created for
+/// existing admins. Once a row exists, isOwner decides ownership and the
+/// section rows decide what a non-owner may see and edit.
+model AdminProfile {
+  id               String          @id @default(cuid())
+  userId           String          @unique
+  isOwner          Boolean         @default(false)
+  disabledAt       DateTime?
+  createdByAdminId String?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  user     User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sections AdminSectionAccess[]
+
+  @@index([isOwner])
+}
+
+/// One grant per (admin, section). `level` is VIEW or EDIT; EDIT implies VIEW.
+model AdminSectionAccess {
+  id             String           @id @default(cuid())
+  adminProfileId String
+  section        AdminSection
+  level          AdminAccessLevel
+  createdAt      DateTime         @default(now())
+
+  adminProfile AdminProfile @relation(fields: [adminProfileId], references: [id], onDelete: Cascade)
+
+  @@unique([adminProfileId, section])
+  @@index([section])
+}
+
+/// Append-only admin audit trail. adminId is intentionally not a relation so
+/// deleting an admin never deletes their history.
+model AdminAuditLog {
+  id          String            @id @default(cuid())
+  adminId     String?
+  method      String
+  route       String
+  targetId    String?
+  statusCode  Int
+  outcome     AdminAuditOutcome
+  bodySummary Json?
+  ip          String?
+  userAgent   String?
+  createdAt   DateTime          @default(now())
+
+  @@index([adminId, createdAt])
+  @@index([createdAt])
 }
