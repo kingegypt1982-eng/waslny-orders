@@ -872,6 +872,25 @@ describe('OrdersService wallet rules', () => {
     expect(order.captain).toBeNull();
   });
 
+  it('refuses admins on shared order routes so section guards cannot be bypassed', async () => {
+    prisma.order.findUnique.mockResolvedValue(publicCaptainOrder('COMPLETED'));
+
+    await expect(
+      service.getForUser('o1', { id: 'admin1', role: UserRole.ADMIN }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('refuses admins on trip location and rating reads', async () => {
+    prisma.order.findUnique.mockResolvedValue(publicCaptainOrder('ON_THE_WAY'));
+
+    await expect(
+      service.tripLocationForUser('o1', { id: 'admin1', role: UserRole.ADMIN }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(
+      service.ratingForUser('o1', { id: 'admin1', role: UserRole.ADMIN }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
   it('serves the accepted captain photo only from that captain folder', async () => {
     prisma.order.findUnique.mockResolvedValue({
       id: 'o1', clientId: 'client1', captainId: 'cap1', status: 'ACCEPTED', client: null, captain: null,

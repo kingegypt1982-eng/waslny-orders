@@ -552,16 +552,17 @@ export class OrdersService {
       },
     });
     if (!order) throw new NotFoundException('Order not found');
-    if (user.role !== UserRole.ADMIN && order.clientId !== user.id && order.captainId !== user.id) {
+    // Admins do not use these client/captain routes: every admin read goes
+    // through /admin/orders/* so the section guard (OPERATIONS) applies.
+    if (order.clientId !== user.id && order.captainId !== user.id) {
       throw new ForbiddenException();
     }
     const { captain, ...rest } = order;
     const profile = captain?.captain;
     // The client only needs the captain's number while the trip is still
-    // actionable. The captain and admins always see it.
+    // actionable. The assigned captain always sees it.
     const canSharePhone =
       order.captainId === user.id ||
-      user.role === UserRole.ADMIN ||
       CAPTAIN_CONTACT_STATUSES.includes(order.status);
     const publicApiUrl = resolvePublicApiUrl();
     const photoPath = profile?.profilePhotoDocument &&
@@ -613,7 +614,7 @@ export class OrdersService {
   async tripLocationForUser(orderId: string, user: { id: string; role: UserRole }) {
     const order = await this.prisma.order.findUnique({ where: { id: orderId } });
     if (!order) throw new NotFoundException('Order not found');
-    if (user.role !== UserRole.ADMIN && order.clientId !== user.id && order.captainId !== user.id) {
+    if (order.clientId !== user.id && order.captainId !== user.id) {
       throw new ForbiddenException();
     }
     if (!order.captainId) return { latitude: null, longitude: null, seenAt: null };
@@ -712,14 +713,11 @@ export class OrdersService {
   async ratingForUser(orderId: string, user: { id: string; role: UserRole }) {
     const order = await this.prisma.order.findUnique({ where: { id: orderId } });
     if (!order) throw new NotFoundException('Order not found');
-    if (user.role !== UserRole.ADMIN && order.clientId !== user.id && order.captainId !== user.id) {
+    if (order.clientId !== user.id && order.captainId !== user.id) {
       throw new ForbiddenException();
     }
     const rating = await this.prisma.orderRating.findFirst({
-      where: {
-        orderId,
-        ...(user.role === UserRole.ADMIN ? {} : { raterId: user.id }),
-      },
+      where: { orderId, raterId: user.id },
       orderBy: { createdAt: 'desc' },
     });
     if (!rating) return null;
@@ -1539,7 +1537,8 @@ export class OrdersService {
   }
 
   /**
-   * Proofs visible to the owning client, the assigned captain, or an admin.
+   * Proofs visible to the owning client or the assigned captain. Admin reads
+   * go through /admin/orders/:id/proofs, behind the OPERATIONS section guard.
    * Internal file paths stay hidden; clients fetch photos via the dedicated
    * photo endpoint below.
    */
@@ -1634,8 +1633,8 @@ export class OrdersService {
   }
 
   /**
-   * Serves the captain's profile photo to the order owner (and admins) after
-   * acceptance. The stored path is confined to that captain's upload folder,
+   * Serves the captain's profile photo to the order owner or the assigned
+   * captain after acceptance. The stored path is confined to that captain's upload folder,
    * and non-image documents are never exposed through this endpoint.
    */
   async captainPhotoForUser(orderId: string, user: { id: string; role: UserRole }) {

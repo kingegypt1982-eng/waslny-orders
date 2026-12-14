@@ -190,4 +190,44 @@ describe('Admin endpoint permission coverage', () => {
       expect(Reflect.getMetadata(ADMIN_ANY_KEY, route.handler)).toBeUndefined();
     }
   });
+
+  /**
+   * Non-admin controllers that any authenticated user (including ADMIN) can
+   * call. Every entry must be public or scoped to the caller; none returns
+   * another user's data. A new controller that omits @Roles must be added here
+   * with a justification, otherwise this test fails.
+   */
+  const SHARED_ROUTES_REACHABLE_BY_ADMIN: Record<string, string> = {
+    AppController: 'public root and health probe',
+    AppUpdateController: 'public app version metadata',
+    PublicAppDownloadController: 'public APK download',
+    AuthController: 'login/register are public; me/password routes are self-scoped',
+    ProfileController: 'updates only the caller profile',
+    FirebaseController: 'issues a Firebase token for the caller',
+    NotificationsController: 'reads and writes only the caller inbox',
+    PoliciesController: 'reads a public policy document',
+    AcknowledgementsController: 'records only the caller acknowledgement',
+    OrdersController:
+      'participant-scoped reads: ADMIN no longer bypasses ownership; admin reads use /admin/orders/*',
+    RoutingController: 'generic route preview and geocoding',
+    PublicSiteController: 'public site content',
+    PaymentReturnController: 'public payment return page',
+    WebhooksController: 'provider webhooks verified by signature',
+  };
+
+  it('documents every non-admin route reachable by ADMIN and fails on new ones', () => {
+    const reachable = routes.filter(
+      (route) =>
+        (route.roles.length === 0 || route.roles.includes('ADMIN')) &&
+        Reflect.getMetadata(ADMIN_SECTION_KEY, route.handler) === undefined &&
+        Reflect.getMetadata(ADMIN_OWNER_ONLY_KEY, route.handler) !== true &&
+        Reflect.getMetadata(ADMIN_ANY_KEY, route.handler) !== true,
+    );
+
+    const undocumented = reachable
+      .filter((route) => !(route.controller.name in SHARED_ROUTES_REACHABLE_BY_ADMIN))
+      .map((route) => `${route.controller.name}.${route.key.split('.')[1]} ${route.httpMethod} ${route.path}`);
+
+    expect(undocumented).toEqual([]);
+  });
 });
