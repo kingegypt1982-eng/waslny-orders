@@ -319,6 +319,7 @@ export class AdminService {
   }
 
   async captain(userId: string) {
+    await this.assertCaptainTarget(userId);
     const profile = await this.prisma.captainProfile.findUnique({
       where: { userId },
       include: {
@@ -442,6 +443,7 @@ export class AdminService {
   async captainDocument(userId: string, type: string) {
     const field = documentField(type);
     if (!field) throw new NotFoundException('Document not found');
+    await this.assertCaptainTarget(userId);
     const profile = await this.prisma.captainProfile.findUnique({ where: { userId } });
     const key = storedDocumentKey(profile?.[field]);
     if (!key) throw new NotFoundException('Document has not been uploaded');
@@ -481,6 +483,7 @@ export class AdminService {
   }
 
   async reviewCaptain(userId: string, status: CaptainStatus, reason?: string) {
+    await this.assertCaptainTarget(userId);
     const current = await this.prisma.captainProfile.findUnique({ where: { userId } });
     if (!current) throw new NotFoundException('Captain application not found');
 
@@ -574,6 +577,7 @@ export class AdminService {
     adminId: string,
   ) {
     if (!isDocumentType(type)) throw new BadRequestException('Unknown document type');
+    await this.assertCaptainTarget(userId);
     const cleaned = this.cleanDocumentReviewReason(reason);
     const profile = await this.prisma.captainProfile.findUnique({
       where: { userId },
@@ -645,6 +649,7 @@ export class AdminService {
   /** Accepts a document that the captain re-uploaded after a request. */
   async acceptCaptainDocument(userId: string, type: string, adminId: string) {
     if (!isDocumentType(type)) throw new BadRequestException('Unknown document type');
+    await this.assertCaptainTarget(userId);
     const profile = await this.prisma.captainProfile.findUnique({
       where: { userId },
       select: { documentReview: true },
@@ -678,6 +683,21 @@ export class AdminService {
       );
     }
     return cleaned;
+  }
+
+  /**
+   * Every /admin/captains/:userId action must target a real captain. Section
+   * permissions only prove what the actor may do; they say nothing about the
+   * target, so an ADMIN or CLIENT id must never reach a captain mutation.
+   */
+  private async assertCaptainTarget(userId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { role: true },
+    });
+    if (!user || user.role !== UserRole.CAPTAIN) {
+      throw new NotFoundException('Captain application not found');
+    }
   }
 
   /**

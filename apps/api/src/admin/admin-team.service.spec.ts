@@ -247,6 +247,42 @@ describe('AdminTeamService', () => {
       });
     });
 
+    it('suspends the underlying user when disabling an admin', async () => {
+      prisma.user.findUnique
+        .mockResolvedValueOnce({
+          id: 'u2',
+          role: 'ADMIN',
+          adminProfile: { id: 'p2', isOwner: false, disabledAt: null },
+        })
+        .mockResolvedValueOnce(viewRow());
+      prisma.user.update.mockResolvedValue({ id: 'u2' });
+
+      await service.update('a1', 'u2', { disabled: true });
+
+      expect(prisma.user.update).toHaveBeenCalledWith({
+        where: { id: 'u2' },
+        data: { suspendedAt: expect.any(Date) },
+      });
+    });
+
+    it('clears the suspension when re-enabling an admin', async () => {
+      prisma.user.findUnique
+        .mockResolvedValueOnce({
+          id: 'u2',
+          role: 'ADMIN',
+          adminProfile: { id: 'p2', isOwner: false, disabledAt: new Date() },
+        })
+        .mockResolvedValueOnce(viewRow());
+      prisma.user.update.mockResolvedValue({ id: 'u2' });
+
+      await service.update('a1', 'u2', { disabled: false });
+
+      expect(prisma.user.update).toHaveBeenCalledWith({
+        where: { id: 'u2' },
+        data: { suspendedAt: null },
+      });
+    });
+
     it('demotes another owner when more than one remains', async () => {
       prisma.user.findUnique
         .mockResolvedValueOnce({

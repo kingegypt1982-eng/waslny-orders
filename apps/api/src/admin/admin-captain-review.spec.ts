@@ -12,6 +12,7 @@ import { ChatService } from '../firebase/chat.service';
 
 describe('AdminService captain review', () => {
   const prisma = {
+    user: { findUnique: jest.fn() },
     captainProfile: { findUnique: jest.fn(), findMany: jest.fn(), update: jest.fn() },
   };
   const notifications = { create: jest.fn().mockResolvedValue({ id: 'n1' }) };
@@ -50,6 +51,7 @@ describe('AdminService captain review', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    prisma.user.findUnique.mockResolvedValue({ id: 'u1', role: 'CAPTAIN' });
     storage.list.mockResolvedValue([...uploadedKeys]);
   });
 
@@ -543,6 +545,32 @@ describe('AdminService captain review', () => {
       service.requestDocumentReupload('u1', 'passport', 'Valid reason', 'admin-1'),
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(fcm.notifyUser).not.toHaveBeenCalled();
+  });
+
+  // Even an admin holding CAPTAINS/EDIT must not be able to point these
+  // endpoints at an ADMIN or CLIENT id: the guard checks the section, this
+  // check validates the target user's role.
+  it('refuses ADMIN and CLIENT targets on every captain endpoint', async () => {
+    for (const role of ['ADMIN', 'CLIENT'] as const) {
+      prisma.user.findUnique.mockResolvedValue({ id: 'x', role });
+
+      await expect(service.captain('x')).rejects.toBeInstanceOf(NotFoundException);
+      await expect(
+        service.reviewCaptain('x', CaptainStatus.ACTIVE),
+      ).rejects.toBeInstanceOf(NotFoundException);
+      await expect(
+        service.requestDocumentReupload('x', 'license', 'Valid reason', 'admin-1'),
+      ).rejects.toBeInstanceOf(NotFoundException);
+      await expect(
+        service.acceptCaptainDocument('x', 'license', 'admin-1'),
+      ).rejects.toBeInstanceOf(NotFoundException);
+      await expect(service.captainDocument('x', 'identity')).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+    }
+
+    expect(prisma.captainProfile.findUnique).not.toHaveBeenCalled();
+    expect(prisma.captainProfile.update).not.toHaveBeenCalled();
   });
 });
 

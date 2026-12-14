@@ -69,6 +69,7 @@ describe('AdminService', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    prisma.user.findUnique.mockResolvedValue({ id: 'u1', role: 'CAPTAIN' });
     prisma.$transaction.mockImplementation(async (callback: any) => callback(tx));
     tx.pricingSettings.upsert.mockResolvedValue({ commissionPercent: 10, commissionRefundDelayHours: 24 });
     tx.welcomeBonusGrant.findUnique.mockResolvedValue(null);

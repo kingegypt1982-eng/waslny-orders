@@ -212,6 +212,15 @@ export class AdminTeamService {
         });
       }
 
+      // A disabled admin must also fail JwtStrategy on every route, not only
+      // the admin guard; re-enabling clears the suspension again.
+      if (input.disabled !== undefined) {
+        await tx.user.update({
+          where: { id: targetId },
+          data: { suspendedAt: nextDisabled ? new Date() : null },
+        });
+      }
+
       if (sections) {
         await tx.adminSectionAccess.deleteMany({
           where: { adminProfileId: profileId },

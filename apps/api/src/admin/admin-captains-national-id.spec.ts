@@ -65,6 +65,7 @@ describe('AdminService captains national ID', () => {
       user: { id: 'u1', name: 'Cap' },
     };
     const prisma = {
+      user: { findUnique: jest.fn().mockResolvedValue({ id: 'u1', role: 'CAPTAIN' }) },
       captainProfile: { findUnique: jest.fn().mockResolvedValue(profile) },
     };
     const chat = { getOrderChat: jest.fn() };
