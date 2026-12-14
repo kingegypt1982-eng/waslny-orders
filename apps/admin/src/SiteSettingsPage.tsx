@@ -11,6 +11,7 @@ import {
   type SiteSettingsForm,
   type SiteSettingsRecord,
 } from './site-admin-api'
+import { useCanEdit } from './useAdminAccess'
 
 const FIELDS: { key: keyof SiteSettingsForm; label: string; placeholder: string; hint: string }[] = [
   {
@@ -47,6 +48,7 @@ const FIELDS: { key: keyof SiteSettingsForm; label: string; placeholder: string;
 
 export default function SiteSettingsPage() {
   const cache = useQueryClient()
+  const canEdit = useCanEdit('GROWTH')
   const settings = useQuery<SiteSettingsRecord, SiteApiError>({
     queryKey: ['site-settings'],
     queryFn: () => siteApi<SiteSettingsRecord>('/admin/site-settings'),
@@ -129,6 +131,7 @@ export default function SiteSettingsPage() {
                 <input
                   type="url"
                   inputMode="url"
+                  disabled={!canEdit}
                   value={form[field.key]}
                   onChange={(event) => change(field.key, event.target.value)}
                   placeholder={field.placeholder}
@@ -154,6 +157,7 @@ export default function SiteSettingsPage() {
                 <input
                   type={field.key === 'supportEmail' ? 'email' : 'tel'}
                   inputMode={field.key === 'supportEmail' ? 'email' : 'tel'}
+                  disabled={!canEdit}
                   value={form[field.key]}
                   onChange={(event) => change(field.key, event.target.value)}
                   placeholder={field.placeholder}
@@ -170,7 +174,7 @@ export default function SiteSettingsPage() {
 
         <div className="settings-save">
           <span><ShieldCheck size={14} /> Public website content — admins only.</span>
-          <button className="button button-primary" type="submit" disabled={save.isPending || settings.isPending}>
+          <button className="button button-primary" type="submit" disabled={!canEdit || save.isPending || settings.isPending}>
             <Check size={15} /> {save.isPending ? 'Saving…' : 'Save settings'}
           </button>
         </div>

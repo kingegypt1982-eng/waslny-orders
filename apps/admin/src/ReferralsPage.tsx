@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Gift } from 'lucide-react'
 import { API_BASE_URL } from './api-config'
+import { useAdminAccess } from './useAdminAccess'
 import {
   referralDate,
   referralMoney,
@@ -58,6 +59,7 @@ const toForm = (overview?: ReferralOverview): FormState => ({
 /** Admin page: referral settings, live counters and the latest referrals. */
 export default function ReferralsPage() {
   const cache = useQueryClient()
+  const { isOwner } = useAdminAccess()
   const [form, setForm] = useState<FormState | null>(null)
   const [notice, setNotice] = useState('')
   const [actionError, setActionError] = useState('')
@@ -165,6 +167,7 @@ export default function ReferralsPage() {
                     type="checkbox"
                     aria-label="تفعيل نظام الإحالة"
                     checked={form.enabled}
+                    disabled={!isOwner}
                     onChange={(event) => update({ enabled: event.target.checked })}
                   />
                 </label>
@@ -175,6 +178,7 @@ export default function ReferralsPage() {
                     type="number"
                     min={0}
                     value={form.rewardAmount}
+                    disabled={!isOwner}
                     onChange={(event) => update({ rewardAmount: event.target.value })}
                   />
                 </label>
@@ -186,6 +190,7 @@ export default function ReferralsPage() {
                     min={1}
                     max={1000}
                     value={form.referralsPerReward}
+                    disabled={!isOwner}
                     onChange={(event) => update({ referralsPerReward: event.target.value })}
                   />
                 </label>
@@ -197,6 +202,7 @@ export default function ReferralsPage() {
                     min={1}
                     max={100}
                     value={form.qualifyingTrips}
+                    disabled={!isOwner}
                     onChange={(event) => update({ qualifyingTrips: event.target.value })}
                   />
                 </label>
@@ -207,6 +213,7 @@ export default function ReferralsPage() {
                     type="number"
                     min={1}
                     value={form.maxRewardsPerCaptain}
+                    disabled={!isOwner}
                     onChange={(event) => update({ maxRewardsPerCaptain: event.target.value })}
                   />
                 </label>
@@ -219,9 +226,13 @@ export default function ReferralsPage() {
                     : 'متوقف'}
                 </strong>
               </div>
-              <button type="button" className="button button-primary" disabled={save.isPending} onClick={submit}>
-                {save.isPending ? 'جارٍ الحفظ…' : 'حفظ الإعدادات'}
-              </button>
+              {isOwner ? (
+                <button type="button" className="button button-primary" disabled={save.isPending} onClick={submit}>
+                  {save.isPending ? 'جارٍ الحفظ…' : 'حفظ الإعدادات'}
+                </button>
+              ) : (
+                <p className="settings-copy">تعديل إعدادات الإحالة متاح لمالك النظام فقط.</p>
+              )}
             </>
           ) : (
             <div className="empty-inline">{overview.isPending ? 'جارٍ التحميل…' : 'لا توجد إعدادات بعد.'}</div>

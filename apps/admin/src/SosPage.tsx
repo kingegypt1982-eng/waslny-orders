@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, Bell, Check, MapPin, Phone, RefreshCw, Save, ShieldCheck, X } from 'lucide-react'
 import { API_BASE_URL } from './api-config'
+import { useCanEdit } from './useAdminAccess'
 import {
   activeSosCount,
   buildSosPath,
@@ -144,6 +145,7 @@ function playSosAlertSound(): void {
 type PendingAction = { id: string; kind: 'resolve' | 'false-alarm' }
 
 export default function SosPage() {
+  const canEdit = useCanEdit('OPERATIONS')
   const cache = useQueryClient()
   const [filter, setFilter] = useState<SosFilter>('ALL')
   const [flash, setFlash] = useState(false)
@@ -317,16 +319,16 @@ export default function SosPage() {
         </p>
         <div className="field-grid sos-number-grid">
           <label>Emergency number 1
-            <input value={number1} inputMode="numeric" onChange={(event) => { numbersEdited.current = true; setSettingsError(''); setNumber1(event.target.value) }} placeholder="122" />
+            <input value={number1} disabled={!canEdit} inputMode="numeric" onChange={(event) => { numbersEdited.current = true; setSettingsError(''); setNumber1(event.target.value) }} placeholder="122" />
           </label>
           <label>Emergency number 2
-            <input value={number2} inputMode="numeric" onChange={(event) => { numbersEdited.current = true; setSettingsError(''); setNumber2(event.target.value) }} placeholder="123" />
+            <input value={number2} disabled={!canEdit} inputMode="numeric" onChange={(event) => { numbersEdited.current = true; setSettingsError(''); setNumber2(event.target.value) }} placeholder="123" />
           </label>
         </div>
         {settingsError && <p className="field-error" role="alert">{settingsError}</p>}
         <div className="settings-save">
           <span>Digits only, 2-15 characters.</span>
-          <button className="button button-primary" onClick={saveNumbers} disabled={saveSettings.isPending}>
+          <button className="button button-primary" onClick={saveNumbers} disabled={!canEdit || saveSettings.isPending}>
             <Save size={15} /> {saveSettings.isPending ? 'Saving…' : 'Save numbers'}
           </button>
         </div>
@@ -358,6 +360,7 @@ export default function SosPage() {
                   key={row.id}
                   row={row}
                   busy={act.isPending}
+                  canEdit={canEdit}
                   onAcknowledge={() => act.mutate({ id: row.id, kind: 'acknowledge' })}
                   onResolve={() => { setNote(''); setPending({ id: row.id, kind: 'resolve' }) }}
                   onFalseAlarm={() => { setNote(''); setPending({ id: row.id, kind: 'false-alarm' }) }}
@@ -412,12 +415,14 @@ export default function SosPage() {
 function SosRowView({
   row,
   busy,
+  canEdit,
   onAcknowledge,
   onResolve,
   onFalseAlarm,
 }: {
   row: SosRow
   busy: boolean
+  canEdit: boolean
   onAcknowledge: () => void
   onResolve: () => void
   onFalseAlarm: () => void
@@ -453,19 +458,23 @@ function SosRowView({
       </td>
       <td>
         {isOpen ? (
-          <div className="inline-actions sos-actions">
-            {row.status === 'ACTIVE' && (
-              <button className="button button-outline sos-small-button" disabled={busy} onClick={onAcknowledge}>
-                <Check size={13} /> Acknowledge
+          canEdit ? (
+            <div className="inline-actions sos-actions">
+              {row.status === 'ACTIVE' && (
+                <button className="button button-outline sos-small-button" disabled={busy} onClick={onAcknowledge}>
+                  <Check size={13} /> Acknowledge
+                </button>
+              )}
+              <button className="button button-primary sos-small-button" disabled={busy} onClick={onResolve}>
+                <ShieldCheck size={13} /> Resolve
               </button>
-            )}
-            <button className="button button-primary sos-small-button" disabled={busy} onClick={onResolve}>
-              <ShieldCheck size={13} /> Resolve
-            </button>
-            <button className="text-action" disabled={busy} onClick={onFalseAlarm}>
-              <AlertTriangle size={13} /> False alarm
-            </button>
-          </div>
+              <button className="text-action" disabled={busy} onClick={onFalseAlarm}>
+                <AlertTriangle size={13} /> False alarm
+              </button>
+            </div>
+          ) : (
+            <span className="muted">View only</span>
+          )
         ) : (
           <span className="muted">{row.resolvedAt ? formatSosTime(row.resolvedAt) : 'Closed'}</span>
         )}

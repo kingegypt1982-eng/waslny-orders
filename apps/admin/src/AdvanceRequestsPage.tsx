@@ -9,6 +9,7 @@ import {
   type AdvanceRequestRow,
 } from './advance-requests-view'
 import { API_BASE_URL } from './api-config'
+import { useCanEdit } from './useAdminAccess'
 
 const CURRENCY = 'EGP'
 const money = (value: unknown) => `${CURRENCY} ${Number(value ?? 0).toFixed(2)}`
@@ -47,6 +48,7 @@ async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
 /** Admin panel for captain advance requests (create/approve/reject live in the API). */
 export default function AdvanceRequestsPage() {
   const cache = useQueryClient()
+  const canEdit = useCanEdit('FINANCE')
   const [status, setStatus] = useState('')
   const [search, setSearch] = useState('')
   const [action, setAction] = useState<{ kind: 'approve' | 'reject'; row: AdvanceRequestRow } | null>(null)
@@ -167,10 +169,12 @@ export default function AdvanceRequestsPage() {
             <td><span className={`status status-${row.status.toLowerCase()}`}><i />{advanceRequestStatusLabel(row.status)}</span></td>
             <td>
               {row.status === 'PENDING' ? (
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <button className="button button-outline" disabled={approve.isPending} onClick={() => { setAction({ kind: 'approve', row }); setNote(''); setActionError(''); setMessage('') }}>موافقة</button>
-                  <button className="button button-outline" disabled={reject.isPending} onClick={() => { setAction({ kind: 'reject', row }); setReason(''); setActionError(''); setMessage('') }}>رفض</button>
-                </div>
+                canEdit ? (
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <button className="button button-outline" disabled={approve.isPending} onClick={() => { setAction({ kind: 'approve', row }); setNote(''); setActionError(''); setMessage('') }}>موافقة</button>
+                    <button className="button button-outline" disabled={reject.isPending} onClick={() => { setAction({ kind: 'reject', row }); setReason(''); setActionError(''); setMessage('') }}>رفض</button>
+                  </div>
+                ) : <span className="muted">عرض فقط</span>
               ) : '—'}
             </td>
           </tr>)}</tbody>

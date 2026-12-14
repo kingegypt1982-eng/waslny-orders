@@ -21,6 +21,12 @@ import ReferralsCard from './ReferralsCard'
 import ReferralsPage from './ReferralsPage'
 import type { ReferralOverview } from './referral-view'
 import { API_BASE_URL } from './api-config'
+import { ADMIN_DISABLED_MESSAGE_KEY, ApiError, api, handleUnauthorized } from './api-client'
+import { AdminAccessProvider, useAdminAccess } from './useAdminAccess'
+import { RequireSection } from './AdminSectionGuard'
+import { sectionForPath } from './admin-access'
+import TeamPage from './TeamPage'
+import AuditLogPage from './AuditLogPage'
 import {
   buildPricingPayload,
   describeApiSaveError,
@@ -93,6 +99,13 @@ const navigation: { label: string; to: string; icon: typeof Users; stat?: 'openO
   { label: 'Reports', to: '/reports', icon: Activity },
 ]
 
+const manageNavigation: { label: string; to: string; icon: typeof Users }[] = [
+  { label: 'Pricing', to: '/pricing', icon: CircleDollarSign },
+  { label: 'Settings', to: '/settings', icon: Settings2 },
+  { label: 'Team', to: '/team', icon: Users },
+  { label: 'Audit log', to: '/audit-log', icon: ClipboardList },
+]
+
 const TODAY_LABEL = new Date().toLocaleDateString('en-GB', { weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' }).toUpperCase()
 
 // Single source of truth for money in the admin web (the mobile app uses
@@ -100,44 +113,12 @@ const TODAY_LABEL = new Date().toLocaleDateString('en-GB', { weekday: 'long', da
 const CURRENCY = 'EGP'
 const money = (value: unknown) => `${CURRENCY} ${Number(value ?? 0).toFixed(2)}`
 
-class ApiError extends Error {
-  status: number
-  details?: unknown
-  constructor(message: string, status: number, details?: unknown) {
-    super(message)
-    this.status = status
-    this.details = details
-  }
-}
-
-function handleUnauthorized() {
-  localStorage.removeItem('wasalny-admin-token')
-  if (window.location.pathname !== '/login') window.location.assign('/login')
-}
-
-async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const token = localStorage.getItem('wasalny-admin-token')
-  let response: Response
-  try {
-    response = await fetch(`${API_BASE_URL}${path}`, {
-      ...init, headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}), ...init?.headers },
-    })
-  } catch {
-    throw new ApiError(`Cannot reach the API at ${API_BASE_URL} (server down, network issue, or CORS blocked).`, 0)
-  }
-  if (response.status === 401) {
-    if (!path.startsWith('/auth/')) handleUnauthorized()
-    throw new ApiError('Your session has expired or the credentials are invalid.', 401)
-  }
-  if (!response.ok) {
-    const body = await response.json().catch(() => ({})) as { message?: unknown }
-    const message = typeof body.message === 'string' ? body.message : `Request failed (${response.status})`
-    throw new ApiError(message, response.status, body.message)
-  }
-  return response.json() as Promise<T>
-}
-function useData<T>(key: string, path: string) {
-  return useQuery<T, ApiError>({ queryKey: [key], queryFn: () => api<T>(path) })
+function useData<T>(key: string, path: string, enabled = true) {
+  return useQuery<T, ApiError>({
+    queryKey: [key],
+    queryFn: () => api<T>(path),
+    enabled,
+  })
 }
 
 function QueryError({ error, retry }: { error: { message: string } | null | undefined; retry?: () => void }) {
@@ -148,13 +129,20 @@ function QueryError({ error, retry }: { error: { message: string } | null | unde
 function Frame() {
   const [menuOpen, setMenuOpen] = useState(false)
   const location = useLocation()
+  const { canAccess } = useAdminAccess()
   const { data: stats } = useData<DashboardData>('dashboard', '/admin/dashboard')
-  const section = location.pathname.startsWith('/captains-map') ? 'خريطة الكباتن' : location.pathname.startsWith('/captains') ? 'Captains' : navigation.find((item) => item.to === location.pathname)?.label ?? (location.pathname === '/pricing' ? 'Pricing' : 'Settings')
+  const workspaceItems = navigation.filter((item) => canAccess(sectionForPath(item.to)))
+  const manageItems = manageNavigation.filter((item) => canAccess(sectionForPath(item.to)))
+  const section = location.pathname.startsWith('/captains-map')
+    ? 'خريطة الكباتن'
+    : location.pathname.startsWith('/captains/')
+      ? 'Captain review'
+      : [...navigation, ...manageNavigation].find((item) => item.to === location.pathname)?.label ?? 'Overview'
   return <div className="shell"><aside className={`sidebar ${menuOpen ? 'sidebar-open' : ''}`}>
     <Link to="/" className="brand" onClick={() => setMenuOpen(false)}><span className="brand-mark"><Boxes size={19} /></span>wasalny<span className="brand-light">orders</span></Link>
     <div className="workspace"><span className="workspace-avatar">W</span><span><strong>Wasalny Logistics</strong><small>Operations workspace</small></span><ChevronDown size={15} /></div>
-    <span className="nav-caption">WORKSPACE</span><nav className="main-nav">{navigation.map(({ label, to, icon: Icon, stat }) => { const badge = stat ? stats?.[stat] : undefined; return <NavLink key={to} to={to} end={to === '/'} onClick={() => setMenuOpen(false)} className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}><Icon size={18} /><span>{label}</span>{badge != null && badge > 0 && <b>{badge}</b>}</NavLink> })}</nav>
-    <span className="nav-caption nav-caption-bottom">MANAGE</span><nav className="main-nav"><NavLink to="/pricing" className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}><CircleDollarSign size={18} /><span>Pricing</span></NavLink><NavLink to="/settings" className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}><Settings2 size={18} /><span>Settings</span></NavLink></nav>
+    {workspaceItems.length > 0 && <><span className="nav-caption">WORKSPACE</span><nav className="main-nav">{workspaceItems.map(({ label, to, icon: Icon, stat }) => { const badge = stat ? stats?.[stat] : undefined; return <NavLink key={to} to={to} end={to === '/'} onClick={() => setMenuOpen(false)} className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}><Icon size={18} /><span>{label}</span>{badge != null && badge > 0 && <b>{badge}</b>}</NavLink> })}</nav></>}
+    {manageItems.length > 0 && <><span className="nav-caption nav-caption-bottom">MANAGE</span><nav className="main-nav">{manageItems.map(({ label, to, icon: Icon }) => <NavLink key={to} to={to} onClick={() => setMenuOpen(false)} className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}><Icon size={18} /><span>{label}</span></NavLink>)}</nav></>}
     <div className="sidebar-bottom"><div className="help-row"><span className="help-icon"><LifeBuoy size={17} /></span><span><strong>Need a hand?</strong><small>Visit the help center</small></span></div><div className="account-row"><span className="account-avatar">AM</span><span><strong>Admin Manager</strong><small>Administrator</small></span><MoreHorizontal size={18} /></div></div>
   </aside>{menuOpen && <button className="mobile-scrim" onClick={() => setMenuOpen(false)} aria-label="Close navigation" />}
     <main className="main-area"><header className="topbar"><div className="topbar-left"><button className="icon-button mobile-menu" onClick={() => setMenuOpen(true)} aria-label="Open navigation"><Menu size={19} /></button><span className="breadcrumb">Workspace <span>/</span> <strong>{section}</strong></span></div><div className="topbar-actions"><span className="live-indicator"><i /> All systems operational</span><NotificationsBell api={api} /><span className="topbar-divider" /><button className="top-user" aria-label="Administrator menu"><span className="account-avatar">AM</span><ChevronDown size={14} /></button></div></header><div className="page-content"><Outlet /></div></main>
@@ -223,28 +211,45 @@ function RevenueChart({ data }: { data?: { date: string; day: string; revenue: n
 }
 
 function Overview() {
+  const { canAccess } = useAdminAccess()
+  const canOperations = canAccess('OPERATIONS')
+  const canCaptains = canAccess('CAPTAINS')
+  const canSupport = canAccess('SUPPORT')
+  const canFinance = canAccess('FINANCE')
+  const canGrowth = canAccess('GROWTH')
   const dashboard = useData<DashboardData>('dashboard', '/admin/dashboard')
-  const orders = useData<Order[]>('orders', '/admin/orders')
-  const downloads = useData<AppDownloadStats>('app-downloads', '/admin/app-update/downloads')
-  const welcomeOffer = useData<WelcomeOfferOverview>('welcome-offer', '/admin/welcome-offer')
-  const referrals = useData<ReferralOverview>('referrals', '/admin/referrals')
+  const orders = useData<Order[]>('orders', '/admin/orders', canOperations)
+  const downloads = useData<AppDownloadStats>('app-downloads', '/admin/app-update/downloads', canGrowth)
+  const welcomeOffer = useData<WelcomeOfferOverview>('welcome-offer', '/admin/welcome-offer', canGrowth)
+  const referrals = useData<ReferralOverview>('referrals', '/admin/referrals', canGrowth)
   const data = dashboard.data
   const rows = orders.data ?? []
   const today = TODAY_LABEL
+  const showChart = canFinance
+  const showAttention = canCaptains
   return <><Heading eyebrow={today} title="Good morning, team" description="Here's what's moving across Wasalny today." action={<div className="heading-actions"><button className="button button-outline" onClick={() => window.print()}><Download size={15} /> Export</button></div>} />
     <QueryError error={dashboard.error} retry={dashboard.refetch} />
-    <QueryError error={orders.error} retry={orders.refetch} />
-    <section className="metric-grid"><Metric label="Gross delivery value" value={money(data?.revenue ?? 0)} icon={CircleDollarSign} /><Metric label="Orders in progress" value={String(data?.openOrders ?? 0)} icon={ClipboardList} tone="blue" /><Metric label="Active captains" value={String(data?.captains ?? 0)} icon={Bike} tone="orange" /><Metric label="Registered clients" value={String(data?.clients ?? 0)} icon={Users} tone="rose" /></section>
-    <AppDownloadsCard data={downloads.data} error={downloads.error} onRetry={downloads.refetch} />
-    <WelcomeOfferCard data={welcomeOffer.data} error={welcomeOffer.error} onRetry={welcomeOffer.refetch} />
-    <ReferralsCard data={referrals.data} error={referrals.error} onRetry={referrals.refetch} />
-    <section className="overview-grid"><article className="panel activity-panel"><div className="panel-heading"><div><div className="panel-kicker">PERFORMANCE</div><h2>Delivery activity</h2></div></div><RevenueChart data={data?.weeklyRevenue} /></article>
-      <article className="panel attention-panel"><div className="panel-heading"><div><div className="panel-kicker">NEEDS ATTENTION</div><h2>On your radar</h2></div><span className="attention-count">{data?.pendingCaptains ?? 0}</span></div><div className="attention-list"><Link to="/captains" className="attention-item"><span className="attention-icon attention-amber"><ShieldCheck size={17} /></span><span><strong>Captain applications</strong><small>{data?.pendingCaptains ?? 0} waiting for review</small></span><ArrowRight size={16} /></Link></div><div className="attention-footer"><span><i /> Pending applications show up here from live data</span></div></article></section>
-    <section className="panel table-panel"><div className="panel-heading table-heading"><div><div className="panel-kicker">LIVE OPERATIONS</div><h2>Recent orders</h2></div><Link to="/orders" className="text-link">View all orders <ArrowRight size={15} /></Link></div>{orders.error ? null : rows.length === 0 ? <div className="empty-inline">{orders.isPending ? 'Loading…' : 'No orders yet.'}</div> : <OrdersTable rows={rows.slice(0, 5)} />}</section><div className="dashboard-foot"><span><i /> {dashboard.isPending ? 'Loading…' : dashboard.error ? 'Stats unavailable' : 'Updated just now'}</span><span>Delivery commission earned <strong>{money(data?.commission ?? 0)}</strong> this month</span></div>
+    {canOperations && <QueryError error={orders.error} retry={orders.refetch} />}
+    <section className="metric-grid">
+      {canFinance && <Metric label="Gross delivery value" value={money(data?.revenue ?? 0)} icon={CircleDollarSign} />}
+      {canOperations && <Metric label="Orders in progress" value={String(data?.openOrders ?? 0)} icon={ClipboardList} tone="blue" />}
+      {canCaptains && <Metric label="Active captains" value={String(data?.captains ?? 0)} icon={Bike} tone="orange" />}
+      {canSupport && <Metric label="Registered clients" value={String(data?.clients ?? 0)} icon={Users} tone="rose" />}
+    </section>
+    {canGrowth && <AppDownloadsCard data={downloads.data} error={downloads.error} onRetry={downloads.refetch} />}
+    {canGrowth && <WelcomeOfferCard data={welcomeOffer.data} error={welcomeOffer.error} onRetry={welcomeOffer.refetch} />}
+    {canGrowth && <ReferralsCard data={referrals.data} error={referrals.error} onRetry={referrals.refetch} />}
+    {(showChart || showAttention) && <section className="overview-grid">
+      {showChart && <article className="panel activity-panel"><div className="panel-heading"><div><div className="panel-kicker">PERFORMANCE</div><h2>Delivery activity</h2></div></div><RevenueChart data={data?.weeklyRevenue} /></article>}
+      {showAttention && <article className="panel attention-panel"><div className="panel-heading"><div><div className="panel-kicker">NEEDS ATTENTION</div><h2>On your radar</h2></div><span className="attention-count">{data?.pendingCaptains ?? 0}</span></div><div className="attention-list"><Link to="/captains" className="attention-item"><span className="attention-icon attention-amber"><ShieldCheck size={17} /></span><span><strong>Captain applications</strong><small>{data?.pendingCaptains ?? 0} waiting for review</small></span><ArrowRight size={16} /></Link></div><div className="attention-footer"><span><i /> Pending applications show up here from live data</span></div></article>}
+    </section>}
+    {canOperations && <section className="panel table-panel"><div className="panel-heading table-heading"><div><div className="panel-kicker">LIVE OPERATIONS</div><h2>Recent orders</h2></div><Link to="/orders" className="text-link">View all orders <ArrowRight size={15} /></Link></div>{orders.error ? null : rows.length === 0 ? <div className="empty-inline">{orders.isPending ? 'Loading…' : 'No orders yet.'}</div> : <OrdersTable rows={rows.slice(0, 5)} />}</section>}
+    <div className="dashboard-foot"><span><i /> {dashboard.isPending ? 'Loading…' : dashboard.error ? 'Stats unavailable' : 'Updated just now'}</span>{canFinance && <span>Delivery commission earned <strong>{money(data?.commission ?? 0)}</strong> this month</span>}</div>
   </>
 }
 function OrdersPage() {
   const cache = useQueryClient()
+  const { canEdit } = useAdminAccess()
   const [search, setSearch] = useState('')
   const [actionError, setActionError] = useState('')
   const orders = useData<Order[]>('orders', '/admin/orders')
@@ -252,7 +257,7 @@ function OrdersPage() {
   const data = orders.data ?? []
   const update = useMutation({ mutationFn: ({ id, changes }: { id: string; changes: { status?: string; captainId?: string } }) => api(`/admin/orders/${id}`, { method: 'PATCH', body: JSON.stringify(changes) }), onSuccess: () => { setActionError(''); cache.invalidateQueries({ queryKey: ['orders'] }) }, onError: (error) => setActionError(error.message) })
   const filtered = data.filter((row) => `${row.reference} ${row.pickupLabel} ${row.deliveryLabel} ${row.client?.name ?? ''}`.toLowerCase().includes(search.toLowerCase()))
-  const editable = Boolean(localStorage.getItem('wasalny-admin-token'))
+  const editable = canEdit('OPERATIONS')
   const statuses = ['PENDING', 'SEARCHING_CAPTAIN', 'ACCEPTED', 'ARRIVED_AT_PICKUP', 'PICKED_UP', 'ON_THE_WAY', 'DELIVERED', 'COMPLETED', 'CANCELLED']
   return <><Heading eyebrow="DELIVERY OPERATIONS" title="Orders" description="Track every shipment from pickup request to completion." action={<button className="button button-outline" onClick={() => window.print()}><Download size={15} /> Export orders</button>} /><QueryError error={orders.error} retry={orders.refetch} /><QueryError error={actionError ? { message: actionError } : null} retry={() => setActionError('')} /><section className="panel table-panel"><Toolbar value={search} setValue={setSearch} placeholder="Search by order, place, or client" /><div className="table-scroll"><table><thead><tr><th>ORDER</th><th>ROUTE</th><th>CLIENT</th><th>VALUE</th><th>STATUS</th><th>CAPTAIN</th></tr></thead><tbody>{filtered.map((row) => <tr key={row.id}><td><strong className="mono">{row.reference}</strong></td><td><div className="route-cell"><span>{row.pickupLabel}</span><span>{row.deliveryLabel}</span></div></td><td>{row.client?.name ?? '—'}</td><td className="amount">{money(row.price)}</td><td><select aria-label={`Change ${row.reference} status`} className="table-select" value={row.status} disabled={!editable || update.isPending} onChange={(event) => update.mutate({ id: row.id, changes: { status: event.target.value } })}>{statuses.map((status) => <option key={status} value={status}>{status.replaceAll('_', ' ')}</option>)}</select></td><td><select aria-label={`Assign ${row.reference} captain`} className="table-select captain-select" value={row.captain?.id ?? ''} disabled={!editable || update.isPending} onChange={(event) => update.mutate({ id: row.id, changes: { captainId: event.target.value } })}><option value="">Unassigned</option>{(captains.data ?? []).filter((captain) => captain.status === 'ACTIVE').map((captain) => <option key={captain.user.id} value={captain.user.id}>{captain.user.name}</option>)}</select></td></tr>)}</tbody></table></div>{!orders.error && filtered.length === 0 && <div className="empty-inline">{orders.isPending ? 'Loading…' : 'No orders match this search.'}</div>}</section></>
 }
@@ -321,12 +326,14 @@ function DetailItem({ label, value }: { label: string; value?: string | null }) 
 export function CaptainReviewPage() {
   const { userId = '' } = useParams()
   const cache = useQueryClient()
-  const editable = Boolean(localStorage.getItem('wasalny-admin-token'))
-  useEffect(() => { if (!editable) handleUnauthorized() }, [editable])
+  const { canEdit } = useAdminAccess()
+  const tokenPresent = Boolean(localStorage.getItem('wasalny-admin-token'))
+  const canManage = canEdit('CAPTAINS')
+  useEffect(() => { if (!tokenPresent) handleUnauthorized() }, [tokenPresent])
   const { data: captain, isLoading, error, refetch } = useQuery({
     queryKey: ['captain', userId],
     queryFn: () => api<Captain>(`/admin/captains/${userId}`),
-    enabled: editable && Boolean(userId),
+    enabled: tokenPresent && Boolean(userId),
   })
   const [rejectOpen, setRejectOpen] = useState(false)
   const [reason, setReason] = useState('')
@@ -369,7 +376,7 @@ export function CaptainReviewPage() {
     setRequestReason('')
     setMessage('')
   }
-  if (!editable) return <><Heading eyebrow="CAPTAIN REVIEW" title="Sign in required" description="Sign in from the login page to review applications." /></>
+  if (!tokenPresent) return <><Heading eyebrow="CAPTAIN REVIEW" title="Sign in required" description="Sign in from the login page to review applications." /></>
   if (error) return <><Heading eyebrow="CAPTAIN REVIEW" title="Could not load this application" description="The captain application could not be fetched from the API." /><QueryError error={error} retry={refetch} /></>
   if (isLoading || !captain) return <><Heading eyebrow="CAPTAIN REVIEW" title={isLoading ? 'Loading…' : 'Application not found'} description={isLoading ? 'Fetching the captain application.' : 'This captain application does not exist.'} /></>
   const missingDocs = missingApprovalDocuments(captain.documentStates)
@@ -380,7 +387,7 @@ export function CaptainReviewPage() {
       title={captain.user.name}
       description={`Application submitted ${new Date(captain.createdAt).toLocaleDateString()}`}
       action={<div className="heading-actions"><Status value={captain.status} />
-        {captain.status === 'PENDING' || captain.status === 'REJECTED'
+        {canManage && (captain.status === 'PENDING' || captain.status === 'REJECTED')
           ? <div className="inline-actions">
               <button className="button button-primary" disabled={!canApprove || approve.isPending} title={canApprove ? 'Approve captain' : `Documents not verified: ${missingDocs.join(', ')}`} onClick={() => approve.mutate()}><Check size={15} /> Approve</button>
               <button className="button button-outline" disabled={reject.isPending} onClick={() => { setRejectOpen(true); setMessage('') }}><X size={15} /> Reject</button>
@@ -389,7 +396,7 @@ export function CaptainReviewPage() {
       </div>}
     />
     {message && <p className="form-message review-message">{message}</p>}
-    {!canApprove && (captain.status === 'PENDING' || captain.status === 'REJECTED') && missingDocs.length > 0 && (
+    {canManage && !canApprove && (captain.status === 'PENDING' || captain.status === 'REJECTED') && missingDocs.length > 0 && (
       <p className="approval-hint" role="status">Approval needs every document verified as uploaded. Missing or unverified: {missingDocs.join(', ')}.</p>
     )}
     {captain.status === 'REJECTED' && captain.rejectionReason && <div className="review-warning"><strong>Rejection reason:</strong> {captain.rejectionReason}</div>}
@@ -672,6 +679,8 @@ type CommissionRefundCaseRow = {
 
 export function WalletsPage() {
   const cache = useQueryClient()
+  const { canEdit } = useAdminAccess()
+  const canManage = canEdit('FINANCE')
   const wallets = useData<WalletRecord[]>('wallets', '/admin/wallets')
   const advances = useData<Advance[]>('advances', '/admin/advances?status=OPEN&take=100')
   // Single-advance limit lives in pricing settings (manualCreditMaxAmount),
@@ -713,7 +722,7 @@ export function WalletsPage() {
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 100)
   const openAdvances = advances.data ?? []
   return <>
-    <Heading eyebrow="CAPTAIN FINANCES" title="Wallets & transactions" description="Monitor captain balances, manual advances, commission reservations, and top-ups." action={<button className="button button-primary" onClick={() => { setAdvanceCaptainId(data[0]?.id ?? ''); setShowAdvance(true) }}>Add manual credit</button>} />
+    <Heading eyebrow="CAPTAIN FINANCES" title="Wallets & transactions" description="Monitor captain balances, manual advances, commission reservations, and top-ups." action={canManage ? <button className="button button-primary" onClick={() => { setAdvanceCaptainId(data[0]?.id ?? ''); setShowAdvance(true) }}>Add manual credit</button> : undefined} />
     <QueryError error={wallets.error} retry={wallets.refetch} />
     <QueryError error={advances.error} retry={advances.refetch} />
     {actionError && <div className="error-banner" role="alert"><span><strong>Action failed:</strong> {actionError}</span></div>}
@@ -772,34 +781,30 @@ function AuthPage() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [message, setMessage] = useState('')
+  const [disabledNotice] = useState(
+    () => localStorage.getItem(ADMIN_DISABLED_MESSAGE_KEY) ?? '',
+  )
   const navigate = useNavigate()
+  useEffect(() => {
+    localStorage.removeItem(ADMIN_DISABLED_MESSAGE_KEY)
+  }, [])
   const login = useMutation({ mutationFn: () => api<{ accessToken: string }>('/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) }), onSuccess: (data) => { localStorage.setItem('wasalny-admin-token', data.accessToken); navigate('/', { replace: true }) }, onError: (error) => setMessage(error.message) })
-  return <div className="login-shell"><span className="login-mark"><Boxes size={23} /></span><div className="eyebrow">WASALNY ORDERS</div><h1>Administrator sign in</h1><p>Sign in to review captain applications and live operations.</p><form className="access-form login-form" onSubmit={(event) => { event.preventDefault(); login.mutate() }}><label>Admin email<input type="email" required autoComplete="username" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="admin@wasalny.app" /></label><label>Password<input type="password" required autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="Enter your password" /></label><button className="button button-primary" disabled={login.isPending}>{login.isPending ? 'Signing in…' : 'Sign in'}</button>{message && <p className="form-message">{message}</p>}</form></div>
+  return <div className="login-shell"><span className="login-mark"><Boxes size={23} /></span><div className="eyebrow">WASALNY ORDERS</div><h1>Administrator sign in</h1><p>Sign in to review captain applications and live operations.</p>{disabledNotice && <div className="error-banner login-notice" role="alert" dir="rtl"><span>{disabledNotice}</span></div>}<form className="access-form login-form" onSubmit={(event) => { event.preventDefault(); login.mutate() }}><label>Admin email<input type="email" required autoComplete="username" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="admin@wasalny.app" /></label><label>Password<input type="password" required autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="Enter your password" /></label><button className="button button-primary" disabled={login.isPending}>{login.isPending ? 'Signing in…' : 'Sign in'}</button>{message && <p className="form-message">{message}</p>}</form></div>
 }
 
+/**
+ * Loads /admin/me once and exposes the section snapshot to every nested page.
+ * The provider itself handles a missing token, an expired session and a
+ * disabled administrator (including the redirect back to /login).
+ */
 function AdminAccessGate() {
-  const token = localStorage.getItem('wasalny-admin-token')
-  const access = useQuery<DashboardData, ApiError>({
-    queryKey: ['dashboard'],
-    queryFn: () => api<DashboardData>('/admin/dashboard'),
-    enabled: Boolean(token),
-    retry: false,
-  })
-
-  if (!token || access.error?.status === 401) return <Navigate to="/login" replace />
-  if (access.isPending) return <div className="login-shell"><p>Checking administrator access…</p></div>
-  if (access.error?.status === 403) {
-    return <div className="login-shell"><h1>Administrator access required</h1><p>This account does not have the ADMIN role.</p><button className="button button-primary" onClick={() => { localStorage.removeItem('wasalny-admin-token'); window.location.assign('/login') }}>Return to sign in</button></div>
-  }
-  if (access.error) {
-    return <div className="login-shell"><h1>Could not verify access</h1><p>{access.error.message}</p><button className="button button-primary" onClick={() => access.refetch()}>Retry</button></div>
-  }
-
-  return <Outlet />
+  return <AdminAccessProvider><Outlet /></AdminAccessProvider>
 }
 
 function CommissionRefundsPage() {
   const cache = useQueryClient()
+  const { canEdit } = useAdminAccess()
+  const canManage = canEdit('FINANCE')
   const [status, setStatus] = useState('')
   const [actionMessage, setActionMessage] = useState('')
   const [actionError, setActionError] = useState('')
@@ -862,8 +867,8 @@ function CommissionRefundsPage() {
           <td>{fmtDate(r.processedAt)}</td>
           <td>
             <div style={{ display: 'flex', gap: 8 }}>
-              <button className="button button-outline" disabled={!canAct || busy} onClick={() => refundNow.mutate(r.id)}>Refund now</button>
-              <button className="button button-outline" disabled={r.status !== 'PENDING' || busy} onClick={() => cancelCase.mutate(r.id)}>Cancel</button>
+              <button className="button button-outline" disabled={!canManage || !canAct || busy} onClick={() => refundNow.mutate(r.id)}>Refund now</button>
+              <button className="button button-outline" disabled={!canManage || r.status !== 'PENDING' || busy} onClick={() => cancelCase.mutate(r.id)}>Cancel</button>
             </div>
           </td>
         </tr>
@@ -874,5 +879,34 @@ function CommissionRefundsPage() {
 }
 
 export default function Dashboard() {
-  return <Routes><Route path="/login" element={<AuthPage />} /><Route element={<AdminAccessGate />}><Route element={<Frame />}><Route index element={<Overview />} /><Route path="orders" element={<OrdersPage />} /><Route path="captains" element={<CaptainsPage />} /><Route path="captains-map" element={<Suspense fallback={<div className="panel captains-route-loading">جارٍ تحميل الخريطة…</div>}><CaptainsMapPage /></Suspense>} /><Route path="captains/:userId" element={<CaptainReviewPage />} /><Route path="clients" element={<ClientsPage />} /><Route path="wallets" element={<WalletsPage />} /><Route path="topups" element={<TopUpsPage />} /><Route path="advance-requests" element={<AdvanceRequestsPage />} /><Route path="commission-refunds" element={<CommissionRefundsPage />} /><Route path="app-update" element={<AppUpdatePage />} /><Route path="welcome-offer" element={<WelcomeOfferPage />} /><Route path="referrals" element={<ReferralsPage />} /><Route path="sos" element={<SosPage />} /><Route path="support" element={<SupportPage />} /><Route path="site-leads" element={<SiteLeadsPage />} /><Route path="site-settings" element={<SiteSettingsPage />} /><Route path="reports" element={<ReportsPage />} /><Route path="pricing" element={<PricingPage />} /><Route path="settings" element={<SettingsPage />} /><Route path="*" element={<Navigate to="/login" replace />} /></Route></Route></Routes>
+  return <Routes>
+    <Route path="/login" element={<AuthPage />} />
+    <Route element={<AdminAccessGate />}>
+      <Route element={<Frame />}>
+        <Route index element={<Overview />} />
+        <Route path="orders" element={<RequireSection section="OPERATIONS"><OrdersPage /></RequireSection>} />
+        <Route path="captains" element={<RequireSection section="CAPTAINS"><CaptainsPage /></RequireSection>} />
+        <Route path="captains-map" element={<RequireSection section="OPERATIONS"><Suspense fallback={<div className="panel captains-route-loading">جارٍ تحميل الخريطة…</div>}><CaptainsMapPage /></Suspense></RequireSection>} />
+        <Route path="captains/:userId" element={<RequireSection section="CAPTAINS"><CaptainReviewPage /></RequireSection>} />
+        <Route path="clients" element={<RequireSection section="SUPPORT"><ClientsPage /></RequireSection>} />
+        <Route path="wallets" element={<RequireSection section="FINANCE"><WalletsPage /></RequireSection>} />
+        <Route path="topups" element={<RequireSection section="FINANCE"><TopUpsPage /></RequireSection>} />
+        <Route path="advance-requests" element={<RequireSection section="FINANCE"><AdvanceRequestsPage /></RequireSection>} />
+        <Route path="commission-refunds" element={<RequireSection section="FINANCE"><CommissionRefundsPage /></RequireSection>} />
+        <Route path="app-update" element={<RequireSection section="GROWTH"><AppUpdatePage /></RequireSection>} />
+        <Route path="welcome-offer" element={<RequireSection section="GROWTH"><WelcomeOfferPage /></RequireSection>} />
+        <Route path="referrals" element={<RequireSection section="GROWTH"><ReferralsPage /></RequireSection>} />
+        <Route path="sos" element={<RequireSection section="OPERATIONS"><SosPage /></RequireSection>} />
+        <Route path="support" element={<RequireSection section="SUPPORT"><SupportPage /></RequireSection>} />
+        <Route path="site-leads" element={<RequireSection section="CAPTAINS"><SiteLeadsPage /></RequireSection>} />
+        <Route path="site-settings" element={<RequireSection section="GROWTH"><SiteSettingsPage /></RequireSection>} />
+        <Route path="reports" element={<RequireSection section="FINANCE"><ReportsPage /></RequireSection>} />
+        <Route path="pricing" element={<RequireSection section="OWNER"><PricingPage /></RequireSection>} />
+        <Route path="settings" element={<RequireSection section="OWNER"><SettingsPage /></RequireSection>} />
+        <Route path="team" element={<RequireSection section="OWNER"><TeamPage /></RequireSection>} />
+        <Route path="audit-log" element={<RequireSection section="OWNER"><AuditLogPage /></RequireSection>} />
+        <Route path="*" element={<Navigate to="/login" replace />} />
+      </Route>
+    </Route>
+  </Routes>
 }

@@ -14,6 +14,7 @@ import {
   type TopUpRow,
 } from './topups-view'
 import { API_BASE_URL } from './api-config'
+import { useCanEdit } from './useAdminAccess'
 
 const CURRENCY = 'EGP'
 const money = (value: unknown) => `${CURRENCY} ${Number(value ?? 0).toFixed(2)}`
@@ -68,6 +69,7 @@ async function reconcileTopUp(id: string): Promise<{ result: ReconcileTopUpResul
 /** Admin view of GET /admin/topups with safe manual reconcile. */
 export default function TopUpsPage() {
   const cache = useQueryClient()
+  const canEdit = useCanEdit('FINANCE')
   const [status, setStatus] = useState('')
   const [reconcileMessage, setReconcileMessage] = useState('')
   const [reconcileError, setReconcileError] = useState('')
@@ -160,7 +162,7 @@ export default function TopUpsPage() {
               <td>{topUpDate(row.paidAt)}</td>
               <td className="muted">{row.failureReason ?? '—'}</td>
               <td>
-                {canReconcileTopUp(row.status) ? (
+                {canEdit && canReconcileTopUp(row.status) ? (
                   <button
                     className="text-action"
                     disabled={reconcile.isPending}

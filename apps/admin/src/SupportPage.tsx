@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useLocation } from 'react-router-dom'
 import { Check, RefreshCw, Search, Send, Undo2, X } from 'lucide-react'
 import { API_BASE_URL } from './api-config'
+import { useCanEdit } from './useAdminAccess'
 import {
   buildSupportPath,
   supportCategoryLabel,
@@ -57,6 +58,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 /** Admin inbox for private client/captain support tickets. */
 export default function SupportPage() {
   const cache = useQueryClient()
+  const canEdit = useCanEdit('SUPPORT')
   const location = useLocation()
   const highlight = (location.state as { highlight?: string } | null)?.highlight
   const [filter, setFilter] = useState<SupportFilter>('ALL')
@@ -265,7 +267,11 @@ export default function SupportPage() {
                   ))}
                 </div>
 
-                {detail.data.status === 'CLOSED' ? (
+                {!canEdit ? (
+                  <div className="support-composer support-composer-closed">
+                    <span>View only — your section access does not allow replies.</span>
+                  </div>
+                ) : detail.data.status === 'CLOSED' ? (
                   <div className="support-composer support-composer-closed">
                     <span>This ticket is closed. Reopen it to reply.</span>
                     <button

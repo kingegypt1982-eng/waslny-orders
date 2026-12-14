@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Gift, Search, UserPlus } from 'lucide-react'
 import { API_BASE_URL } from './api-config'
+import { useAdminAccess } from './useAdminAccess'
 import {
   welcomeDate,
   welcomeMoney,
@@ -59,6 +60,7 @@ const toForm = (overview?: WelcomeOfferOverview): FormState => ({
 /** Admin page: settings, live counters, active promo windows and manual grants. */
 export default function WelcomeOfferPage() {
   const cache = useQueryClient()
+  const { isOwner } = useAdminAccess()
   const [form, setForm] = useState<FormState | null>(null)
   const [search, setSearch] = useState('')
   const [notice, setNotice] = useState('')
@@ -194,33 +196,38 @@ export default function WelcomeOfferPage() {
                     type="checkbox"
                     aria-label="تفعيل العرض"
                     checked={form.enabled}
+                    disabled={!isOwner}
                     onChange={(event) => update({ enabled: event.target.checked })}
                   />
                 </label>
                 <label>
                   عدد الكباتن
-                  <input aria-label="عدد الكباتن" type="number" min={1} value={form.captainLimit} onChange={(event) => update({ captainLimit: event.target.value })} />
+                  <input aria-label="عدد الكباتن" type="number" min={1} value={form.captainLimit} disabled={!isOwner} onChange={(event) => update({ captainLimit: event.target.value })} />
                 </label>
                 <label>
                   قيمة البونص (جنيه)
-                  <input aria-label="قيمة البونص" type="number" min={0} value={form.bonusAmount} onChange={(event) => update({ bonusAmount: event.target.value })} />
+                  <input aria-label="قيمة البونص" type="number" min={0} value={form.bonusAmount} disabled={!isOwner} onChange={(event) => update({ bonusAmount: event.target.value })} />
                 </label>
                 <label>
                   نسبة العمولة الترويجية (%)
-                  <input aria-label="نسبة العمولة الترويجية" type="number" min={0} max={100} value={form.promoCommissionPercent} onChange={(event) => update({ promoCommissionPercent: event.target.value })} />
+                  <input aria-label="نسبة العمولة الترويجية" type="number" min={0} max={100} value={form.promoCommissionPercent} disabled={!isOwner} onChange={(event) => update({ promoCommissionPercent: event.target.value })} />
                 </label>
                 <label>
                   مدة العرض (أيام)
-                  <input aria-label="مدة العرض" type="number" min={1} max={365} value={form.durationDays} onChange={(event) => update({ durationDays: event.target.value })} />
+                  <input aria-label="مدة العرض" type="number" min={1} max={365} value={form.durationDays} disabled={!isOwner} onChange={(event) => update({ durationDays: event.target.value })} />
                 </label>
               </div>
               <div className="formula-note">
                 <span>الحالة الحالية</span>
                 <strong>{settings?.enabled ? `مفعّل — ${welcomePercent(settings.promoCommissionPercent)} لمدة ${settings.durationDays} يوماً` : 'متوقف'}</strong>
               </div>
-              <button type="button" className="button button-primary" disabled={save.isPending} onClick={submit}>
-                {save.isPending ? 'جارٍ الحفظ…' : 'حفظ الإعدادات'}
-              </button>
+              {isOwner ? (
+                <button type="button" className="button button-primary" disabled={save.isPending} onClick={submit}>
+                  {save.isPending ? 'جارٍ الحفظ…' : 'حفظ الإعدادات'}
+                </button>
+              ) : (
+                <p className="settings-copy">تعديل إعدادات العرض متاح لمالك النظام فقط.</p>
+              )}
             </>
           ) : (
             <div className="empty-inline">{overview.isPending ? 'جارٍ التحميل…' : 'لا توجد إعدادات بعد.'}</div>
@@ -278,7 +285,7 @@ export default function WelcomeOfferPage() {
           <div className="table-scroll">
             <table>
               <thead>
-                <tr><th>الكابتن</th><th>البيانات</th><th>اعتُمد</th><th /></tr>
+                <tr><th>الكابتن</th><th>البيانات</th><th>اعتُمد</th>{isOwner && <th />}</tr>
               </thead>
               <tbody>
                 {candidates.data.map((captain) => (
@@ -287,14 +294,18 @@ export default function WelcomeOfferPage() {
                     <td>{captain.phone ?? '—'}<small>{captain.captain?.vehicleType ?? ''} {captain.captain?.vehiclePlate ?? ''}</small></td>
                     <td>{welcomeDate(captain.captain?.approvedAt)}</td>
                     <td>
-                      <button
-                        type="button"
-                        className="button button-outline"
-                        disabled={grant.isPending || Number(stats?.remaining ?? 0) <= 0}
-                        onClick={() => grant.mutate(captain.id)}
-                      >
-                        <UserPlus size={14} /> منح العرض
-                      </button>
+                      {isOwner ? (
+                        <button
+                          type="button"
+                          className="button button-outline"
+                          disabled={grant.isPending || Number(stats?.remaining ?? 0) <= 0}
+                          onClick={() => grant.mutate(captain.id)}
+                        >
+                          <UserPlus size={14} /> منح العرض
+                        </button>
+                      ) : (
+                        <span className="muted">مالك النظام فقط</span>
+                      )}
                     </td>
                   </tr>
                 ))}

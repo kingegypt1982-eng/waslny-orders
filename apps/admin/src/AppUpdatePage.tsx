@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Download, Send, Smartphone, X } from 'lucide-react'
 import { API_BASE_URL } from './api-config'
+import { useCanEdit } from './useAdminAccess'
 import {
   broadcastConfirmText,
   cooldownText,
@@ -46,6 +47,7 @@ const fmtDate = (value?: string | null) => (value ? new Date(value).toLocaleStri
 
 export default function AppUpdatePage() {
   const cache = useQueryClient()
+  const canEdit = useCanEdit('GROWTH')
   const overview = useQuery<AppUpdateOverview, AppUpdateApiError>({
     queryKey: ['app-update'],
     queryFn: () => request<AppUpdateOverview>('/admin/app-update'),
@@ -170,22 +172,22 @@ export default function AppUpdatePage() {
         </p>
         <div className="field-grid">
           <label>Latest version
-            <input value={form.latestVersion} onChange={(event) => change('latestVersion', event.target.value)} placeholder="1.0.3" />
+            <input value={form.latestVersion} disabled={!canEdit} onChange={(event) => change('latestVersion', event.target.value)} placeholder="1.0.3" />
           </label>
           <label>Minimum forced version
-            <input value={form.minimumVersion} onChange={(event) => change('minimumVersion', event.target.value)} placeholder="1.0.0" />
+            <input value={form.minimumVersion} disabled={!canEdit} onChange={(event) => change('minimumVersion', event.target.value)} placeholder="1.0.0" />
           </label>
           <label className="field-wide">Download URL (HTTPS)
-            <input value={form.downloadUrl} onChange={(event) => change('downloadUrl', event.target.value)} placeholder="https://files.supabase.co/app-release.apk" />
+            <input value={form.downloadUrl} disabled={!canEdit} onChange={(event) => change('downloadUrl', event.target.value)} placeholder="https://files.supabase.co/app-release.apk" />
           </label>
         </div>
         <label>Release notes
-          <textarea className="reason-input" rows={4} value={form.releaseNotes} onChange={(event) => change('releaseNotes', event.target.value)} placeholder="What changed in this release?" />
+          <textarea className="reason-input" rows={4} value={form.releaseNotes} disabled={!canEdit} onChange={(event) => change('releaseNotes', event.target.value)} placeholder="What changed in this release?" />
         </label>
         {fieldError && <p className="field-error" role="alert">{fieldError}</p>}
         <div className="settings-save">
           <span>Captain apps below the minimum version see a non-dismissible update dialog.</span>
-          <button className="button button-primary" onClick={submit} disabled={save.isPending}>
+          <button className="button button-primary" onClick={submit} disabled={!canEdit || save.isPending}>
             <Check size={15} /> {save.isPending ? 'Saving…' : 'Save settings'}
           </button>
         </div>
@@ -207,7 +209,7 @@ export default function AppUpdatePage() {
         </p>
         <button
           className="button button-primary"
-          disabled={!canBroadcast}
+          disabled={!canEdit || !canBroadcast}
           onClick={() => setConfirmBroadcast(true)}
         >
           <Send size={15} /> {broadcast.isPending ? 'Sending…' : 'Send update notification'}
