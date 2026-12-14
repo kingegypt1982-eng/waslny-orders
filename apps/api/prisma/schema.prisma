@@ -227,7 +227,8 @@ model User {
   sosAlerts              SosAlert[]              @relation("SosAlerts")
   acknowledgedSosAlerts  SosAlert[]              @relation("SosAcknowledgedBy")
   resolvedSosAlerts      SosAlert[]              @relation("SosResolvedBy")
-  supportTickets         SupportTicket[]
+  supportTickets         SupportTicket[]         @relation("SupportTicketUser")
+  createdSupportTickets  SupportTicket[]         @relation("SupportTicketCreatedByAdmin")
   supportMessages        SupportMessage[]
   adminProfile           AdminProfile?
 }
@@ -452,23 +453,27 @@ model SosAlert {
 /// A private support conversation between one user (client or captain) and the
 /// operations team. This is intentionally separate from the Firebase order chat.
 model SupportTicket {
-  id             String               @id @default(cuid())
-  userId         String
-  category       SupportTicketCategory
-  subject        String
-  status         SupportTicketStatus  @default(OPEN)
-  orderId        String?
-  lastActivityAt DateTime             @default(now())
-  createdAt      DateTime             @default(now())
-  updatedAt      DateTime             @updatedAt
+  id               String               @id @default(cuid())
+  userId           String
+  category         SupportTicketCategory
+  subject          String
+  status           SupportTicketStatus  @default(OPEN)
+  orderId          String?
+  /// Set when an admin opened the ticket; NULL for tickets the user opened.
+  createdByAdminId String?
+  lastActivityAt   DateTime             @default(now())
+  createdAt        DateTime             @default(now())
+  updatedAt        DateTime             @updatedAt
 
-  user     User             @relation(fields: [userId], references: [id], onDelete: Cascade)
-  order    Order?           @relation(fields: [orderId], references: [id], onDelete: SetNull)
-  messages SupportMessage[]
+  user           User             @relation("SupportTicketUser", fields: [userId], references: [id], onDelete: Cascade)
+  createdByAdmin User?            @relation("SupportTicketCreatedByAdmin", fields: [createdByAdminId], references: [id], onDelete: SetNull)
+  order          Order?           @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  messages       SupportMessage[]
 
   @@index([userId, lastActivityAt])
   @@index([status, lastActivityAt])
   @@index([userId, status])
+  @@index([createdByAdminId])
 }
 
 model SupportMessage {
